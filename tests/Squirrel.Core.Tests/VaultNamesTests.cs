@@ -26,11 +26,26 @@ public sealed class VaultNamesTests
         { " . ", "Untitled" },
         { "", "Untitled" },
         { "a 🐿️ note", "a 🐿️ note" },
-        { new string('x', 300), new string('x', 110) },
-        { new string('x', 108) + " - more", new string('x', 108) },
-        { new string('x', 109) + "🐿", new string('x', 109) },
+        { "a: b", "a - b" },
+        { "a:b", "a-b" },
+        { "a : b", "a - b" },
+        { "10:30", "10-30" },
+        { "ends with:", "ends with" },
+        { "Hello,", "Hello" },
+        { Words(28), Words(20) },
+        { new string('x', 150), new string('x', 100) },
+        { new string('x', 100) + " more", new string('x', 100) },
+        { new string('x', 60) + " " + new string('y', 60), new string('x', 60) },
+        { new string('x', 59) + " " + new string('y', 60), new string('x', 59) + " " + new string('y', 40) },
+        { new string('x', 93) + ", bbbbb ccccc", new string('x', 93) + ", bbbbb" },
+        { new string('x', 98) + ", more", new string('x', 98) },
+        { new string('x', 97) + " - more", new string('x', 97) },
+        { new string('x', 97) + " (more)", new string('x', 97) },
+        { new string('x', 99) + "🐿", new string('x', 99) },
         { new string('漢', 100), new string('漢', 66) },
     };
+
+    private static string Words(int count) => string.Join(' ', Enumerable.Repeat("word", count));
 
     [Theory]
     [MemberData(nameof(Names), DisableDiscoveryEnumeration = true)]

@@ -76,14 +76,16 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 
 `priorAttempts` (integer, optional) is the Storage Queue adapter's own field in the message body: the claims of an earlier copy of the message. Other adapters and the worker ignore it.
 
-## Display title (D60, amended by D62 and D138)
+## Display title (D60, amended by D62, D138 and D146)
 
 At the end of a run that reaches the `summarised` status (also a `fromStep: links` run), the runner sets the item field `displayTitle`:
 
 1. the `summary-title` artifact (the summary step's title, D62; ignored when blank), else
 2. the `title` of the first link with status `confirmed` (the repository name), else
-3. the extracted `title` artifact, trimmed and cut to 200 characters, else
+3. the extracted `title` artifact, else
 4. `null`.
+
+Each title is trimmed and has at most 80 characters. A longer one is cut at the last white space before the limit (at the limit, never inside a character, when the part before that space is shorter than 60 characters), and spaces, dots, commas, `-` and open brackets at the end are removed. A title that is stored already stays until the next run sets it.
 
 ## Run progress (D61)
 
@@ -400,7 +402,7 @@ Large or intermediate data is not in the item. It is in the content store, one t
 | `episode.json` | `{ "feedUrl" (or null), "guid" (or null), "title", "enclosureUrl", "enclosureType", "enclosureLength" (bytes, or null), "duration" (seconds, or null), "transcripts" (array of `{ "url", "type" }`, from `podcast:transcript`), "resolvedBy" (array of the resolution steps, in order), "notes" (show notes as text, at most 20 000 characters, or null), "show" (the title of the feed, or null) }`. Written by `PodcastFeed` (D86); read by `PodcastTranscript` and `ItemLearnings`. |
 | `followed` | `[{ "url", "finalUrl", "title", "excerpt", "error" }]` from the `follow` step (D90): one entry per fetched link, at most `Follow:MaxLinks`. `excerpt` is cut to `Follow:MaxChars`. `error` is null on success. Read by `distil`. |
 | `tools` | `[{ "name", "entityId", "hint" }]` from the `distil` step (D133), `[]` when there are none. Read by `repos`. |
-| `summary-title` | The title from the summary step (D62): plain text, at most 80 characters. Stored as an empty text when the title is empty after cleaning. A run from `links` reads it when stored. |
+| `summary-title` | The title from the summary step (D62): plain text, at most 80 characters, cut as in "Display title". Stored as an empty text when the title is empty after cleaning. A run from `links` reads it when stored. |
 
 Later handlers add artifacts with new names. Audio is not an artifact: the content store holds text only, and the audio lives in a per-run temp folder that the step deletes.
 Before D51, the extracted text was stored under the name `extract/Readability/1`. Such items have no `text` artifact, so a reprocess from `summarise` runs every step.

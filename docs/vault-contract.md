@@ -41,13 +41,13 @@ The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squir
 
 The name of a note is its file name without `.md`. A link to it is `[[name]]`, never with a path and never with `|`. So one name exists once in the whole vault, not once in a folder.
 
-The name is made from the title of a link (`displayTitle`, else `title`, else `url`), the text of a learning, or the name of a topic or entity, in this order:
+The name is made from the title of a link (`displayTitle`, else `title`, else `url`; when `displayTitle` is `title` cut at the end of a word to 80 characters, the whole `title`), the text of a learning, or the name of a topic or entity, in this order:
 
 1. Unicode form NFC. Each run of white space and line ends becomes one space. Control characters and lone surrogates are removed.
 2. `_vti_`, in any case, becomes `-vti-`.
-3. Each of `" * : < > ? / \ |` (OneDrive refuses them), each of `# ^ [ ]` and the backtick (they break a link in Obsidian), and each `%` that is next to another `%` becomes `-`.
+3. A `:` that a space follows becomes ` -`, so `a: b` gives `a - b` (a space before the `:` is not doubled). Each other `:`, each of `" * < > ? / \ |` (OneDrive refuses them), each of `# ^ [ ]` and the backtick (they break a link in Obsidian), and each `%` that is next to another `%` becomes `-`.
 4. Spaces and dots at both ends and `~` at the start are removed.
-5. The name is cut to at most 110 UTF-16 code units and at most 200 bytes of UTF-8, never inside a character. Then spaces, dots and `-` at the end are removed.
+5. A name of more than 100 UTF-16 code units or 200 bytes of UTF-8 is cut at the last white space before the limit (a word that ends at the limit stays). When the part before that space is shorter than 60 units (a very long word, or a language without spaces), the name is cut at the limit, never inside a character. Then spaces, dots, commas, `-` and open brackets (Unicode category `Ps`, for example `(`) at the end are removed. The number of a taken name, such as ` (2)`, comes after the cut. `aliases` has the whole text.
 6. When the name ends in a dot followed by 1 to 8 letters or digits, at least one of them a letter, that dot becomes `-`: Obsidian reads such a link as the name of a file. So `CLAUDE.md` gives `CLAUDE-md` and `Node.js` gives `Node-js`.
 7. An empty name is `Untitled`.
 8. When the part before the first dot is `CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9` or `LPT0` to `LPT9`, in any case, a `-` follows that part.
@@ -57,6 +57,25 @@ Two names are equal when they are equal without regard to case (`StringComparer.
 **The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 8 made the difference. So a text that is cut or changed in the name is whole in the note. Else `aliases` is `[]`.
 
 A note that the user renames, or moves inside the folder of Squirrel, is found by its id in OneDrive. Its new name is stored as it is. A note that was moved out of that folder counts as deleted by the user: Squirrel leaves that file alone, does not write the note again until its own content changes, and links to its name stay as they are. When step 3 or step 6 would change that name, Squirrel does not link to the note: where a link would be, it writes the name as plain text, escaped as other text, until the user gives the note a name that can be linked. For example, when the user renames `CLAUDE-md` to `CLAUDE.md`, the other notes hold `CLAUDE.md` where they held `[[CLAUDE-md]]`. A rename alone starts no write: Squirrel reads the present names when it next has a note to write, and then also writes each note that links to the renamed one, with the new name (pipeline contract, "Vault sync").
+
+### Examples of names
+
+Tests use each row of this table. `×n` after a character means that the character is there n times.
+
+| Title | Name |
+|---|---|
+| `a: b` | `a - b` |
+| `a:b` | `a-b` |
+| `10:30` | `10-30` |
+| `Rethinking Claude Code best practices: setting up the environment for long autonomous coding runs that last all night` | `Rethinking Claude Code best practices - setting up the environment for long autonomous coding runs` |
+| `a×90` `, bbbbbbbb ccc` | `a×90` `, bbbbbbbb` |
+| `a×95` `, bbbbbbbb` | `a×95` |
+| `a×95` ` - bbbbbbbb` | `a×95` |
+| `a×95` ` (bbbbbbbb)` | `a×95` |
+| `short ` `x×150` | `short ` `x×94` |
+| `x×150` | `x×100` |
+| `漢×100` | `漢×66` |
+| `x×99` `🐿` | `x×99` |
 
 ## Properties
 

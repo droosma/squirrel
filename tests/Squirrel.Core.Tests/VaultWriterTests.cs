@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using static Squirrel.Core.Tests.VaultSample;
@@ -267,6 +268,50 @@ public sealed partial class VaultWriterTests
         Assert.Contains("**Creator:** [[Bea]]", part);
         Assert.Contains("**Names:** [[Zed]]", part);
     }
+
+    [Fact]
+    public void Each_example_name_of_the_contract_is_the_name_of_the_title()
+    {
+        var text = ContractText();
+        var section = text[text.IndexOf("### Examples of names", StringComparison.Ordinal)..text.IndexOf("## Properties", StringComparison.Ordinal)];
+        var rows = section.Split('\n').Where(l => l.StartsWith("| `", StringComparison.Ordinal)).Select(l => l.Split('|')).ToList();
+
+        Assert.Equal(12, rows.Count);
+        Assert.All(rows, row => Assert.Equal(Expand(row[2]), VaultNames.Clean(Expand(row[1]))));
+    }
+
+    [Fact]
+    public void Two_long_titles_that_are_equal_after_the_cut_get_a_number_after_it()
+    {
+        var title = string.Join(' ', Enumerable.Repeat("word", 30));
+
+        var notes = VaultWriter.Write(Graph([Item("a", title + " one"), Item("b", title + " two")]), NoNames);
+
+        var cut = string.Join(' ', Enumerable.Repeat("word", 20));
+        Assert.Equal((cut, cut + " (2)"), (Note(notes, "a").Name, Note(notes, "b").Name));
+        Assert.Contains($"aliases: [\"{title} two\"]", Note(notes, "b").OwnPart);
+    }
+
+    [Theory]
+    [InlineData(null, "whole")]
+    [InlineData("A title of its own", "own")]
+    public void A_heading_that_was_cut_from_the_title_gives_the_name_of_the_whole_title(string? display, string expected)
+    {
+        var title = "Rethinking Claude Code best practices and setting up the environment for long autonomous runs";
+        var cut = "Rethinking Claude Code best practices and setting up the environment for long";
+        var item = Item("a", title) with { DisplayTitle = display ?? cut };
+
+        var note = Note(VaultWriter.Write(Graph([item]), NoNames), "a");
+
+        Assert.Equal(expected == "whole" ? title : display, note.Name);
+    }
+
+    private static string Expand(string cell) => string.Concat(CodeSpan().Matches(cell)
+        .Select(m => m.Groups[1].Value)
+        .Select(part => part.Split('×') is [var one, var count] ? one[..^1] + new string(one[^1], int.Parse(count, CultureInfo.InvariantCulture)) : part));
+
+    [GeneratedRegex("`([^`]*)`")]
+    private static partial Regex CodeSpan();
 
     private static VaultNote Note(IEnumerable<VaultNote> notes, string id) => notes.Single(n => n.NodeId == id);
 

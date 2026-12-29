@@ -143,23 +143,12 @@ public sealed class PipelineRunner(
         return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Summarised, Summary = context.Summary ?? i.Summary, Links = context.Links ?? i.Links, DisplayTitle = DisplayTitleFor(context.Links ?? i.Links, context.Get(Artifacts.SummaryTitle), context.Title) }, CaptureStatus.Summarised, cancellationToken);
     }
 
-    /// <summary>The list heading (D60, D62, D138): the summary title, else the first confirmed link title, else the extracted title cut to 200 characters, else null.</summary>
-    internal static string? DisplayTitleFor(IReadOnlyList<ItemLink>? links, string? summaryTitle, string? extracted)
-    {
-        if (!string.IsNullOrWhiteSpace(summaryTitle))
-        {
-            return summaryTitle.Trim();
-        }
+    /// <summary>The list heading (D60, D62, D138, D146): the summary title, else the first confirmed link title, else the extracted title, cut at the end of a word, else null.</summary>
+    internal static string? DisplayTitleFor(IReadOnlyList<ItemLink>? links, string? summaryTitle, string? extracted) =>
+        Heading(summaryTitle) ?? Heading(links?.FirstOrDefault(l => l.Status == LinkStatus.Confirmed)?.Title) ?? Heading(extracted);
 
-        var repo = links?.FirstOrDefault(l => l.Status == LinkStatus.Confirmed)?.Title;
-        if (!string.IsNullOrWhiteSpace(repo))
-        {
-            return repo;
-        }
-
-        var title = extracted?.Trim();
-        return string.IsNullOrEmpty(title) ? null : CaptureValidator.Truncate(title, 200);
-    }
+    private static string? Heading(string? title) =>
+        title is null || TextCut.AtWord(title.Trim(), CaptureValidator.MaxDisplayTitleLength) is not { Length: > 0 } cut ? null : cut;
 
     /// <summary>Sets status failed with a worker-level step result that says why (D18). False when the item is gone.</summary>
     public async Task<bool> MarkFailedAsync(string itemId, string error, CancellationToken cancellationToken)
