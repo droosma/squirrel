@@ -87,17 +87,17 @@ export async function getProviders() {
   }
 }
 
-/** The login URL that returns the user to `returnTo` (a same-origin path). */
-export function loginUrl(provider, returnTo) {
-  return `/.auth/login/${encodeURIComponent(provider)}?post_login_redirect_uri=${encodeURIComponent(returnTo)}`;
+/** The login URL that returns the user to `returnTo` (a same-origin path). `again` asks the provider for a real sign-in. */
+export function loginUrl(provider, returnTo, again = false) {
+  return `/.auth/login/${encodeURIComponent(provider)}?${again ? 'again=1&' : ''}post_login_redirect_uri=${encodeURIComponent(returnTo)}`;
 }
 
 /** One "Sign in with X" button (a link) per provider, in the order given. A provider without a known name is skipped. */
-export function signInButtons(providers, returnTo = location.pathname + location.search) {
+export function signInButtons(providers, returnTo = location.pathname + location.search, again = false) {
   const box = document.createElement('div');
   box.className = 'oauth-buttons';
   for (const provider of providers.filter((p) => NAMES[p])) {
-    const a = link(`Sign in with ${NAMES[provider]}`, loginUrl(provider, returnTo));
+    const a = link(`Sign in with ${NAMES[provider]}`, loginUrl(provider, returnTo, again));
     a.className = `oauth oauth-${provider}`;
     // The marks are fixed strings from this file, not data (D21).
     a.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">${MARKS[provider]}</svg>`);

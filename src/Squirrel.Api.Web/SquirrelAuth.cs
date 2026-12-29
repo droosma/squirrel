@@ -90,6 +90,10 @@ public static class SquirrelAuth
                         context.ProtocolMessage.ResponseMode = OpenIdConnectResponseMode.Query;
                         context.ProtocolMessage.Prompt = PickAccount;
                     }
+                    else if (context.Properties.Items.ContainsKey(LoginEndpoints.Again))
+                    {
+                        context.ProtocolMessage.Prompt = OpenIdConnectPrompt.Login;
+                    }
 
                     return Task.CompletedTask;
                 };
@@ -175,9 +179,17 @@ public static class SquirrelAuth
             {
                 properties.Items[LoginEndpoints.Parameter] = add;
             }
-            else if (context.Request.Query[SetupClaim.Parameter].ToString() is { Length: > 0 } ticket)
+            else
             {
-                properties.Items[SetupClaim.Parameter] = ticket;
+                if (context.Request.Query[LoginEndpoints.Again] == "1")
+                {
+                    properties.Items[LoginEndpoints.Again] = "1";
+                }
+
+                if (context.Request.Query[SetupClaim.Parameter].ToString() is { Length: > 0 } ticket)
+                {
+                    properties.Items[SetupClaim.Parameter] = ticket;
+                }
             }
 
             return Results.Challenge(properties, [provider]);

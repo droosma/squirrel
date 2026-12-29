@@ -32,7 +32,7 @@ const answer = async (value) => {
   await shows(`document.getElementById('remove-login-dialog').open`, 'question');
   await p.evaluate(`document.querySelector('#remove-login-dialog button[value="${value}"]').focus()`);
   await p.press('Enter');
-  await shows(`!document.getElementById('remove-login-dialog').open`, 'closed');
+  await shows(`!document.getElementById('remove-login-dialog')?.open`, 'closed');
 };
 const calls = () => mock.state.requests.filter((r) => r.path.startsWith('/api/logins') && r.method !== 'GET').map((r) => `${r.method} ${r.path.slice('/api/logins'.length)}`);
 const rows = () => p.evaluate(`[...document.querySelectorAll('#login-list li')].map((li) => li.querySelector('h3').textContent + (li.querySelector('button').disabled ? ' (off)' : ''))`);
@@ -61,7 +61,7 @@ beforeEach(async () => {
   Object.assign(mock.state, {
     admin: false, offline: false, requests: [], users: [], settings: {}, providers: ['github', 'aad'], signedOut: false, forbidden: false,
     loginsServed: true, loginsFail: 0, loginTicket: null, addResult: 'added', addName: 'sample@example.com', loginOffer: null, mergeFails: false, offerFails: 0,
-    otherItems: [], logins: [login('github', 'sample-user', true)],
+    otherItems: [], logins: [login('github', 'sample-user', true)], staleSignIn: false, userId: '1', nextUserId: null,
   });
   Object.assign(mock.state.oneDrive, { available: false, connection: null, signIn: null, failWith: null, failReads: 0 });
   mock.state.items.clear();
@@ -73,6 +73,72 @@ beforeEach(async () => {
 after(async () => {
   await browser?.close();
   await mock?.close();
+});
+
+const signIn = async (provider) => {
+  await shows(`document.getElementById('login-again').checkVisibility()`, 'sign in again');
+  assert.equal(await focused(), 'login-again');
+  await p.evaluate(`document.querySelector('#login-again a.oauth-${provider}').focus()`);
+  await p.press('Enter');
+  await shows(`location.search !== '' || document.querySelector('#login-list li') !== null`, 'back');
+};
+
+test('after a refusal the user signs in again and adds the login, by keyboard', async () => {
+  mock.state.staleSignIn = true;
+  await open();
+  await enter('Add Microsoft');
+  await shows(`document.getElementById('login-again').checkVisibility()`, 'sign in again');
+  assert.equal(await text('login-again-text'), 'To change how you sign in, first sign in again.');
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#login-again a')].map((a) => a.textContent)`), ['Sign in with GitHub']);
+  assert.equal(mock.state.loginTicket, null);
+
+  await signIn('github');
+  await says('logins-result', 'You are signed in again. Choose Add Microsoft to go on.');
+  assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Add Microsoft');
+  assert.equal(await p.evaluate(`location.search + location.hash`), '#logins');
+  assert.equal(await visible('login-again'), false);
+  assert.deepEqual(calls(), ['POST /aad'], 'nothing happens by itself');
+
+  await p.press('Enter');
+  await says('logins-result', 'Microsoft added. You can sign in with both.');
+  assert.deepEqual(await rows(), ['GitHub', 'Microsoft']);
+});
+
+test('after a new sign-in the user goes on with a removal or a merge; nothing happens by itself', async () => {
+  const both = () => [login('github', 'sample-user', true), login('aad', 'sample@example.com')];
+  mock.state.logins = both();
+  mock.state.staleSignIn = true;
+  await open();
+  await enter('Remove Microsoft');
+  await answer('remove');
+  await signIn('github');
+  await says('logins-result', 'Choose Remove Microsoft to go on.');
+  assert.equal(await p.evaluate(`document.activeElement.getAttribute('aria-label')`), 'Remove Microsoft');
+  assert.deepEqual(await rows(), ['GitHub (off)', 'Microsoft']);
+
+  mock.state.logins = [login('github', 'sample-user', true)];
+  mock.state.loginOffer = offer();
+  mock.state.staleSignIn = true;
+  await open('?login=offer');
+  await offerShows();
+  await enter('Bring together');
+  await signIn('github');
+  await says('logins-result', 'Choose Bring together to go on.');
+  assert.equal(await focused(), 'login-merge');
+  assert.equal(mock.state.logins.length, 1);
+  await p.press('Enter');
+  await says('logins-result', 'Brought together.');
+});
+
+test('a sign-in of another user goes on with nothing', async () => {
+  mock.state.staleSignIn = true;
+  mock.state.nextUserId = '2';
+  await open();
+  await enter('Add Microsoft');
+  await signIn('github');
+  await shows(`location.search === '' && document.querySelector('#login-list li') !== null`, 'normal page');
+  assert.equal(await text('logins-result'), '');
+  assert.equal(await p.evaluate(`sessionStorage.length`), 0);
 });
 
 test('a user moves from GitHub to Microsoft with links in both, by keyboard', async () => {
@@ -353,6 +419,14 @@ test('proof shots of each state at 390 px and 1280 px, by day and by night; noth
   const both = () => [login('github', 'sample-user', true), login('aad', 'sample@example.com')];
   const states = [
     ['one', async () => open()],
+    ['again', async () => {
+      mock.state.logins = both();
+      mock.state.staleSignIn = true;
+      await open();
+      await enter('Remove Microsoft');
+      await answer('remove');
+      await shows(`document.getElementById('login-again').checkVisibility()`, 'sign in again');
+    }],
     ['two', async () => { mock.state.logins = both(); await open(); }],
     ['offer', async () => { mock.state.loginOffer = offer(); await open('?login=offer'); await shows(`document.getElementById('login-offer').checkVisibility()`, 'offer'); }],
     ['remove', async () => {
@@ -367,6 +441,7 @@ test('proof shots of each state at 390 px and 1280 px, by day and by night; noth
       for (const day of ['light', 'dark']) {
         mock.state.logins = [login('github', 'sample-user', true)];
         mock.state.loginOffer = null;
+        mock.state.staleSignIn = false;
         await width(w);
         await scheme(day);
         await show();

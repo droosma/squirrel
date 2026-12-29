@@ -98,7 +98,7 @@ public sealed class LoginRouteTests : LoginHost
     {
         var host = Host();
         await Reload(host);
-        var me = Own(host);
+        var me = SignedInNow(host);
         var (status, body) = await Answer(me.GetAsync("/api/logins"));
         Assert.Equal(HttpStatusCode.OK, status);
         var at = CaptureValidator.FormatTimestamp((await store.ListAsync(default))[0].CreatedAt);
@@ -155,12 +155,83 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Equal(HttpStatusCode.OK, (await Own(host).GetAsync("/api/logins")).StatusCode);
     }
 
+    [Theory]
+    [InlineData("POST", "/api/logins/github")]
+    [InlineData("POST", "/api/logins/merge")]
+    [InlineData("DELETE", "/api/logins/github")]
+    public async Task A_change_of_the_logins_needs_a_sign_in_of_at_most_ten_minutes_ago(string method, string path)
+    {
+        var host = Merging();
+        await Reload(host);
+        var adds = path == "/api/logins/github" && method == "POST";
+        if (!adds)
+        {
+            await AddLogin(host, "github", "77");
+        }
+
+        var old = SignedInNow(host);
+        time.Advance(TimeSpan.FromMinutes(10) + TimeSpan.FromTicks(1));
+        var before = await store.ListAsync(Me, Both, default);
+
+        foreach (var client in new[] { old, Own(host) })
+        {
+            Assert.Equal(
+                (HttpStatusCode.Forbidden, """{"error":"sign-in-again","message":"To change how you sign in, first sign in again."}"""),
+                await Answer(client.SendAsync(new HttpRequestMessage(new HttpMethod(method), path))));
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/logins")).StatusCode);
+        }
+
+        Assert.Equal(before, await store.ListAsync(Me, Both, default));
+        var fresh = SignedInNow(host);
+        time.Advance(TimeSpan.FromMinutes(10));
+        var (status, body) = await Answer(fresh.SendAsync(new HttpRequestMessage(new HttpMethod(method), path)));
+        Assert.DoesNotContain("sign-in-again", body);
+        Assert.Equal(path == "/api/logins/merge" ? HttpStatusCode.NotFound : adds ? HttpStatusCode.OK : HttpStatusCode.NoContent, status);
+    }
+
+    [Fact]
+    public async Task An_offer_stays_for_the_user_who_signs_in_again_and_not_for_another_user()
+    {
+        var host = Merging();
+        await Reload(host);
+        await AddUser(host, Other);
+        await AddUser(host, new ItemOwner("github", "89"));
+        var me = SignedInNow(host);
+        time.Advance(TimeSpan.FromMinutes(9));
+        Assert.Equal(Landing("offer"), await Add(me, "88"));
+        time.Advance(TimeSpan.FromMinutes(2));
+        await AssertError(me.PostAsync("/api/logins/merge", null), HttpStatusCode.Forbidden, "sign-in-again");
+
+        var (stranger, _) = await SignInWithCookie(host, "89");
+        await AssertError(stranger.PostAsync("/api/logins/merge", null), HttpStatusCode.NotFound, "no-offer");
+        var again = SignedInNow(host);
+
+        Assert.Equal(HttpStatusCode.OK, (await again.GetAsync("/api/logins/merge")).StatusCode);
+        Assert.Equal((HttpStatusCode.OK, """{"items":0}"""), await Answer(again.PostAsync("/api/logins/merge", null)));
+    }
+
+    [Theory]
+    [InlineData("aad", "?again=1", "login")]
+    [InlineData("aad", "", "")]
+    [InlineData("github", "?again=1", "")]
+    public async Task Signing_in_again_asks_Microsoft_for_a_real_sign_in(string provider, string query, string prompt)
+    {
+        var host = Host(configure: services => services.PostConfigure<OpenIdConnectOptions>("aad", options =>
+            options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(
+                new OpenIdConnectConfiguration { AuthorizationEndpoint = "https://login.example/authorize" })));
+        await Reload(host);
+
+        var response = await Client(host).GetAsync($"/.auth/login/{provider}{query}");
+
+        Assert.Equal(prompt, QueryHelpers.ParseQuery(response.Headers.Location!.Query).GetValueOrDefault("prompt").ToString());
+    }
+
     [Fact]
     public async Task Starting_to_add_a_login_checks_the_caller_the_site_and_the_provider()
     {
         var host = Host();
         await Reload(host);
-        var me = Own(host);
+        var me = SignedInNow(host);
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await Client(host).PostAsync("/api/logins/github", null)).StatusCode);
         var foreign = new HttpRequestMessage(HttpMethod.Post, "/api/logins/github") { Headers = { { "Origin", "https://evil.example" } } };
@@ -174,7 +245,7 @@ public sealed class LoginRouteTests : LoginHost
     {
         var host = Host();
         await Reload(host);
-        var me = Own(host);
+        var me = SignedInNow(host);
 
         var first = await Ticket(me);
         var url = await Ticket(me);
@@ -210,7 +281,7 @@ public sealed class LoginRouteTests : LoginHost
         var host = Host();
         await Reload(host);
         await AddUser(host, Other);
-        var me = Own(host);
+        var me = SignedInNow(host);
         var (attacker, _) = await SignInWithCookie(host, "88");
         var theirs = await Ticket(attacker, "aad");
         var mine = await Ticket(me);
@@ -235,8 +306,9 @@ public sealed class LoginRouteTests : LoginHost
     {
         var host = Host();
         await Reload(host);
-        var me = Own(host);
+        var me = SignedInNow(host);
         var url = await Ticket(me);
+        time.Advance(TimeSpan.FromSeconds(1));
 
         await AssertExpired(SignedInNow(host), url);
 
@@ -271,7 +343,7 @@ public sealed class LoginRouteTests : LoginHost
     {
         var host = Host();
         await Reload(host);
-        var me = Own(host);
+        var me = SignedInNow(host);
 
         var state = await Challenge(me, await Ticket(me));
         await AddLogin(host, "github", "77");
@@ -320,7 +392,7 @@ public sealed class LoginRouteTests : LoginHost
         var host = Host();
         await Reload(host);
         await AddUser(host, Other, status: status);
-        var me = Own(host);
+        var me = SignedInNow(host);
 
         Assert.Equal(Landing("not-allowed"), await Add(me, "88"));
 
@@ -336,7 +408,7 @@ public sealed class LoginRouteTests : LoginHost
         var host = Host();
         await Reload(host);
         await AddUser(host, Other, status: UserStatus.Requested);
-        var me = Own(host);
+        var me = SignedInNow(host);
 
         Assert.Equal(Landing("added"), await Add(me, "88"));
 
@@ -355,7 +427,7 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Equal(UserChange.Done, await store.SetStatusAsync("github", "88", UserStatus.Requested, default));
         await Reload(host);
 
-        Assert.Equal(Landing("offer"), await Add(Own(host), "88"));
+        Assert.Equal(Landing("offer"), await Add(SignedInNow(host), "88"));
 
         Assert.Contains(await store.ListAsync(default), u => u.UserId == "88" && u.Status == UserStatus.Requested);
         Assert.Equal(1, (await host.Services.GetRequiredService<IUserDataStore>().CountAsync(Other, Me, default)).Items);
@@ -369,7 +441,7 @@ public sealed class LoginRouteTests : LoginHost
         var host = Host();
         await Reload(host);
         await AddUser(host, Other, status: UserStatus.Requested);
-        var me = Own(host);
+        var me = SignedInNow(host);
         var state = await Challenge(me, await Ticket(me));
         store.OnAddLogin = async () =>
         {
@@ -403,7 +475,7 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Equal(LoginChange.Done, await store.RemoveAsync(Other, "github", Both, default));
         await Reload(host);
 
-        Assert.Equal(Landing(result), await Add(Own(host), loginId));
+        Assert.Equal(Landing(result), await Add(SignedInNow(host), loginId));
 
         Assert.Equal(!first, await IsLoginOf(loginId, Me));
     }
@@ -426,7 +498,7 @@ public sealed class LoginRouteTests : LoginHost
         }
 
         await Reload(host);
-        var me = Own(host);
+        var me = SignedInNow(host);
 
         Assert.Equal(Landing("not-allowed"), await Add(me, "99"));
 
@@ -440,7 +512,7 @@ public sealed class LoginRouteTests : LoginHost
         var host = Merging();
         await Reload(host);
         await AddUser(host, Other, UserRole.User);
-        var me = Own(host);
+        var me = SignedInNow(host);
         var (other, _) = await SignInWithCookie(host, "88");
         Assert.Equal(HttpStatusCode.Created, (await Capture(me, "a2b3c4d5-0000-4000-8000-000000000001", "https://example.com/a")).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await Capture(other, "a2b3c4d5-0000-4000-8000-000000000002", "https://example.com/a")).StatusCode);
@@ -474,7 +546,7 @@ public sealed class LoginRouteTests : LoginHost
         var host = Merging();
         await Reload(host);
         await AddUser(host, Other);
-        var me = Own(host);
+        var me = SignedInNow(host);
         var (other, _) = await SignInWithCookie(host, "88");
         Assert.Equal(Landing("offer"), await Add(me, "88"));
         var body = new SlowContent("""{"schemaVersion":2,"id":"a2b3c4d5-0000-4000-8000-000000000003","url":"https://example.com/slow","capturedAt":"2026-12-28T11:00:00.000Z","client":"pwa/1"}""");
@@ -505,7 +577,7 @@ public sealed class LoginRouteTests : LoginHost
         await Reload(host);
         await AddUser(host, Other);
         await AddUser(host, new ItemOwner("github", "89"));
-        var me = Own(host);
+        var me = SignedInNow(host);
         var (other, _) = await SignInWithCookie(host, "88");
         Assert.Equal(Landing("offer"), await Add(me, "88"));
         var body = new SlowContent("""{"schemaVersion":2,"id":"a2b3c4d5-0000-4000-8000-000000000005","url":"https://example.com/slow","capturedAt":"2026-12-28T11:00:00.000Z","client":"pwa/1"}""");
@@ -540,8 +612,9 @@ public sealed class LoginRouteTests : LoginHost
         var host = Merging();
         await Reload(host);
         await AddUser(host, Other);
-        var me = Own(host);
         var second = SignedInNow(host);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var me = SignedInNow(host);
         Assert.Equal(Landing("offer"), await Add(me, "88"));
 
         await AssertError(second.GetAsync("/api/logins/merge"), HttpStatusCode.NotFound, "no-offer");
@@ -551,6 +624,7 @@ public sealed class LoginRouteTests : LoginHost
 
         time.Advance(TimeSpan.FromMinutes(10));
         await AssertError(me.GetAsync("/api/logins/merge"), HttpStatusCode.NotFound, "no-offer");
+        me = SignedInNow(host);
         await AssertError(me.PostAsync("/api/logins/merge", null), HttpStatusCode.NotFound, "no-offer");
 
         Assert.Equal(Landing("offer"), await Add(me, "88"));
@@ -574,7 +648,7 @@ public sealed class LoginRouteTests : LoginHost
         var host = Merging();
         await Reload(host);
         await AddUser(host, Other);
-        var me = Own(host);
+        var me = SignedInNow(host);
         var (other, _) = await SignInWithCookie(host, "88");
         var url = await Ticket(other, "aad");
 
@@ -612,7 +686,7 @@ public sealed class LoginRouteTests : LoginHost
     {
         var host = Host();
         await Reload(host);
-        var me = Own(host);
+        var me = SignedInNow(host);
 
         var response = await me.GetAsync(add ? await Ticket(me) : "/.auth/login/github");
 

@@ -58,10 +58,10 @@ export function createMockApi() {
     // Contract v29 logins of the signed-in user, of the providers in `providers`. `loginTicket`: the ticket of the last POST.
     // `addResult`: the result of the next sign-in that adds a login; `addName`: the name that its provider gives.
     // `loginOffer`: null, 'not-allowed' or { provider, name, items, learnings, sameAddress, expiresAt }. `mergeFails`: a merge answers 500. `offerFails`: the status of each read of the offer.
-    // `otherItems`: the links that a merge brings. `loginsServed: false`: a host without the routes. `loginsFail`: the status of every answer.
+    // `staleSignIn`: the sign-in is older than 10 minutes. `nextUserId`: the user of the next sign-in. `otherItems`: the links that a merge brings. `loginsServed: false`: a host without the routes. `loginsFail`: the status of every answer.
     logins: [{ provider: 'github', name: 'tester', addedAt: '2026-11-01T12:00:00.000Z', current: true }],
     loginTicket: null, addResult: 'added', addName: 'tester@example.com', loginOffer: null, mergeFails: false, offerFails: 0,
-    otherItems: [], loginsServed: true, loginsFail: 0, signedOut: false,
+    otherItems: [], loginsServed: true, loginsFail: 0, signedOut: false, staleSignIn: false, userId: '1', nextUserId: null,
     // Contract v28. `available: false`: no client id. `connection`: null or { account, folder, written, waiting, lastSyncedAt, trouble }.
     // `signIn`: the running sign-in. `answer`: what Microsoft says to the next GET of it: waiting, done, refused or expired.
     // `failWith`: the status of every answer, like 404 of a host
@@ -543,6 +543,9 @@ export function createMockApi() {
     const error = (status, code, message) => send(res, status, { error: code, message });
     const ok = (status, body) => send(res, status, body, 'application/json', { 'cache-control': 'no-store' });
     const name = url.pathname.slice('/api/logins/'.length);
+    if (state.staleSignIn && req.method !== 'GET' && !(req.method === 'DELETE' && name === 'merge')) {
+      return error(403, 'sign-in-again', 'To change how you sign in, first sign in again.');
+    }
     if (req.method === 'GET' && url.pathname === '/api/logins') {
       const works = (other) => state.logins.some((l) => l !== other && state.providers.includes(l.provider));
       return ok(200, {
@@ -937,7 +940,7 @@ export function createMockApi() {
     }
     if (url.pathname === '/.auth/me') {
       const signedIn = !state.signedOut && state.auth && (!state.requireCookie || hasLoginCookie(req));
-      return send(res, 200, { clientPrincipal: signedIn ? { identityProvider: 'github', userId: '1', userDetails: 'tester', userRoles: state.admin ? ['authenticated', 'admin'] : ['authenticated'] } : null });
+      return send(res, 200, { clientPrincipal: signedIn ? { identityProvider: 'github', userId: state.userId, userDetails: 'tester', userRoles: state.admin ? ['authenticated', 'admin'] : ['authenticated'] } : null });
     }
     if (url.pathname === '/.auth/providers') return send(res, 200, { providers: state.providers });
     if (url.pathname.startsWith('/.auth/login/') && url.searchParams.has('add')) return addLogin(res, url);
@@ -952,6 +955,8 @@ export function createMockApi() {
         state.forbidden = false;
       }
       state.signedOut = false;
+      state.staleSignIn = false;
+      state.userId = state.nextUserId ?? state.userId;
       res.setHeader('set-cookie', 'squirrel.auth=ok; Path=/; HttpOnly; Secure; SameSite=Lax');
       return send(res, 302, '', 'text/plain', { location: url.searchParams.get('post_login_redirect_uri') ?? '/' });
     }
