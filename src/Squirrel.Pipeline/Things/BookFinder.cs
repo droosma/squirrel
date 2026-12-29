@@ -201,7 +201,7 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
             (isbn, other) = languages.Count == 0 || languages.Contains("eng") ? (own, null) : ((string?)null, own);
         }
 
-        isbn ??= await EnglishIsbnAsync(book.Work!, ct) ?? other;
+        isbn ??= await EnglishIsbnAsync(book.Work!, run, ct) ?? other;
         return book with { Isbn = isbn, Description = await DescriptionAsync(book.Work!, run, ct) };
     }
 
@@ -221,14 +221,22 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
         }
     }
 
-    private async Task<string?> EnglishIsbnAsync(string work, CancellationToken ct)
+    private async Task<string?> EnglishIsbnAsync(string work, Run run, CancellationToken ct)
     {
-        var root = await http.GetJsonAsync(new Uri($"https://openlibrary.org{work}/editions.json?limit=50"), true, ct);
-        return Items(root, "entries")
-            .Where(e => Items(e, "languages").Any(l => String(l, "key") == "/languages/eng"))
-            .OrderBy(e => String(e, "key"), StringComparer.Ordinal)
-            .Select(e => Isbn13([.. Strings(e, "isbn_13"), .. Strings(e, "isbn_10")]))
-            .FirstOrDefault(isbn => isbn is not null);
+        try
+        {
+            var root = await http.GetJsonAsync(new Uri($"https://openlibrary.org{work}/editions.json?limit=50"), true, ct);
+            return Items(root, "entries")
+                .Where(e => Items(e, "languages").Any(l => String(l, "key") == "/languages/eng"))
+                .OrderBy(e => String(e, "key"), StringComparer.Ordinal)
+                .Select(e => Isbn13([.. Strings(e, "isbn_13"), .. Strings(e, "isbn_10")]))
+                .FirstOrDefault(isbn => isbn is not null);
+        }
+        catch (Exception ex) when (Refused(ex, ct))
+        {
+            run.Error = ex.Message;
+            return null;
+        }
     }
 
     private async Task<List<Book>> GoogleAsync(ThingToFind thing, CancellationToken ct)
@@ -259,6 +267,11 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
             .OrderByDescending(f => f.English).ThenByDescending(f => f.Book.Isbn is not null);
         return Best(thing, infos.Select(f => (f.Book, (IReadOnlyList<(string, string?)>)[(f.Book.Title, null), (f.Book.Title, f.Book.Subtitle)])));
     }
+
+    internal static bool IsReplaceable(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var address)
+        && (address.Host is "openlibrary.org" or "play.google.com" || address.Host.StartsWith("books.google.", StringComparison.Ordinal)
+            || address.Host == "www.goodreads.com" && address.AbsolutePath == "/search");
 
     private static string Address(Book book) => book.Isbn is { } isbn
         ? $"https://www.goodreads.com/book/isbn/{isbn}"
@@ -371,7 +384,7 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
     }
 
     /// <summary>One name holds the other, or the last name and the first initial are the same ("M.R. Carey" and "Mike Carey").</summary>
-    private static bool SameAuthor(string maker, string author)
+    internal static bool SameAuthor(string maker, string author)
     {
         var (a, b) = (Squash(maker), Squash(author));
         if (a.Length == 0 || b.Length == 0)

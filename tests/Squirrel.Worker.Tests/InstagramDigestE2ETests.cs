@@ -17,7 +17,8 @@ public class InstagramDigestE2ETests : IAsyncLifetime
 {
     private const string ReelUrl = "https://www.instagram.com/reel/Cx9TestReel1/";
     private const string RepoUrl = "https://github.com/acme-labs/nutcracker";
-    private const string BookName = "The Acorn Handbook";
+    private const string BookTitle = "The Acorn Handbook";
+    private const string BookName = "The Acorn Handbook by Jane Birchwood";
     private static readonly CancellationToken Ct = CancellationToken.None;
     private static readonly KnowledgeOwner Me = new("github", "1");
     private static readonly CallerIdentity Caller = new("github", "1", null);
@@ -59,7 +60,7 @@ public class InstagramDigestE2ETests : IAsyncLifetime
             }
             else if (schema.Contains("\"things\""))
             {
-                output = new { things = new[] { new { kind = "book", name = BookName, maker = "Jane Birchwood", said = "", rating = "", seen = new[] { "caption" } } } };
+                output = new { things = new[] { new { kind = "book", name = BookTitle, maker = "Jane Birchwood", said = "", rating = "", seen = new[] { "caption" } } } };
             }
             else if (schema.Contains("\"topics\""))
             {
