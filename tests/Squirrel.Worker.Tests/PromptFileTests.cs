@@ -25,8 +25,8 @@ public class PromptFileTests
     [InlineData("summarise.page", "summarise.page", 6)]
     [InlineData("distil.extract", "distil.extract", 5)]
     [InlineData("distil.resolve", "distil.resolve", 1)]
-    [InlineData("articles.choose", "articles.choose", 4)]
-    [InlineData("articles.check", "articles.check", 1)]
+    [InlineData("things.article-choose", "articles.choose", 4)]
+    [InlineData("things.article-check", "articles.check", 1)]
     [InlineData("learnings.extract", "learnings.extract", 2)]
     [InlineData("learnings.extract", "learnings.extract.reel", 2)]
     [InlineData("learnings.compare", "learnings.compare", 1)]
@@ -212,7 +212,7 @@ public class PromptFileTests
 
         Assert.Equal("5", PromptFile.HandlerVersion(Version(5), Version(1)));
         Assert.Equal("6", PromptFile.HandlerVersion(Version(5), Version(2)));
-        Assert.Equal(("6", "3"), (KnowledgeDistil.CurrentVersion, ItemLearnings.CurrentVersion));
+        Assert.Equal(("7", "3"), (KnowledgeDistil.CurrentVersion, ItemLearnings.CurrentVersion));
     }
 
     [Fact]

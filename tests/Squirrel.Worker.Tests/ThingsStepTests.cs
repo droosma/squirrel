@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Squirrel.Adapters;
@@ -478,6 +479,56 @@ public class ThingsStepTests
         Assert.Equal(status, outcome.Status);
         Assert.Empty(await ((IStepStore)items).ListAsync("a", Ct));
         Assert.Empty(await knowledge.FindEntityCandidatesAsync(Me, "alpha", 5, Ct));
+    }
+
+    [Theory]
+    [InlineData(StepStatus.BlockedAuth)]
+    [InlineData(StepStatus.BlockedQuota)]
+    public async Task A_login_or_usage_failure_of_a_finder_stops_the_step_before_any_write(string status)
+    {
+        var item = await SaveAsync();
+        var finder = new StubFinder(_ => throw new FinderStoppedException(status, "no"));
+
+        var outcome = await Step(new QueueClaude(Recognised(Entry("alpha"))), finder).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal(status, outcome.Status);
+        Assert.Empty(await ((IStepStore)items).ListAsync("a", Ct));
+    }
+
+    [Fact]
+    public async Task The_calls_of_a_finder_count_and_its_trace_is_kept()
+    {
+        var item = await SaveAsync();
+        var finder = new StubFinder(things => new FinderResult(
+            things.Select(_ => new FinderAnswer(ToolStatus.None, []) { Trace = new JsonObject { ["reason"] = "no-candidates" } }).ToList(), null) { Calls = 3 });
+
+        var outcome = await Step(new QueueClaude(Recognised(Entry("alpha"))), finder).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal(4, (int)outcome.Result!["calls"]!);
+        Assert.Equal("no-candidates", (string)outcome.Result["things"]![0]!["trace"]!["reason"]!);
+    }
+
+    [Fact]
+    public void The_version_and_the_configuration_of_a_finder_count_for_the_step()
+    {
+        var plain = Step(new QueueClaude(), Offering());
+        var other = Step(new QueueClaude(), new VersionedFinder());
+
+        Assert.Equal(int.Parse(plain.Version, CultureInfo.InvariantCulture) + 5, int.Parse(other.Version, CultureInfo.InvariantCulture));
+        Assert.Contains("limit=7", other.Configuration);
+    }
+
+    private sealed class VersionedFinder : IThingFinder
+    {
+        public string Name => "stub";
+
+        public int Version => 5;
+
+        public string Configuration => "\nlimit=7";
+
+        public string? SearchAddress(ThingToFind thing) => null;
+
+        public Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct) => throw new NotSupportedException();
     }
 
     [Theory]
