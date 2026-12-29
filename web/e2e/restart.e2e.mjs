@@ -292,6 +292,6 @@ test('the wrong kind of accounts, changed after the return from Microsoft, opens
   mock.state.settings['microsoft.clientSecret'] = { source: 'stored', isSet: true, updatedAt: '2026-12-01T10:00:00.000Z' };
   await p.goto(`${base}/__mock/blank`);
   await p.evaluate(`sessionStorage.setItem('squirrel.adding-login', JSON.stringify({ user: 'github:1', provider: 'aad' }))`);
-  await p.goto(`${base}/settings.html?login=failed&signin=microsoft-personal#logins`);
+  await p.evaluate(`location.assign('/settings.html?login=failed&signin=microsoft-personal#logins')`);
   await pop.says(WAITING, 'This takes up to a minute.');
 });
