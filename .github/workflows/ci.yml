@@ -218,12 +218,44 @@ jobs:
       - name: update CLI on Ubuntu test
         run: bash deploy/test/test-ops-ubuntu.sh
 
-  web-test:
+  web-e2e:
     needs: changes
     if: needs.changes.outputs.code == 'true'
+    # #1121: the PWA in headless Chrome against the mock API, in 3 parts at the same time. The runner image has Google Chrome.
+    name: browser tests (web, part ${{ matrix.part }} of 3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # The command of "npm run e2e" with one part of the files: node does not take --test-shard after the files.
+      - name: E2E (mock API + headless Chrome)
+        working-directory: web
+        timeout-minutes: 10
+        env:
+          BROWSER_PATH: /usr/bin/google-chrome
+        run: node --test --test-concurrency=2 --test-timeout=120000 --test-shard=${{ matrix.part }}/3 e2e/*.e2e.mjs
+
+  web-test:
+    needs: [changes, web-e2e]
+    # Branch protection asks for this name, and a skipped job counts as passed: run also after a part failed or was cancelled.
+    if: always() && needs.changes.outputs.code != 'false'
     name: test (web + extension)
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
+      - name: All parts of the browser tests passed
+        env:
+          E2E_RESULT: ${{ needs.web-e2e.result }}
+        run: |
+          echo "browser tests: $E2E_RESULT"
+          test "$E2E_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -231,14 +263,6 @@ jobs:
       - name: Test
         working-directory: web
         run: npm test
-      # The PWA in headless Chrome against the mock API (web/e2e/pwa.e2e.mjs). The runner image has Google Chrome.
-      # It takes about 5 minutes on the runner (2026-12-26).
-      - name: E2E (mock API + headless Chrome)
-        working-directory: web
-        timeout-minutes: 10
-        env:
-          BROWSER_PATH: /usr/bin/google-chrome
-        run: npm run e2e
       # npm test first copies the files shared with the PWA from web/ (extension/tools/copy-shared.mjs).
       - name: Test the extension
         working-directory: extension

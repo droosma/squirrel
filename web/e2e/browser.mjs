@@ -278,6 +278,8 @@ function page(send, sessionId, targetId) {
         await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, text: type === 'keyDown' && key === 'Enter' ? '\r' : undefined }, sessionId);
       }
     },
+    /** The clock and the waits of the page run `factor` times as fast, until it loads again. The clock of the mock API does not. */
+    speedUp: (factor) => api.evaluate(`(() => { const real = Date.now.bind(Date), later = window.setTimeout.bind(window), from = real(); Date.now = () => from + (real() - from) * ${factor}; window.setTimeout = (run, ms) => later(run, ms / ${factor}); })()`),
     close: () => send('Target.closeTarget', { targetId }),
   };
   return api;
