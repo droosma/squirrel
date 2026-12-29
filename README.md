@@ -619,6 +619,7 @@ The command stores the token in the Claude Code config (scope `local` by default
 - `formal/<name>.<case>.cfg`: a setting that must pass.
 - `formal/<name>.planted-<Rule>[-<what>].cfg`: a setting with a planted fault. It must break the invariant or property `<Rule>`, else the check fails. A setting that checks a property (something that must happen in the end) names one property on one line: `PROPERTY <Rule>`.
 
+`formal/Jobs.tla` covers one link, two workers and at most `MaxEvents` events (a delete, a reprocess, a failure, a lease that ends, and so on).
 `formal/Logins.tla` covers at most `MaxChanges` changes that a user or an admin starts, so that the check ends in a few minutes.
 
 CI runs the check when `formal/`, `docs/*-contract.md` or `.github/workflows/ci.yml` changes.
