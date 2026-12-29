@@ -78,6 +78,20 @@ public abstract class UserLoginsContract
         Assert.True(await users.AddAsync(request with { UserId = "b" }, Ct));
     }
 
+    [Theory]
+    [InlineData(UserStatus.Requested, true)]
+    [InlineData(UserStatus.Active, false)]
+    public async Task The_logins_of_a_request_are_deleted_with_it_only(UserStatus status, bool deleted)
+    {
+        var (users, logins) = await StoresWithAsync(Me);
+        Assert.True(await users.AddAsync(User(Other) with { Status = status }, Ct));
+        Assert.Equal(LoginChange.Done, await logins.AddAsync(Aad("a", Other), Ct));
+
+        Assert.Equal(deleted, await users.DeleteRequestedAsync(Other.Provider, Other.UserId, Ct));
+
+        Assert.Equal(deleted ? null : Aad("a", Other), await logins.StoredAsync("aad", "a", Ct));
+    }
+
     [Fact]
     public async Task An_added_login_opens_the_user()
     {

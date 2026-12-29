@@ -123,8 +123,7 @@ public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptur
         var owner = new ItemOwner(provider, userId);
         if (owners.InstanceOwner == owner && await HasUnownedItemsAsync(cancellationToken))
         {
-            return new EndpointResult(409, new ErrorResponse("owns-legacy-items",
-                "The instance owner cannot be deleted while items without an owner exist."));
+            return OwnsLegacyItems();
         }
 
         switch (await store.SetStatusAsync(provider, userId, UserStatus.Blocked, cancellationToken))
@@ -140,6 +139,13 @@ public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptur
         // A request of the user that runs now would write after the delete. A client that goes away here leaves the user blocked.
         ownRequest?.Dispose();
         using var closed = await requests.CloseAsync(owner, cancellationToken);
+        // A merge that ran since the first check can have made this user the instance owner.
+        await owners.FollowAsync(userLogins, cancellationToken);
+        if (owners.InstanceOwner == owner && await HasUnownedItemsAsync(cancellationToken))
+        {
+            return OwnsLegacyItems();
+        }
+
         await data.DeleteAllAsync(owner, CancellationToken.None);
         if (await store.DeleteAsync(provider, userId, CancellationToken.None) == UserChange.LastAdmin)
         {
@@ -196,6 +202,9 @@ public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptur
     }
 
     private static EndpointResult InvalidBody(string message) => new(400, new ErrorResponse("invalid-body", message));
+
+    private static EndpointResult OwnsLegacyItems() => new(409, new ErrorResponse("owns-legacy-items",
+        "The instance owner cannot be deleted while items without an owner exist."));
 
     private static EndpointResult LastAdmin() => new(409, new ErrorResponse("last-admin", "The last admin cannot be changed."));
 
