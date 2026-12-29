@@ -55,6 +55,12 @@
 /* The squirrel stands at the right edge, over the lower edge of the scene. */
 .scene .mate { position: absolute; right: 0; bottom: -16px; z-index: 2; width: 140px; pointer-events: none; }
 .scene .mate img { display: block; width: 100%; height: auto; }
+/* A phone of 320 px: a smaller squirrel and narrower signs keep the three pages on one row. */
+@media (max-width: 359px) {
+  .scene .tabs { margin-right: 92px; column-gap: 4px; }
+  .scene .tabs a { padding: 0 6px; }
+  .scene .mate { width: 92px; }
+}
 
 /* The other pages (#703): the same header over a lower scene, without the squirrel. */
 .scene.low { min-height: 120px; }

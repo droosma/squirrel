@@ -75,10 +75,12 @@ after(async () => {
   await mock?.close();
 });
 
-test('the header of the pages has a Settings link with the open requests, for an admin only on a host without logins and OneDrive', async () => {
-  for (const page of ['index', 'queue', 'topics', 'ask', 'note']) {
+test('the account menu of each page has Settings with the open requests, for an admin only on a host without logins and OneDrive', async () => {
+  for (const page of ['index', 'queue', 'topics', 'ask', 'note', 'link', 'learning', 'learned', 'settings']) {
     await p.goto(`${base}/${page}.html`);
-    await shows(`document.querySelector('header #request-count')?.textContent === '1'`, `count on ${page}`);
+    await shows(`document.querySelector('.account-panel #request-count')?.textContent === '1'`, `count on ${page}`);
+    assert.equal(await p.evaluate(`document.querySelector('.account-menu .avatar #avatar-count').textContent`), '1', page);
+    assert.equal(await p.evaluate(`document.querySelector('.account-menu').open || document.querySelector('.site-nav a[href="/settings.html"]') !== null`), false, page);
     assert.equal(await p.evaluate(`document.getElementById('settings-link').getAttribute('href')`), '/settings.html');
     assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true, page);
   }
@@ -93,6 +95,73 @@ test('the header of the pages has a Settings link with the open requests, for an
   await shows(`document.querySelector('.account-menu') !== null`, 'account menu');
   assert.equal(await p.evaluate(`document.getElementById('settings-link')`), null);
   assert.ok(!mock.state.requests.some((r) => r.path === '/api/users'));
+});
+
+const menuParts = () => p.evaluate(`[...document.querySelectorAll('.account-panel > *')].map((e) => e.textContent)`);
+const accountName = () => p.evaluate(`document.getElementById('account-button').getAttribute('aria-label')`);
+
+test('the menu is name, Settings, Access tokens, Log out, and the account button says how many requests are open', async () => {
+  for (const [requests, label, badge] of [[0, 'Account', ''], [1, 'Account, 1 open request', '1'], [2, 'Account, 2 open requests', '2']]) {
+    mock.state.users = [ADMIN(), ...Array.from({ length: requests }, (_, i) => user(`r${i}`, `asks${i}`, { status: 'requested' }))];
+    mock.state.requests.length = 0;
+    await p.goto(`${base}/topics.html`);
+    await shows(`document.getElementById('account-button')?.getAttribute('aria-label') === '${label}' && document.querySelectorAll('.account-panel button').length === 2 && document.getElementById('settings-link') !== null`, label);
+    assert.deepEqual(await menuParts(), ['tester', `Settings${badge}`, 'Access tokens', 'Log out']);
+    assert.equal(await p.evaluate(`document.getElementById('avatar-count').textContent`), badge);
+    assert.equal(await p.evaluate(`document.getElementById('avatar-count').checkVisibility()`), requests > 0);
+  }
+  await open();
+  await shows(`document.getElementById('account-button').getAttribute('aria-label') === 'Account, 2 open requests'`, 'on Settings');
+  assert.equal(await p.evaluate(`document.getElementById('settings-link').getAttribute('aria-current')`), 'page');
+  await p.evaluate(`document.querySelector('[aria-label="Accept asks0"]').click()`);
+  await shows(`document.getElementById('account-button').getAttribute('aria-label') === 'Account, 1 open request'`, 'after Accept');
+});
+
+test('by keyboard: open the menu, reach Settings, Escape gives the focus back', async () => {
+  await p.goto(`${base}/topics.html`);
+  await shows(`document.getElementById('settings-link') !== null`, 'entry');
+  await p.evaluate(`document.getElementById('account-button').focus()`);
+  await p.press('Enter');
+  await shows(`document.querySelector('.account-menu').open`, 'open');
+  await p.evaluate(`document.getElementById('settings-link').focus()`);
+  assert.equal(await p.evaluate(`document.activeElement.id`), 'settings-link');
+  await p.press('Escape');
+  await shows(`!document.querySelector('.account-menu').open`, 'closed');
+  assert.equal(await p.evaluate(`document.activeElement.id`), 'account-button');
+  assert.equal(await accountName(), 'Account, 1 open request');
+});
+
+test('the place of Settings is kept until the rights of a user are known', async () => {
+  mock.state.admin = false;
+  let release;
+  mock.state.loginsGate = new Promise((resolve) => { release = resolve; });
+  try {
+    await p.goto(`${base}/topics.html`);
+    await shows(`document.querySelectorAll('.account-panel button').length === 2`, 'menu');
+    await p.evaluate(`document.querySelector('.account-menu').open = true`);
+    const top = () => p.evaluate(`[...document.querySelectorAll('.account-panel button')].map((b) => b.getBoundingClientRect().top).join()`);
+    const before = await top();
+    assert.equal(await p.evaluate(`document.getElementById('settings-link')`), null);
+    release();
+    await shows(`document.getElementById('settings-link') !== null`, 'entry');
+    assert.equal(await top(), before);
+    assert.equal(await accountName(), 'Account');
+  } finally {
+    release();
+    mock.state.loginsGate = null;
+  }
+});
+
+test('at 320, 390 and 1280 px the header and the open menu scroll nothing sideways, and the pages stand on one row', async () => {
+  mock.state.users.push(user('4', 'spam', { status: 'requested' }));
+  for (const w of [320, 390, 1280]) {
+    await width(w);
+    await p.goto(`${base}/topics.html`);
+    await shows(`document.getElementById('avatar-count')?.textContent === '2'`, 'count');
+    assert.equal(await p.evaluate(`new Set([...document.querySelectorAll('.site-nav a')].map((a) => a.offsetTop)).size`), 1, `${w}`);
+    await p.evaluate(`document.querySelector('.account-menu').open = true`);
+    assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= ${w}`), true, `${w}`);
+  }
 });
 
 test('a user without the admin role gets "Only an admin can open this" on a host without logins and OneDrive', async () => {

@@ -633,7 +633,10 @@ export function createMockApi() {
     if (['/api/settings', '/api/settings/check', '/api/settings/public-check'].includes(url.pathname)) return settingsApi(req, res, url, body);
     if (url.pathname === '/api/settings/onedrive' || url.pathname.startsWith('/api/settings/onedrive/')) return oneDriveApi(req, res, url);
     if (url.pathname === '/api/update') return updateApi(req, res);
-    if (url.pathname === '/api/logins' || url.pathname.startsWith('/api/logins/')) return loginsApi(req, res, url);
+    if (url.pathname === '/api/logins' || url.pathname.startsWith('/api/logins/')) {
+      await state.loginsGate; // a test can hold the answer back
+      return loginsApi(req, res, url);
+    }
     if (url.pathname === '/api/export' || url.pathname === '/api/export/file') return exportApi(req, res, url, body);
     if (!state.tokensServed && url.pathname.startsWith('/api/tokens')) return send(res, 404, { error: 'not-found', message: 'No route.' }); // Cosmos/Functions host (D47)
     if (url.pathname === '/api/tokens' && req.method === 'GET') return send(res, 200, { tokens: state.tokens.map(({ secret, ...t }) => t) });

@@ -343,6 +343,11 @@ span.chip.tag { display: inline-flex; align-items: center; min-height: 0; paddin
 .account-panel { position: absolute; right: 0; top: 100%; z-index: 10; min-width: min(12rem, calc(100vw - 4.5rem)); padding: 0.75rem; }
 .account-name { margin: 0 0 0.5rem; overflow-wrap: anywhere; font-weight: 600; }
 .account-panel button.link, .account-panel form.logout { display: block; min-height: 44px; }
+.account-settings { min-height: 44px; }
+.account-settings a { display: flex; align-items: center; min-height: 44px; }
+.account-settings a[aria-current] { font-weight: 600; }
+.account-menu .avatar { position: relative; }
+#avatar-count { position: absolute; top: -0.4rem; right: -0.5rem; margin: 0; line-height: 1.3; }
 .token-dialog { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 1rem; }
 .token-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .token-dialog h2 { margin-top: 0; }

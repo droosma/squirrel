@@ -549,7 +549,7 @@ Squirrel reaches OneDrive as an app that is registered at Microsoft. The client 
 ## Add a user
 
 `SQUIRREL_ALLOWED_USERS` only fills the empty user table. After that, an admin adds users in the app, with no restart and no file on the server.
-Log in as an admin and open **Settings** in the header.
+Log in as an admin and open **Settings** in the account menu, behind the avatar at the top right.
 
 - **GitHub user:** type the GitHub name in **Add by GitHub name** and press **Add**. The server looks the name up at GitHub.
 - **Microsoft user (or a GitHub user):** the person logs in at `https://<host>/` and presses **Ask for access**. Then press **Accept** under **Requests**.

@@ -70,7 +70,7 @@ const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bott
 const boxes = (selector) => p.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height }; })`);
 const style = (selector, property) => p.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)}))[${JSON.stringify(property)}]`);
 
-// The admin link and a queue count of 99 make the row of signs as wide as it gets.
+// A queue count of 99 makes the row of signs as wide as it gets.
 async function openFull() {
   mock.state.admin = true;
   const ids = Array.from({ length: 99 }, (_, i) => `q${i}`);
@@ -84,7 +84,7 @@ for (const [width, height] of [[390, 222], [720, 222], [1024, 180], [1280, 180]]
   test(`${width} px: wooden signs at the bottom left, the squirrel at the right edge over the lower edge`, async () => {
     await view(width);
     await openFull();
-    assert.equal(await p.evaluate(`document.getElementById('settings-link').closest('.tabs') !== null`), true);
+    assert.equal(await p.evaluate(`document.getElementById('settings-link').closest('.account-panel') !== null`), true);
     const scene = await box('.scene');
     assert.equal(scene.height, height);
     const mate = await box('.scene .mate picture');
@@ -116,14 +116,18 @@ test('390 px: more signs than fit wrap beside the squirrel and make the scene hi
   for (const sign of await boxes('.scene .tabs a')) assert.ok(!overlap(sign, mate) && sign.top >= brand.bottom);
 });
 
-test('390 px: the signs of the three pages stand on one row', async () => {
-  mock.state.admin = false;
-  mock.state.loginsServed = false; // a host without logins: no Settings sign for a user
-  mock.state.oneDrive.available = false;
-  await open(0);
-  assert.equal(new Set((await boxes('.scene .tabs a')).map((a) => a.top)).size, 1);
-  mock.state.oneDrive.available = true;
-  mock.state.loginsServed = true;
+test('320 px and 390 px: the signs of the three pages stand on one row beside the squirrel, also for an admin', async () => {
+  for (const width of [320, 390]) {
+    // A phone has overlay scrollbars, so its page is the full width.
+    await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: true }, p.sessionId);
+    await openFull();
+    const signs = await boxes('.scene .tabs a');
+    assert.equal(signs.length, 3, `${width}`);
+    assert.equal(new Set(signs.map((a) => Math.round(a.top))).size, 1, `${width}`);
+    const mate = await box('.scene .mate picture');
+    for (const sign of signs) assert.equal(overlap(sign, mate), false, `${width}`);
+    assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= ${width}`), true, `${width}`);
+  }
 });
 
 test('the lights rise and fade', async () => {

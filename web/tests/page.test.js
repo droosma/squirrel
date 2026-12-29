@@ -11,7 +11,8 @@ class El {
   replaceChildren(...kids) { this.children = kids; }
   insertAdjacentHTML() {}
   addEventListener() {}
-  after() {}
+  before() {}
+  remove() {}
   querySelector() { return this.slot ??= new El('div'); }
   set textContent(v) { this.children = [{ text: v }]; }
   set href(v) { this.attrs.href = v; }

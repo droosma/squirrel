@@ -77,7 +77,8 @@ after(async () => {
 test('every page: the header links in the order of the list, a scene of 120 px without a squirrel, nothing sideways at 390 px', async () => {
   for (const page of PAGES) {
     await open(page);
-    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('header .tabs a')].map((a) => a.getAttribute('href'))`), ['/queue.html', '/topics.html', '/ask.html', '/settings.html'], page);
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('header .tabs a')].map((a) => a.getAttribute('href'))`), ['/queue.html', '/topics.html', '/ask.html'], page);
+    assert.equal(await p.evaluate(`document.querySelector('header .account-panel #settings-link') !== null`), true, page);
     assert.equal(await height('header.scene'), 120, page);
     assert.match(await p.evaluate(`getComputedStyle(document.querySelector('header')).backgroundImage`), /pan-day/, page);
     assert.equal(await p.evaluate(`document.querySelectorAll('header picture').length`), 0, page);

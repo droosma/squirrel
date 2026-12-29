@@ -168,7 +168,7 @@ const PERSON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stro
 const CHEVRON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 
 /**
- * Fills the header account menu (avatar button, name, log-out form) and adds the Settings link of an admin. A signed-out
+ * Fills the header account menu (avatar button, name, Settings, log-out form). A signed-out
  * user has the welcome page or the banner instead. A signed-in user sees a refused sign-in at the top of the page.
  */
 export async function renderAuthLink(el) {
@@ -179,8 +179,9 @@ export async function renderAuthLink(el) {
   const menu = document.createElement('details');
   menu.className = 'account-menu';
   const summary = document.createElement('summary');
+  summary.id = 'account-button';
   summary.setAttribute('aria-label', 'Account');
-  summary.insertAdjacentHTML('afterbegin', `<span class="avatar">${PERSON}</span>${CHEVRON}`);
+  summary.insertAdjacentHTML('afterbegin', `<span class="avatar">${PERSON}<span id="avatar-count" class="queue-count" aria-hidden="true"></span></span>${CHEVRON}`);
   const panel = document.createElement('div');
   panel.className = 'account-panel';
   const name = document.createElement('p');
@@ -191,9 +192,12 @@ export async function renderAuthLink(el) {
   tokens.className = 'link';
   tokens.textContent = 'Access tokens';
   tokens.addEventListener('click', () => { menu.open = false; openTokenDialog(); });
-  panel.append(name, logoutForm('Log out'));
+  const settings = document.createElement('div');
+  settings.className = 'account-settings';
+  const logout = logoutForm('Log out');
+  panel.append(name, settings, logout);
   // A host without token routes (Cosmos/Functions, D47) answers 404: show the entry only when /api/tokens is served.
-  fetch('/api/tokens', { credentials: 'same-origin' }).then((r) => { if (r.status !== 404) name.after(tokens); }, () => name.after(tokens));
+  fetch('/api/tokens', { credentials: 'same-origin' }).then((r) => { if (r.status !== 404) logout.before(tokens); }, () => logout.before(tokens));
   menu.append(summary, panel);
   menu.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && menu.open) {
@@ -202,7 +206,7 @@ export async function renderAuthLink(el) {
     }
   });
   el.replaceChildren(menu);
-  await renderSettingsLink(principal, el);
+  await renderSettingsLink(principal, settings);
 }
 
 export function text(value) {
