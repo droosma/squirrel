@@ -325,7 +325,9 @@ public sealed class LoginMoveE2ETests(ITestOutputHelper output) : IAsyncLifetime
 
             var again = await SignInAsync(server, "aad");
             await AssertIsTheMovedUserAsync("a new Microsoft sign-in", again, mine, theirs);
-            Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(again, HttpMethod.Delete, "/api/logins/github")).Status);
+            Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(again, HttpMethod.Delete, "/api/logins/github")).Status);
+            var asked = await SignInAsync(server, "aad?again=1");
+            Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(asked, HttpMethod.Delete, "/api/logins/github")).Status);
             Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(gitHub, HttpMethod.Get, "/api/captures")).Status);
             var removed = await SignInAsync(server, "github");
             Assert.True((await MeAsync("GitHub after its removal", removed)).GetProperty("login").GetProperty("removed").GetBoolean());
