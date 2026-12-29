@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, fieldValue, followUpdate, versionView, UPDATE_SILENCE_MS, followProxy } from '../lib/settings.js';
+import { passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, fieldValue, followUpdate, versionView, UPDATE_SILENCE_MS, followProxy,
+  addressState, claudeState, exportState, mediaState, obsidianState, peopleState, signInState, versionState } from '../lib/settings.js';
 
 const stored = (extra) => ({ source: 'stored', isSet: true, updatedAt: '2026-12-23T12:00:00.000Z', ...extra });
 const server = (extra) => ({ source: 'server', isSet: true, ...extra });
@@ -21,9 +22,9 @@ test('an emptied field removes a stored value only', () => {
 test('the state line says where a value comes from', () => {
   assert.equal(stateText('claude.token', stored({ last4: '9f3a' })), 'set, ends in 9f3a, changed on 23 December 2026');
   assert.equal(stateText('speech.key', stored()), 'set, changed on 23 December 2026');
-  assert.equal(stateText('publicAddress', server({ value: 'https://a.example' })), 'set on the server');
-  assert.equal(stateText('claude.token', server({ isSet: false })), 'not set');
-  assert.equal(stateText('claude.token', server({ isSet: null })), 'not saved here; a value on the server counts');
+  assert.equal(stateText('publicAddress', server({ value: 'https://a.example' })), 'from the server');
+  assert.equal(stateText('claude.token', server({ isSet: false })), '');
+  assert.equal(stateText('claude.token', server({ isSet: null })), 'a value on the server counts');
 });
 
 test('the token warning starts 30 days before one year after the change', () => {
@@ -154,4 +155,57 @@ test('the trial of an nginx address: checked while pending, then kept or put bac
   assert.deepEqual(await followTrial([{ status: 0 }, answer('10.0.0.5', 'reverted')]), ['reverted', 0]);
   assert.deepEqual(await followTrial([{ status: 0 }]), ['unknown', 0]);
   assert.deepEqual(await followTrial([answer('10.0.0.5', 'reverted', 'then'), answer('10.0.0.6', 'kept', 'now')], { earlier: 'then' }), ['kept', 0]);
+});
+
+const marked = (text) => ({ text, marked: true });
+
+test('each row says its state, and marks what needs the user', () => {
+  const now = new Date('2026-12-29T00:00:00Z');
+  const drive = (extra) => ({ state: 'connected', notes: { written: 318, waiting: 0 }, lastSyncedAt: '2026-12-29T00:00:00Z', trouble: null, ...extra });
+  const trouble = (code) => drive({ trouble: { code } });
+  const person = (status) => ({ status });
+  for (const [actual, expected] of [
+    [signInState([{ provider: 'github' }]), { text: 'GitHub' }],
+    [signInState([{ provider: 'aad' }, { provider: 'github' }]), { text: 'GitHub and Microsoft' }],
+    [obsidianState({ state: 'not-connected' }), { text: 'Not connected' }],
+    [obsidianState({ state: 'not-available' }), { text: 'Not available' }],
+    [obsidianState({ state: 'signing-in' }), { text: 'Waiting for Microsoft' }],
+    [obsidianState(drive()), { text: '318 notes, up to date' }],
+    [obsidianState(drive({ notes: { written: 1, waiting: 0 } })), { text: '1 note, up to date' }],
+    [obsidianState(drive({ notes: { written: 120, waiting: 198 } })), { text: 'Writing: 120 of 318' }],
+    [obsidianState(drive({ lastSyncedAt: null })), { text: 'Writing first notes' }],
+    [obsidianState(trouble('signed-out')), marked('Sign in again')],
+    [obsidianState(trouble('refused')), marked('Sign in again')],
+    [obsidianState(trouble('full')), marked('OneDrive is full')],
+    [obsidianState(trouble('busy')), { text: 'OneDrive is busy' }],
+    [obsidianState(trouble('out-of-reach')), { text: 'OneDrive not reachable' }],
+    [obsidianState({ state: 'not-connected', trouble: { code: 'sign-in-refused' } }), marked('Sign-in was refused')],
+    [obsidianState({ state: 'not-connected', trouble: { code: 'sign-in-expired' } }), marked('Code ran out')],
+    [obsidianState(trouble('new-code')), marked('Something went wrong')],
+    [versionState({ current: '0.27.0', available: false, state: 'idle' }), { text: '0.27.0' }],
+    [versionState({ current: '0.27.0', latest: '0.28.0', available: true, state: 'idle' }), { text: 'Update to 0.28.0', marked: true, act: true }],
+    [versionState({ current: '0.27.0', state: 'running' }), { text: 'Updating\u2026' }],
+    [versionState({ current: '0.27.0', available: true, state: 'failed' }), marked('Update failed')],
+    [peopleState([person('active')]), { text: '1 person' }],
+    [peopleState([person('active'), person('blocked'), person('declined')]), { text: '2 people' }],
+    [peopleState([person('active'), person('requested')]), marked('1 request')],
+    [peopleState([person('requested'), person('requested')]), marked('2 requests')],
+    [claudeState(stored(), now), { text: 'Valid until Dec 2027' }],
+    [claudeState(stored(), new Date('2027-12-01T00:00:00Z')), marked('Token ends soon')],
+    [claudeState(stored(), new Date('2028-01-01T00:00:00Z')), marked('Token ended')],
+    [claudeState(server({ isSet: false }), now), marked('Token missing')],
+    [claudeState(server(), now), { text: 'From the server' }],
+    [claudeState(server({ isSet: null }), now), { text: 'Not known' }],
+    [addressState(server({ value: 'https://squirrel.example.com:8443/' })), { text: 'squirrel.example.com:8443' }],
+    [addressState(server({ isSet: false })), { text: '' }],
+    [mediaState(stored({ value: true })), { text: 'On' }],
+    [mediaState(stored({ value: false })), { text: 'Off' }],
+    [mediaState(server({ isSet: false })), { text: 'Off' }],
+    [mediaState(server()), { text: 'Set on the server' }],
+    [mediaState(server({ isSet: null })), { text: 'Not known' }],
+    [exportState('none'), { text: '' }],
+    [exportState('running'), { text: 'Making the file' }],
+    [exportState('ready'), marked('File is ready')],
+    [exportState('failed'), marked('File not made')],
+  ]) assert.deepEqual(actual, expected);
 });

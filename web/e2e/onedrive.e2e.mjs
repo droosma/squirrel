@@ -27,7 +27,8 @@ const enter = async (id) => {
 };
 
 async function open() {
-  await p.goto(`${base}/settings.html`);
+  await p.goto(`${base}/__mock/blank`);
+  await p.goto(`${base}/settings.html#onedrive`);
   await shows(`document.getElementById('onedrive').checkVisibility()`, 'card');
 }
 
@@ -54,7 +55,7 @@ test('a user without the admin role connects with the keyboard, sees the state a
   await shows(`document.getElementById('settings-link') !== null`, 'the Settings link of a user');
   await open();
   assert.equal(await text('settings-status'), '');
-  for (const id of ['users', 'config', 'move', 'version']) assert.equal(await visible(id), false, id);
+  for (const id of ['users', 'move', 'version', 'claude']) assert.equal(await visible(id), false, id);
   assert.match(await text('onedrive-intro'), /only its own folder/);
   assert.deepEqual(await buttons(), ['Connect OneDrive']);
 
@@ -67,8 +68,13 @@ test('a user without the admin role connects with the keyboard, sees the state a
   assert.equal(await p.evaluate(`document.getElementById('onedrive-open').href`), 'https://www.microsoft.com/link');
   await p.evaluate(`navigator.clipboard.writeText = (value) => { window.copied = value; return Promise.resolve(); }`);
   await enter('onedrive-copy');
-  await says('onedrive-copy', 'Copied');
+  await says('onedrive-copied', 'Copied');
   assert.equal(await p.evaluate(`window.copied`), 'ABCD-EFGH');
+  assert.equal(await p.evaluate(`document.getElementById('onedrive-copy').getAttribute('aria-label')`), 'Copy the code');
+  assert.deepEqual(await p.evaluate(`(() => { const r = document.getElementById('onedrive-copy').getBoundingClientRect(); const c = document.getElementById('onedrive-code').getBoundingClientRect(); return [r.width, r.height, r.left >= c.right, r.top < c.bottom && r.bottom > c.top]; })()`), [44, 44, true, true]);
+  const icon = () => p.evaluate(`document.querySelector('#onedrive-copy rect') !== null`);
+  assert.equal(await icon(), false, 'a check mark');
+  await shows(`document.querySelector('#onedrive-copy rect') !== null && document.getElementById('onedrive-copied').textContent === ''`, 'the copy icon is back');
 
   mock.state.oneDrive.answer = 'done';
   await says('onedrive-notes', 'Writing your first notes');
@@ -113,7 +119,8 @@ test('without a clipboard, as over plain http, Copy says to select the code', as
   await says('onedrive-waiting', 'Waiting');
   await p.evaluate(`Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })`);
   await click('onedrive-copy');
-  await says('onedrive-copy', 'Select and copy it');
+  await says('onedrive-copied', 'Select and copy it');
+  assert.equal(await p.evaluate(`getSelection().toString()`), 'ABCD-EFGH');
 });
 
 test('Try again reads once and keeps its failure, and a failed read after Disconnect is not hidden', async () => {
@@ -229,7 +236,7 @@ test('a host without OneDrive shows no card, and a first read that fails offers 
   mock.state.admin = true;
   mock.state.oneDrive.failWith = 404;
   await p.goto(`${base}/settings.html`);
-  await shows(`!document.getElementById('config').hidden`, 'settings');
+  await shows(`!document.querySelector('form[data-section="claude"]').hidden`, 'settings');
   assert.equal(await visible('onedrive'), false);
 
   mock.state.oneDrive.failWith = 500;

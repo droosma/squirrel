@@ -227,7 +227,7 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
 .row-menu-panel button { text-align: left; }
 
 /* A card of the list, a dialog and an open menu: a sheet of thick paper (D140). By night the plain gradient. */
-.preview, .settings #config > section, .settings #move, .settings #version, .settings #onedrive, .settings #logins, .settings #user-list, .settings #request-list, .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog {
+.preview, .settings .group, .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog {
   border: 1px solid var(--border);
   border-radius: 18px;
   background: url("art/1/paper.webp"), linear-gradient(var(--card), var(--card2));
@@ -235,7 +235,7 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
   box-shadow: inset 0 1.5px 0 var(--shine), 0 2px 0 var(--border), 0 16px 22px -15px var(--lift), 0 4px 8px -4px var(--lift);
 }
 @media (prefers-color-scheme: dark) {
-  .preview, .settings #config > section, .settings #move, .settings #version, .settings #onedrive, .settings #logins, .settings #user-list, .settings #request-list, .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog { background: linear-gradient(var(--card), var(--card2)); }
+  .preview, .settings .group, .item, .row-menu-panel, .account-panel, .filter-body, .token-dialog, .add-dialog { background: linear-gradient(var(--card), var(--card2)); }
 }
 
 .badge { border: 1px solid var(--border); border-radius: 999px; padding: 0 0.5rem; }
@@ -549,32 +549,43 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 /* The users are plain rows on one card, not a card each (#703). */
 .settings #user-list, .settings #request-list { gap: 0; }
 .settings #user-list:empty, .settings #request-list:empty { display: none; }
-.settings #users .item { border: 0; border-radius: 0; background: none; box-shadow: none; }
-.settings #users .item + .item { border-top: 1px solid var(--border); }
-.settings #config > section, .settings #move, .settings #version, .settings #onedrive { margin-top: 1rem; padding: 0 16px 8px; }
-.settings #config h2, .settings #move h2, .settings #version h2, .settings #onedrive h2, .settings #logins h2 { padding-top: 12px; margin-top: 0; }
+.settings .items .item { border: 0; border-radius: 0; background: none; box-shadow: none; padding: 0.5rem 0; }
+.settings .items .item + .item { border-top: 1px solid var(--border); }
+/* Two short lists of rows. A row shows its state, and opens in place. */
+.settings main h2 { font-size: 1rem; margin: 1.25rem 0.25rem 0.5rem; color: var(--muted); }
+.settings .group { padding: 0; }
+.settings .row:not([hidden]) ~ .row { border-top: 1px solid var(--border); }
+.settings .row > summary { display: flex; align-items: center; gap: 0.75rem; min-height: 56px; padding: 0.5rem 1rem; cursor: pointer; list-style: none; border-radius: inherit; }
+.settings .row > summary::-webkit-details-marker { display: none; }
+.settings .row > summary::after { content: ''; flex: none; width: 0.5rem; height: 0.5rem; margin-right: 0.25rem; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.settings .row[open] > summary::after { transform: rotate(-135deg); }
+/* With large text the state goes below the name, and the arrow stays at the side. */
+.settings .row-line { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 0.75rem; overflow-wrap: anywhere; }
+.settings .row-name { font-weight: 600; }
+.settings .row-state { margin-left: auto; min-width: 0; text-align: right; color: var(--muted); }
+.settings .row-state.marked { padding: 0.15rem 0.75rem; border-radius: 999px; font-weight: 600; background: var(--info-bg); color: var(--info-fg); }
+.settings .row-state.act { background: var(--accent); color: var(--accent-fg); }
+.settings .row-body { padding: 0 1rem 1rem; overflow-wrap: anywhere; }
+.settings .row-body h3 { font-size: 1rem; margin: 1rem 0 0.25rem; }
+.settings .row-body p:empty { margin: 0; min-height: 0; }
+/* The copy icon stands directly after its text, on the same line, also when the text takes more lines. */
+.settings .copy-line, .settings .callback { display: grid; grid-template-columns: fit-content(calc(100% - 3.25rem)) 2.75rem; align-items: center; column-gap: 0.5rem; margin: 0.5rem 0; }
+.settings .callback-name, .settings .copy-failed { grid-column: 1 / -1; }
+.settings .copy-failed { font: 400 0.9rem/1.4 system-ui, sans-serif; letter-spacing: normal; margin: 0; }
 .settings .field { margin: 0.75rem 0; }
 .settings .field input, .settings .field select { width: 100%; min-height: 44px; }
 .settings .field .meta { margin: 0.25rem 0 0; min-height: 0; }
 .settings code, .settings [data-result] { overflow-wrap: anywhere; }
-.settings .callback { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
-.settings .callback button { min-height: 44px; }
-.settings #move h2:focus, .settings #version h2:focus, .settings #onedrive h2:focus, .settings #logins h2:focus { outline: none; }
 .settings #version .actions { gap: 1.25rem; margin-bottom: 0.75rem; }
 .settings #version-notes { display: inline-flex; align-items: center; min-height: 44px; }
 .settings #version-reason { overflow-wrap: anywhere; }
 .settings #move .error:empty { margin: 0; }
-.settings #onedrive { overflow-wrap: anywhere; }
-.settings #onedrive p:empty { margin: 0; }
 .settings #onedrive .code { font: 600 2.25rem/1.3 ui-monospace, monospace; letter-spacing: 0.08em; }
 .settings #onedrive-code { user-select: all; }
 .settings #onedrive-code-spelled { user-select: none; }
-.settings #onedrive summary, .settings #onedrive-open, .settings #onedrive-guide { display: inline-flex; align-items: center; min-height: 44px; }
-.settings #onedrive summary { display: list-item; line-height: 44px; cursor: pointer; }
+.settings #onedrive-help summary, .settings #onedrive-open, .settings #onedrive-guide { display: inline-flex; align-items: center; min-height: 44px; }
+.settings #onedrive-help summary { display: list-item; line-height: 44px; cursor: pointer; }
 .settings #onedrive .actions button { min-height: 44px; }
-.settings #logins { overflow-wrap: anywhere; }
-.settings #logins { padding: 0 1rem 1rem; }
-.settings #logins p:empty { margin: 0; }
 .settings #logins .items { margin-top: 0.5rem; }
 .settings #login-offer, .settings #login-again { padding: 0.5rem; margin-bottom: 0.5rem; }
 .settings #login-add a { display: inline-flex; align-items: center; min-height: 44px; }

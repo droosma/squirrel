@@ -69,7 +69,7 @@ export function createMockApi() {
     oneDrive: { available: true, connection: null, signIn: null, answer: 'waiting', failure: null, unreachable: false, syncs: 0, failWith: null, failReads: 0 },
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
     // `restartDelayMs` for `restartMs`, like the host that stops and starts again.
-    settings: {}, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
+    settings: {}, checks: null, checkStatus: 0, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
     proxyChange: null, proxyWrong: false,
     // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, used, expired, wrong, unsaved, publicCheck, checkResult, claimDelay, checks, checkStatus }.
     setup: null,
@@ -220,6 +220,7 @@ export function createMockApi() {
   }
 
   function settingsApi(req, res, url, body) {
+    if (state.settingsServed === false) return send(res, 404);
     if (!state.admin) return send(res, 403);
     if (req.method === 'GET') return send(res, 200, { settings: state.settings, proxyChange: state.proxyChange, backfill: state.backfill ?? null });
     if (req.method === 'POST' && url.pathname.endsWith('/public-check')) return send(res, 200, { url: `http://${req.headers.host}/setup/public-check/admin` });
@@ -227,7 +228,8 @@ export function createMockApi() {
       const checks = {};
       for (const name of Object.keys(body.settings)) checks[name.startsWith('claude') ? 'claude' : name.split('.')[0]] = 'valid';
       for (const key of Object.keys(checks)) if (!['claude', 'github', 'microsoft'].includes(key)) delete checks[key];
-      return send(res, 200, { checks });
+      if (state.checkStatus) return send(res, state.checkStatus, { error: 'test-failure', message: 'Test failure.' });
+      return send(res, 200, { checks: state.checks ?? checks });
     }
     if (state.settingsFailure) {
       const [status, failure] = state.settingsFailure;

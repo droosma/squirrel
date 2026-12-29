@@ -41,7 +41,8 @@ const shows = (expression, what) => p.waitFor(expression, { what });
 const writes = () => mock.state.requests.filter((r) => r.method !== 'GET').map((r) => [r.method, r.path, r.body]);
 
 async function open() {
-  await p.goto(`${base}/settings.html`);
+  await p.goto(`${base}/__mock/blank`);
+  await p.goto(`${base}/settings.html#users`);
   await shows(`document.querySelectorAll('#user-list li').length > 0 && document.getElementById('settings-link') !== null`, 'users');
 }
 
@@ -62,6 +63,8 @@ beforeEach(async () => {
   mock.state.requests.length = 0;
   mock.state.settings = SETTINGS();
   mock.state.settingsFailure = null;
+  mock.state.checks = null;
+  mock.state.checkStatus = 0;
   mock.state.proxyChange = null;
   mock.state.backfill = null;
   mock.state.proxyWrong = false;
@@ -170,7 +173,7 @@ test('a user without the admin role gets "Only an admin can open this" on a host
   mock.state.oneDrive.available = false;
   await p.goto(`${base}/settings.html`);
   await shows(`document.getElementById('settings-status').textContent === 'Only an admin can open this'`, 'refusal');
-  assert.equal(await p.evaluate(`document.getElementById('users').hidden`), true);
+  assert.equal(await p.evaluate(`document.getElementById('server').hidden`), true);
   assert.equal(await p.evaluate(`document.getElementById('settings-link')`), null);
   assert.equal(mock.state.requests.filter((r) => r.path === '/api/users').length, 0);
 });
@@ -243,21 +246,23 @@ test('Delete asks first with the name; Cancel sends nothing; Delete removes the 
   assert.deepEqual(writes(), [['DELETE', '/api/users/github/2', null]]);
 });
 
-test('the controls of the last admin are disabled with the reason', async () => {
+test('the last admin has no controls, and one line says why only next to other users', async () => {
   await open();
-  assert.equal(await p.evaluate(`[...${card('1')}.querySelectorAll('button, input')].map((c) => c.disabled).join()`), 'true,true,true');
+  assert.equal(await p.evaluate(`${card('1')}.querySelectorAll('button, input').length`), 0);
   assert.ok((await p.evaluate(`${card('1')}.textContent`)).includes('The last admin cannot be changed.'));
   assert.equal(await p.evaluate(`[...${card('2')}.querySelectorAll('button, input')].some((c) => c.disabled)`), false);
+  mock.state.users = [ADMIN()];
+  await open();
+  assert.equal(await p.evaluate(`${card('1')}.querySelectorAll('button, input, .reason').length`), 0);
 });
 
-test('409 last-admin shows the message and the role switch returns', async () => {
+test('409 last-admin shows the message and the controls of the now last admin go', async () => {
   mock.state.users[1].role = 'admin';
   await open();
   mock.state.users[0].role = 'user'; // another admin changed this meanwhile: monalisa is now the only one
   await toggle('2');
   await shows(`document.getElementById('users-status').textContent === 'The last admin cannot be changed.'`, 'reason');
-  await shows(`${card('2')}.querySelector('[role="switch"]').disabled`, 'last admin');
-  assert.equal(await checked('2'), true);
+  await shows(`${card('2')}.querySelector('[role="switch"]') === null`, 'last admin');
 });
 
 test('a failed change keeps the state and says why', async () => {
@@ -285,13 +290,20 @@ const form = (section) => `document.querySelector('form[data-section="${section}
 const result = (section) => p.evaluate(`${form(section)}.querySelector('[data-result]').textContent`);
 const says = (section, part, options) => p.waitFor(`${form(section)}.querySelector('[data-result]').textContent.includes(${JSON.stringify(part)})`, { what: part, ...options });
 const save = (section) => p.evaluate(`${form(section)}.querySelector('[type="submit"]').click()`);
+const openRow = (selector) => p.evaluate(`document.querySelector('${selector}').closest('details.row').open = true`);
+/** Types into a field of a row, which the row must show first. */
+const type = async (selector, words) => {
+  await openRow(selector);
+  await p.type(selector, words);
+};
+const loaded = `!document.querySelector('form[data-section="claude"]').hidden`;
 const value = (id) => p.evaluate(`document.getElementById('${id}').value`);
 /** Every field value, all text and all markup of the page. */
 const everything = () => p.evaluate(`[...document.querySelectorAll('input, select')].map((i) => i.value).join() + document.documentElement.outerHTML`);
 
 async function openConfig() {
   await open();
-  await shows(`!document.getElementById('config').hidden`, 'settings');
+  await shows(loaded, 'settings');
 }
 
 async function shot(name, w) {
@@ -312,16 +324,17 @@ test('one line says how many older links still get the new version, and only the
   assert.equal(await p.evaluate(`document.getElementById('backfill').hidden`), true);
 });
 
-test('the sections show where each value comes from and no secret', async () => {
+test('the rows show where each value comes from and no secret', async () => {
   await openConfig();
-  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#config h2')].map((h) => h.textContent)`), ['Public address', 'nginx', 'Sign-in', 'Claude', 'Media']);
   assert.equal(await text('f-claude-token-state'), 'set, ends in 9f3a, changed on 23 December 2026');
-  assert.equal(await text('f-github-clientSecret-state'), 'set on the server');
+  assert.equal(await text('f-github-clientSecret-state'), 'from the server');
+  assert.equal(await text('f-microsoft-clientId-state'), '');
   assert.equal(await value('f-claude-token'), '');
   assert.equal(await value('f-publicAddress'), 'https://squirrel.example.com');
   assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#callback-list code')].map((c) => c.textContent)`),
     ['https://squirrel.example.com/signin-oidc', 'https://squirrel.example.com/signin-github']);
   assert.ok((await p.evaluate(`${form('claude')}.textContent`)).includes('claude setup-token'));
+  assert.equal(await p.evaluate(`/not set/i.test(document.querySelector('main').textContent)`), false);
 });
 
 test('Save sends only the changed names, waits for the restart and shows the new state', async () => {
@@ -330,24 +343,63 @@ test('Save sends only the changed names, waits for the restart and shows the new
   assert.equal(await result('claude'), 'Nothing changed.'); // an empty secret field sends nothing
   assert.deepEqual(writes(), []);
 
-  await p.type('#f-github-clientId', 'x'); // typed in another section: the save must not take or lose it
-  await p.type('#f-claude-token', TOKEN);
+  await type('#f-github-clientId', 'x'); // typed in another section: the save must not take or lose it
+  await type('#f-claude-token', TOKEN);
   await save('claude');
   await says('claude', 'Restarting');
   assert.equal(await value('f-claude-token'), '');
   await says('claude', 'Saved and restarted', { timeout: 20000 });
-  assert.deepEqual(writes(), [['PUT', '/api/settings', { settings: { 'claude.token': TOKEN } }]]);
+  assert.deepEqual(writes(), [['POST', '/api/settings/check', { settings: { 'claude.token': TOKEN } }], ['PUT', '/api/settings', { settings: { 'claude.token': TOKEN } }]]);
   assert.ok((await text('f-claude-token-state')).includes('ends in oken'));
   assert.match(await value('f-github-clientId'), /x/);
   assert.equal((await everything()).includes(TOKEN), false);
 });
 
-test('Check sends the changed names and stores nothing', async () => {
+const anyway = (section) => `${form(section)}.querySelector('[data-anyway]')`;
+const offered = (section) => p.evaluate(`!${anyway(section)}.hidden`);
+
+test('Save checks first: a wrong value saves nothing', async () => {
   await openConfig();
-  await p.type('#f-claude-token', TOKEN);
-  await p.evaluate(`${form('claude')}.querySelector('[data-check]').click()`);
-  await says('claude', 'right format');
-  assert.deepEqual(writes(), [['POST', '/api/settings/check', { settings: { 'claude.token': TOKEN } }]]);
+  mock.state.checks = { github: 'wrong' };
+  await type('#f-github-clientSecret', 'wrong-secret');
+  await save('signin');
+  await says('signin', 'GitHub is wrong. Nothing was saved.');
+  assert.equal(await offered('signin'), false);
+  assert.deepEqual(writes().map(([method]) => method), ['POST']);
+  assert.equal(await value('f-github-clientSecret'), 'wrong-secret');
+});
+
+test('a value that the check refuses says why and saves nothing', async () => {
+  await openConfig();
+  mock.state.checkStatus = 400;
+  await type('#f-github-clientSecret', 'new-secret');
+  await save('signin');
+  await says('signin', 'Test failure.');
+  assert.equal(await offered('signin'), false);
+  assert.deepEqual(writes().map(([method]) => method), ['POST']);
+});
+
+test('a service out of reach is said, and Save anyway saves without another check', async () => {
+  for (const [checks, status, words] of [
+    [{ github: 'unreachable' }, 0, 'GitHub could not be checked: the provider did not answer. Nothing was saved.'],
+    [null, 504, 'The server could not check the values. Nothing was saved.'],
+  ]) {
+    mock.state.settings = SETTINGS();
+    mock.state.requests.length = 0;
+    Object.assign(mock.state, { checks, checkStatus: status, downFrom: 0, downUntil: 0 });
+    await openConfig();
+    await type('#f-github-clientSecret', 'new-secret');
+    await save('signin');
+    await says('signin', words);
+    assert.equal(await offered('signin'), true);
+    await type('#f-github-clientSecret', 'x');
+    assert.equal(await offered('signin'), false, 'another value needs another check');
+    await save('signin');
+    await says('signin', words);
+    await p.evaluate(`${anyway('signin')}.click()`);
+    await says('signin', 'Saved and restarted', { timeout: 20000 });
+    assert.deepEqual(writes().map(([method]) => method), ['POST', 'POST', 'PUT']);
+  }
 });
 
 test('the Microsoft accounts are one choice under the client id and a change is saved', async () => {
@@ -356,14 +408,14 @@ test('the Microsoft accounts are one choice under the client id and a change is 
   await p.evaluate(`document.getElementById('f-microsoft-accounts').value = 'personal'`);
   await save('signin');
   await says('signin', 'Saved and restarted', { timeout: 20000 });
-  assert.deepEqual(writes(), [['PUT', '/api/settings', { settings: { 'microsoft.accounts': 'personal' } }]]);
+  assert.deepEqual(writes().filter(([method]) => method === 'PUT'), [['PUT', '/api/settings', { settings: { 'microsoft.accounts': 'personal' } }]]);
   assert.equal(await value('f-microsoft-accounts'), 'personal');
 });
 
 test('409 no-login-left shows the reason and keeps the input', async () => {
   await openConfig();
   mock.state.settingsFailure = [409, { error: 'no-login-left', message: 'No login would work after this change.' }];
-  await p.type('#f-microsoft-clientSecret', 'new-secret');
+  await type('#f-microsoft-clientSecret', 'new-secret');
   await save('signin');
   await says('signin', 'No login would work after this change.');
   assert.equal(await value('f-microsoft-clientSecret'), 'new-secret');
@@ -375,7 +427,7 @@ test('a restart that takes longer than 60 seconds names the status command', asy
   mock.state.restartMs = 3_600_000;
   try {
     await openConfig();
-    await p.type('#f-claude-token', TOKEN);
+    await type('#f-claude-token', TOKEN);
     await save('claude');
     await says('claude', 'Restarting');
     await p.evaluate(`{ const real = Date.now; Date.now = () => real() + 61000; }`); // the minute is over
@@ -394,7 +446,7 @@ test('proof shots of the Restarting state at 390 px and 1280 px; nothing scrolls
     await width(w);
     await openConfig();
     await shot('settings', w);
-    await p.type('#f-claude-token', TOKEN);
+    await type('#f-claude-token', TOKEN);
     await save('claude');
     await says('claude', 'Restarting');
     assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= ${w}`), true, `${w}`);
@@ -405,8 +457,9 @@ test('proof shots of the Restarting state at 390 px and 1280 px; nothing scrolls
 
 async function changeNginx(address) {
   await openConfig();
+  await openRow('#f-proxyAddress');
   await p.evaluate(`document.getElementById('f-proxyAddress').value = ''`);
-  await p.type('#f-proxyAddress', address);
+  await type('#f-proxyAddress', address);
   await save('nginx');
 }
 
@@ -414,7 +467,7 @@ test('a new nginx address is kept after the check passed through it', async () =
   await changeNginx('10.0.0.6');
   await says('nginx', 'comes back within 10 minutes');
   await says('nginx', '10.0.0.6 works.', { timeout: 20000 });
-  assert.deepEqual(writes(), [['PUT', '/api/settings', { settings: { proxyAddress: '10.0.0.6' } }], ['POST', '/api/settings/public-check', null]]);
+  assert.deepEqual(writes().filter(([, path]) => path !== '/api/settings/check'), [['PUT', '/api/settings', { settings: { proxyAddress: '10.0.0.6' } }], ['POST', '/api/settings/public-check', null]]);
   assert.equal(await value('f-proxyAddress'), '10.0.0.6');
 });
 
@@ -423,12 +476,14 @@ test('a wrong nginx address says that the old one is back', async () => {
   await changeNginx('10.0.0.99');
   await says('nginx', '10.0.0.99 did not work. The old address is back.', { timeout: 20000 });
   assert.equal(await value('f-proxyAddress'), '10.0.0.5');
+  assert.equal(await p.evaluate(`document.querySelector('#address .row-state.marked').textContent`), 'Old address is back');
 });
 
 test('proof shots of the nginx card, by day and by night', async () => {
   for (const w of [390, 1280]) {
     await width(w);
     await openConfig();
+    await openRow('#f-proxyAddress');
     for (const scheme of ['light', 'dark']) {
       await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
       await shot(`nginx-settings-${scheme}`, w);
@@ -441,11 +496,12 @@ test('proof shots of the sign-in section, by day and by night; nothing scrolls s
   for (const w of [390, 1280]) {
     await width(w);
     await openConfig();
+    await openRow('#f-github-clientId');
     assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= ${w}`), true, `${w}`);
     for (const scheme of ['light', 'dark']) {
       await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
       if (!process.env.SHOT) continue;
-      const clip = await p.evaluate(`(() => { const r = document.getElementById('signin-heading').parentElement.getBoundingClientRect();
+      const clip = await p.evaluate(`(() => { const r = document.getElementById('logins').getBoundingClientRect();
         return { x: r.x, y: r.y + scrollY, width: r.width, height: r.height, scale: 1 }; })()`);
       const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip }, p.sessionId);
       await writeFile(`${process.env.SHOT}-signin-${scheme}-${w}.png`, Buffer.from(data, 'base64'));

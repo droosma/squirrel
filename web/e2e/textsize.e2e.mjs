@@ -103,7 +103,7 @@ test('the other pages do not scroll sideways, and their fields keep room for tex
     topics: ['topics.html', `document.querySelectorAll('#topics li').length > 0`],
     topic: ['topics.html?id=t1', `document.getElementById('topic-name').textContent === 'Distributed systems'`],
     ask: ['ask.html?ask=a1', `document.querySelector('#answer-body .squirrel-burying') !== null`],
-    settings: ['settings.html', `document.querySelectorAll('#user-list li').length > 0 && !document.getElementById('config').hidden && !document.getElementById('move').hidden`],
+    settings: ['settings.html', `document.querySelectorAll('#user-list li').length > 0 && !document.querySelector('form[data-section="claude"]').hidden && !document.getElementById('export-form').hidden`],
     note: ['note.html?id=none', `document.getElementById('status').textContent !== ''`],
   };
   for (const [name, [path, ready]] of Object.entries(pages)) {

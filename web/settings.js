@@ -1,10 +1,11 @@
-// Settings page. The stored settings (capture contract v15) are one form per section; Save waits for the restart.
-// Section "Version" (capture contract v20): the release that runs, and the update to a newer one, followed over the restart.
-// Section Users (capture contract v14): requests on top, the list, add by GitHub name, role, block and
+// Settings page: two lists of rows, one open at a time. Each row shows its state (lib/settings.js), and a row that needs
+// the user comes first. The stored settings (capture contract v15) are one form per part; Save checks, then waits for the restart.
+// Row "Version" (capture contract v20): the release that runs, and the update to a newer one, followed over the restart.
+// Row "People" (capture contract v14): requests on top, the list, add by GitHub name, role, block and
 // delete. After every change the list is read again, so it shows what the server has. Text is set with textContent (D21).
-// Section "How you sign in" (capture contract v29): for every user. Add, merge and remove a login.
-// Card "Obsidian in OneDrive" (capture contract v28): for every user. An admin also sees that the server has no OneDrive.
-// Section "Move or keep a copy" (capture contract v21): one export of the whole server, followed until it is gone.
+// Row "Sign-in" (capture contract v29): for every user. Add, merge and remove a login.
+// Row "Obsidian" (capture contract v28): for every user. An admin also sees that the server has no OneDrive.
+// Row "Backup and move" (capture contract v21): one export of the whole server, followed until it is gone.
 import { getPrincipal, getProviders, logoutForm, renderAuthLink, showAuthProblem, signInButtons, startServiceWorker } from './lib/page.js';
 import { mountAir } from './lib/scene.js';
 import {
@@ -15,6 +16,7 @@ import {
   callbackUrls, changedSettings, checkSettings, fieldValue, readSettings, saveSettings, SECRETS, STATUS_COMMAND,
   stateText, tokenWarning, waitForRestart, EXPORT_FILE_URL, passwordProblem, readExport, sentence, sizeText, startExport,
   followUpdate, readUpdate, startUpdate, versionView, followProxy,
+  addressState, claudeState, exportState as exportRow, mediaState, obsidianState, peopleState, signInState, versionState,
 } from './lib/settings.js';
 import {
   canWrite, connectOneDrive, disconnectOneDrive, GUIDE_URL, needsSignIn, notesText, pollDelay, pollSignIn, readOneDrive,
@@ -30,6 +32,14 @@ const PROVIDERS = { github: 'GitHub', aad: 'Microsoft' };
 const ADMIN_ONLY = 'Only an admin can open this';
 const AGAIN_URL = '/settings.html?again=1#logins';
 const RELOAD_MS = 2000; // long enough to read "Updated to"
+const COPIED_MS = 2000;
+const ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+const COPY_ICON = `${ICON}<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>`;
+const CHECK_ICON = `${ICON}<path d="m4 12 5 5L20 6"/></svg>`;
+let own = ''; // the name of this session
+let hasLogins; // undefined until the server said
+let settingsRead = false;
+let noSettings = false; // a host without stored settings (D47)
 let users = [];
 let loadSeq = 0; // only the newest read of the list is shown
 let settings = {}; // the last GET /api/settings
@@ -54,6 +64,89 @@ const el = (tag, className, value) => {
   return node;
 };
 
+// The state of a row is the name a screen reader hears after the name of the row.
+const PROPER = /^(GitHub|Microsoft|OneDrive)/;
+
+function setRow(id, { text = '', marked = false, act = false } = {}) {
+  const row = $(id);
+  const state = row.querySelector('.row-state');
+  const name = row.querySelector('.row-name').textContent;
+  state.textContent = text;
+  state.classList.toggle('marked', marked);
+  state.classList.toggle('act', act);
+  row.toggleAttribute('data-marked', marked);
+  const spoken = !text || PROPER.test(text) ? text : text[0].toLowerCase() + text.slice(1);
+  row.querySelector('summary').setAttribute('aria-label', spoken ? `${name}, ${spoken}` : name);
+  order(row.parentElement);
+}
+
+const places = new Map(); // the place of each row in the page as written
+
+/** The rows that need the user come first. A list with an open row stays as it is, so nothing moves under the hand. */
+function order(list) {
+  const rows = [...list.children];
+  if (rows.some((row) => row.open)) return;
+  const sorted = [...rows].sort((a, b) => b.hasAttribute('data-marked') - a.hasAttribute('data-marked') || places.get(a) - places.get(b));
+  if (sorted.every((row, i) => row === rows[i])) return;
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  list.append(...sorted);
+  focused?.focus({ preventScroll: true });
+}
+
+function setUpRows() {
+  for (const list of document.querySelectorAll('.group')) {
+    [...list.children].forEach((row, i) => places.set(row, i));
+    for (const row of list.children) row.addEventListener('toggle', () => order(list));
+  }
+  window.addEventListener('hashchange', openLinked);
+}
+
+/** `#<row>` and the return from a provider open their row and put the focus there. */
+function openLinked() {
+  const query = new URLSearchParams(location.search);
+  const id = location.hash.slice(1) || (query.has('login') || query.has('again') ? 'logins' : '');
+  const row = [...document.querySelectorAll('details.row')].find((r) => r.id === id);
+  if (!row || row.closest('[hidden]')) return;
+  row.open = true;
+  row.querySelector('summary').focus();
+}
+
+function showRow(id, shown) {
+  const row = $(id);
+  row.hidden = !shown;
+  const list = row.parentElement;
+  list.parentElement.hidden = [...list.children].every((r) => r.hidden) || (list.parentElement.id === 'server' && !admin);
+}
+
+/** An icon that copies the text of `source`, to stand directly after it. */
+function copyButton(name, source) {
+  const button = el('button', 'secondary icon-button copy');
+  button.type = 'button';
+  button.setAttribute('aria-label', name);
+  button.innerHTML = COPY_ICON; // a fixed string, not data (D21)
+  const said = el('span', 'visually-hidden');
+  said.setAttribute('role', 'status');
+  let timer;
+  button.addEventListener('click', async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(source.textContent);
+      button.innerHTML = CHECK_ICON;
+      said.className = 'visually-hidden';
+      said.textContent = 'Copied';
+      timer = setTimeout(() => {
+        button.innerHTML = COPY_ICON;
+        said.textContent = '';
+      }, COPIED_MS);
+    } catch {
+      getSelection().selectAllChildren(source);
+      said.className = 'meta copy-failed';
+      said.textContent = 'Select and copy it';
+    }
+  });
+  return [button, said];
+}
+
 startServiceWorker();
 mountAir(document.querySelector('header'));
 start();
@@ -63,12 +156,17 @@ async function start() {
   const principal = await getPrincipal();
   if (!principal) return showAuthProblem($('banner'));
   admin = isAdmin(principal);
+  own = principal.userDetails ?? '';
+  setUpRows();
+  $('you').hidden = false;
+  $('server').hidden = !admin;
+  $('signin-admin').hidden = !admin;
+  openLinked();
   setUpOneDrive();
   me = `${principal.identityProvider}:${principal.userId}`;
   setUpLogins();
   if (!admin) return adminOnly();
   await header; // its request count must not overwrite a newer one
-  $('users').hidden = false;
   $('add-user').addEventListener('submit', add);
   setUpSettings();
   $('export-form').addEventListener('submit', makeExport);
@@ -81,10 +179,9 @@ async function start() {
 
 async function adminOnly() {
   admin = false;
-  $('users').hidden = true;
-  $('config').hidden = true;
-  $('move').hidden = true;
-  $('version').hidden = true;
+  $('server').hidden = true;
+  $('signin-admin').hidden = true;
+  if (hasLogins === false) showRow('logins', false);
   $('backfill').hidden = true;
   exportRun++;
   updateRun++;
@@ -113,6 +210,7 @@ async function load() {
   if (read) users = result.body.users;
   $('settings-status').textContent = read ? '' : 'Could not load the users.';
   render();
+  setRow('users', read ? peopleState(users) : { text: 'Could not load', marked: true });
 }
 
 function render() {
@@ -140,7 +238,7 @@ async function run(card, send) {
 function button(label, user, onClick, className = 'secondary') {
   const node = el('button', className, label);
   node.type = 'button';
-  node.setAttribute('aria-label', `${label} ${displayName(user)}`);
+  node.setAttribute('aria-label', `${label} ${displayName(user, own)}`);
   node.addEventListener('click', () => onClick(node.closest('li')));
   return node;
 }
@@ -150,7 +248,7 @@ function card(user, facts) {
   li.dataset.id = `${user.provider}:${user.userId}`;
   const parts = [PROVIDERS[user.provider] ?? user.provider];
   if (user.name && user.login) parts.push(user.login);
-  li.append(el('h3', '', displayName(user)), el('p', 'meta', [...parts, ...facts].join(' · ')));
+  li.append(el('h3', '', displayName(user, own)), el('p', 'meta', [...parts, ...facts].join(' · ')));
   return li;
 }
 
@@ -167,6 +265,11 @@ function requestCard(user) {
 function userCard(user) {
   const facts = [user.role, user.status, user.isMe ? 'you' : null].filter(Boolean);
   const li = card(user, facts);
+  if (isLastAdmin(user, users)) {
+    // Somebody looks for the controls only next to other users who have them.
+    if (users.length > 1) li.append(el('p', 'meta reason', LAST_ADMIN_REASON));
+    return li;
+  }
   const actions = el('div', 'actions');
   if (user.status === 'declined') {
     actions.append(button('Accept', user, setStatus(user, 'active'), ''));
@@ -175,7 +278,7 @@ function userCard(user) {
     const box = el('input');
     box.type = 'checkbox';
     box.setAttribute('role', 'switch');
-    box.setAttribute('aria-label', `Admin role for ${displayName(user)}`);
+    box.setAttribute('aria-label', `Admin role for ${displayName(user, own)}`);
     box.checked = user.role === 'admin';
     box.addEventListener('change', () => run(li, () => changeUser(user, { role: box.checked ? 'admin' : 'user' })));
     label.append(box, ' Admin');
@@ -185,21 +288,12 @@ function userCard(user) {
   }
   actions.append(button('Delete', user, () => confirmDelete(user, li), 'secondary danger'));
   li.append(actions);
-  if (isLastAdmin(user, users)) {
-    const reason = el('p', 'meta reason', LAST_ADMIN_REASON);
-    reason.id = 'last-admin-reason';
-    for (const control of actions.querySelectorAll('button, input')) {
-      control.disabled = true;
-      control.setAttribute('aria-describedby', reason.id);
-    }
-    li.append(reason);
-  }
   return li;
 }
 
 function confirmDelete(user, li) {
   const dialog = $('delete-dialog');
-  $('delete-question').textContent = `Delete ${displayName(user)}? Their items go too. This cannot be undone.`;
+  $('delete-question').textContent = `Delete ${displayName(user, own)}? Their items go too. This cannot be undone.`;
   // On submit, not on close: the close event of an earlier question can arrive after this one opened.
   dialog.querySelector('form').onsubmit = (event) => {
     if (event.submitter.value === 'delete') run(li, () => deleteUser(user));
@@ -218,7 +312,7 @@ async function add(event) {
   submit.disabled = false;
 }
 
-const forms = () => [...document.querySelectorAll('#config form')];
+const forms = () => [...document.querySelectorAll('form[data-section]')];
 const inputs = (form) => [...form.querySelectorAll('[data-setting]')];
 const labelOf = (name) => document.querySelector(`[data-setting="${name}"]`)?.labels[0].textContent;
 
@@ -228,7 +322,9 @@ function setUpSettings() {
       event.preventDefault();
       save(form);
     });
-    form.querySelector('[data-check]')?.addEventListener('click', () => check(form));
+    const anyway = form.querySelector('[data-anyway]');
+    anyway.addEventListener('click', () => save(form, true));
+    form.addEventListener('input', () => { anyway.hidden = true; });
   }
 }
 
@@ -236,11 +332,14 @@ function setUpSettings() {
 async function loadSettings(filled = forms()) {
   const { status, body } = await readSettings();
   if (status === 401) return showAuthProblem($('banner'));
-  if (status === 404) return; // a host without stored settings (D47)
+  if (status === 404) return showSettingsRows(false); // a host without stored settings (D47)
   if (status !== 200 || !body?.settings) {
-    if (status !== 403) $('settings-status').textContent = 'Could not load the settings.';
+    if (status === 403) return;
+    $('settings-status').textContent = 'Could not load the settings.';
+    if (!settingsRead) for (const id of ['claude', 'address', 'media']) setRow(id, { text: 'Could not load', marked: true });
     return;
   }
+  settingsRead = true;
   settings = body.settings;
   proxyChange = body.proxyChange ?? null;
   $('backfill').textContent = body.backfill ? `Older links get the new version: ${body.backfill.left} left` : '';
@@ -251,8 +350,18 @@ async function loadSettings(filled = forms()) {
   $('token-warning').textContent = warning;
   $('token-warning').hidden = !warning;
   renderCallbacks();
-  $('config').hidden = false;
+  for (const form of forms()) form.hidden = false;
+  showSettingsRows(true);
+  setRow('claude', claudeState(settings['claude.token']));
+  setRow('address', addressState(settings.publicAddress));
+  setRow('media', mediaState(settings['media.enabled']));
   if (proxyChange?.state === 'pending' && !followsProxy) watchProxy(proxyChange.address);
+}
+
+function showSettingsRows(shown) {
+  noSettings = !shown;
+  for (const id of ['claude', 'address', 'media']) showRow(id, shown);
+  if (noSettings && hasLogins === false) showRow('logins', false);
 }
 
 let followsProxy = false;
@@ -262,6 +371,7 @@ async function watchProxy(address, earlier) {
   const out = form.querySelector('[data-result]');
   followsProxy = true;
   busy(true, form);
+  setRow('address', { text: 'Checking nginx' });
   out.textContent = `Checking ${address}\u2026 When it does not work, the old address comes back within 10 minutes.`;
   const outcome = await followProxy(address, { earlier });
   if (outcome !== 'unknown') await loadSettings([form]);
@@ -272,6 +382,7 @@ async function watchProxy(address, earlier) {
     reverted: `${address} did not work. The old address is back.`,
     unknown: `The server did not answer. It puts the old address back when ${address} does not work.`,
   }[outcome];
+  if (outcome !== 'kept') setRow('address', { text: outcome === 'reverted' ? 'Old address is back' : 'No answer', marked: true });
 }
 
 function renderCallbacks() {
@@ -279,14 +390,8 @@ function renderCallbacks() {
   $('callbacks').hidden = urls.length === 0;
   $('callback-list').replaceChildren(...urls.map(([provider, url]) => {
     const li = el('li', 'callback');
-    const copy = el('button', 'secondary small', 'Copy');
-    copy.type = 'button';
-    copy.setAttribute('aria-label', `Copy the ${provider} callback address`);
-    copy.addEventListener('click', () => navigator.clipboard.writeText(url).then(
-      () => { copy.textContent = 'Copied'; },
-      () => { copy.textContent = 'Select and copy it'; },
-    ));
-    li.append(el('span', '', `${provider}: `), el('code', '', url), copy);
+    const address = el('code', '', url);
+    li.append(el('span', 'callback-name', `${provider}: `), address, ...copyButton('Copy the address', address));
     return li;
   }));
 }
@@ -300,43 +405,41 @@ function settingFailure(result) {
 
 function busy(value, form) {
   // A save restarts the server: no other section may send meanwhile.
-  for (const button of document.querySelectorAll('#config .actions button')) button.disabled = value;
+  for (const button of document.querySelectorAll('form[data-section] .actions button')) button.disabled = value;
   for (const input of inputs(form)) input.disabled = value;
 }
 
 const CHECKED = { github: 'GitHub', microsoft: 'Microsoft', claude: 'Claude token' };
-const VERDICTS = { valid: 'works', wrong: 'is wrong', 'wrong-accounts': 'does not accept this app with this choice of accounts: check the client id, and choose the same as \u201cSupported account types\u201d', unreachable: 'could not be checked: the provider did not answer' };
+const VERDICTS = { wrong: 'is wrong', 'wrong-accounts': 'does not accept this app with this choice of accounts: check the client id, and choose the same as \u201cSupported account types\u201d', unreachable: 'could not be checked: the provider did not answer' };
 
-async function check(form) {
+/** True when the save can go on. Else the form says why, and offers "Save anyway" when a service is out of reach. */
+async function checked(form, changes) {
   const out = form.querySelector('[data-result]');
-  const changes = changesOf(form);
-  if (Object.keys(changes).length === 0) {
-    out.textContent = 'Change a value first.';
-    return;
-  }
-  busy(true, form);
   out.textContent = 'Checking\u2026';
   const result = await checkSettings(changes);
-  busy(false, form);
-  if (result.status !== 200) {
-    out.textContent = settingFailure(result);
-    return;
-  }
-  const lines = Object.entries(result.body?.checks ?? {}).map(([key, verdict]) => {
-    if (key === 'claude' && verdict === 'valid') return 'The Claude token has the right format. It is not tried.';
-    return `${CHECKED[key] ?? key} ${VERDICTS[verdict] ?? verdict}.`;
-  });
-  out.textContent = lines.join(' ') || 'The format is right.';
+  const verdicts = Object.entries(result.body?.checks ?? {}).filter(([, verdict]) => verdict !== 'valid');
+  if (result.status === 200 && !verdicts.length) return true;
+  const unreachable = result.status >= 500 || (result.status === 200 && verdicts.every(([, verdict]) => verdict === 'unreachable'));
+  form.querySelector('[data-anyway]').hidden = !unreachable;
+  if (result.status >= 500) out.textContent = 'The server could not check the values. Nothing was saved.';
+  else if (result.status !== 200) out.textContent = settingFailure(result);
+  else out.textContent = `${verdicts.map(([key, verdict]) => `${CHECKED[key] ?? key} ${VERDICTS[verdict] ?? verdict}.`).join(' ')} Nothing was saved.`;
+  return false;
 }
 
-async function save(form) {
+async function save(form, anyway = false) {
   const out = form.querySelector('[data-result]');
   const changes = changesOf(form);
+  form.querySelector('[data-anyway]').hidden = true;
   if (Object.keys(changes).length === 0) {
     out.textContent = 'Nothing changed.';
     return;
   }
   busy(true, form);
+  if (!anyway && !await checked(form, changes)) {
+    busy(false, form);
+    return;
+  }
   out.textContent = 'Saving\u2026';
   const result = await saveSettings(changes);
   if (result.status !== 202) {
@@ -357,8 +460,9 @@ async function save(form) {
     : `Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.${moved}`;
 }
 
-function showVersion({ text, reason = '', offer = false }, notesUrl) {
-  $('version').hidden = false;
+function showVersion({ text, reason = '', offer = false }, notesUrl, row) {
+  showRow('version', true);
+  setRow('version', row);
   // The same words again would be announced again.
   if ($('version-state').textContent !== text) $('version-state').textContent = text;
   $('version-reason').textContent = reason;
@@ -368,13 +472,15 @@ function showVersion({ text, reason = '', offer = false }, notesUrl) {
   if (offer) $('version-notes').href = notesUrl;
 }
 
+const showUpdate = (body) => showVersion(versionView(body), body.notesUrl, versionState(body));
+
 async function loadVersion() {
   const { status, body } = await readUpdate();
   if (status === 401) return showAuthProblem($('banner'));
-  if (status === 403 || status === 404) return; // no admin, or a host without updates (D47)
-  if (status !== 200 || !body?.state) return showVersion(versionView({ state: 'idle' }));
-  if (!body.current) return; // not installed from a release: nothing to say
-  showVersion(versionView(body), body.notesUrl);
+  if (status === 403 || status === 404) return showRow('version', false); // no admin, or a host without updates (D47)
+  if (status !== 200 || !body?.state) return showVersion(versionView({ state: 'idle' }), undefined, { text: 'Could not check' });
+  if (!body.current) return showRow('version', false); // not installed from a release: nothing to say
+  showUpdate(body);
   if (body.state === 'running') watchUpdate();
 }
 
@@ -383,13 +489,14 @@ async function watchUpdate() {
   const { status, body } = await followUpdate();
   if (run !== updateRun) return;
   if (status === 401) {
-    $('version').hidden = true;
+    showRow('version', false);
     return showAuthProblem($('banner'));
   }
   if (status === 403) return adminOnly();
-  if (status === 0) return showVersion({ text: 'The server has not answered for 5 minutes. Load this page again later.' });
-  if (body.state !== 'done') return showVersion(versionView(body), body.notesUrl);
-  showVersion({ text: `Updated to ${body.to ?? body.current}` });
+  if (status === 0) return showVersion({ text: 'The server has not answered for 5 minutes. Load this page again later.' }, undefined, { text: 'No answer', marked: true });
+  if (body.state !== 'done') return showUpdate(body);
+  const version = body.to ?? body.current;
+  showVersion({ text: `Updated to ${version}` }, undefined, { text: version });
   setTimeout(() => location.reload(), RELOAD_MS);
 }
 
@@ -411,7 +518,7 @@ async function update() {
     $('version-reason').hidden = false;
     return;
   }
-  showVersion(versionView({ state: 'running' }));
+  showUpdate({ state: 'running' });
   $('version-heading').focus(); // the button is gone
   watchUpdate();
 }
@@ -419,7 +526,8 @@ async function update() {
 function showExport(state, { size, message } = {}) {
   const before = exportState;
   exportState = state;
-  $('move').hidden = false;
+  showRow('move', true);
+  setRow('move', exportRow(state));
   $('export-form').hidden = state === 'running' || state === 'ready';
   const link = $('export-download');
   link.hidden = state !== 'ready';
@@ -442,7 +550,7 @@ async function watchExport() {
     if (status === 401) return showAuthProblem($('banner'));
     if (status === 200) showExport(body.state, body);
     else if (status === 404 && body?.error === 'no-export') showExport('none');
-    else if (status === 403 || status === 404) return; // a host without export (D47)
+    else if (status === 403 || status === 404) return showRow('move', false); // a host without export (D47)
     if ((status === 200 || status === 404) && !['running', 'ready'].includes(exportState)) return;
     await new Promise((resolve) => { setTimeout(resolve, exportState === 'ready' ? 5000 : 1000); });
     if (run !== exportRun) return;
@@ -491,17 +599,11 @@ function setUpOneDrive() {
   $('onedrive-write').addEventListener('click', () => changeOneDrive(writeNotes, 'Squirrel writes your notes now.'));
   $('onedrive-disconnect').addEventListener('click', confirmDisconnect);
   $('onedrive-retry').addEventListener('click', () => changeOneDrive(readOneDrive));
-  $('onedrive-copy').addEventListener('click', copyCode);
+  const [copy, said] = copyButton('Copy the code', $('onedrive-code'));
+  copy.id = 'onedrive-copy';
+  said.id = 'onedrive-copied';
+  $('onedrive-code-spelled').after(copy, said);
   driveLoaded = loadOneDrive();
-}
-
-async function copyCode() {
-  try {
-    await navigator.clipboard.writeText($('onedrive-code').textContent);
-    $('onedrive-copy').textContent = 'Copied';
-  } catch {
-    $('onedrive-copy').textContent = 'Select and copy it';
-  }
 }
 
 /** The same words again would be announced again. */
@@ -518,7 +620,7 @@ async function loadOneDrive(read = readOneDrive) {
 function showOneDrive({ status, body }) {
   if (status === 401) return void showAuthProblem($('banner'));
   if (status === 404) { // a host without OneDrive (D47)
-    $('onedrive').hidden = true;
+    showRow('onedrive', false);
     return sayNothingForUser();
   }
   if (!body?.state) return oneDriveFailed(status);
@@ -530,7 +632,8 @@ function showOneDrive({ status, body }) {
 
 /** The server did not answer: what it showed last stays, and the page asks again while something runs. */
 function oneDriveFailed(status) {
-  $('onedrive').hidden = false;
+  showRow('onedrive', true);
+  if (!drive) setRow('onedrive', { text: 'Could not load', marked: true });
   say('onedrive-result', status === 0 ? 'You are offline. Squirrel cannot ask for the state of OneDrive.' : 'Could not load the state of OneDrive. Try again later.');
   $('onedrive-retry').hidden = false;
   waitForOneDrive();
@@ -548,7 +651,8 @@ function renderOneDrive() {
   const connected = state === 'connected';
   const card = $('onedrive');
   const focused = card.contains(document.activeElement) ? document.activeElement : null;
-  card.hidden = !available && !admin;
+  showRow('onedrive', available || admin);
+  setRow('onedrive', obsidianState(drive));
   sayNothingForUser();
   $('onedrive-unavailable').hidden = available;
   $('onedrive-intro').hidden = state !== 'not-connected';
@@ -556,7 +660,7 @@ function renderOneDrive() {
   if (signIn && $('onedrive-code').textContent !== signIn.userCode) {
     $('onedrive-code').textContent = signIn.userCode;
     $('onedrive-code-spelled').textContent = `Code: ${spelled(signIn.userCode)}`;
-    $('onedrive-copy').textContent = 'Copy';
+    $('onedrive-copied').textContent = '';
   }
   if (signIn?.address.startsWith('https://')) $('onedrive-open').href = signIn.address;
   else $('onedrive-open').removeAttribute('href');
@@ -623,9 +727,14 @@ function setUpLogins() {
 async function loadLogins() {
   const { status, body } = await readLogins();
   if (status === 401) return void showAuthProblem($('banner'));
-  if (status === 403 || status === 404) return; // no access, or a host without logins (D47)
-  $('logins').hidden = false;
+  if (status === 403 || status === 404) { // no access, or a host without logins (D47)
+    hasLogins = false;
+    return showRow('logins', admin && !noSettings);
+  }
+  hasLogins = true;
+  showRow('logins', true);
   if (status !== 200 || !body?.logins) {
+    setRow('logins', { text: 'Could not load', marked: true });
     say('logins-result', 'Could not load your logins. Load this page again.');
     return;
   }
@@ -642,6 +751,12 @@ function loginRow(login) {
   li.append(el('h3', '', provider));
   const facts = [login.name, login.current ? 'this session' : null].filter(Boolean);
   if (facts.length) li.append(el('p', 'meta', facts.join(' \u00b7 ')));
+  const reason = removeBlock(login, logins.logins);
+  if (reason) {
+    // With one login there is nothing to remove, so nobody looks for it.
+    if (logins.logins.length > 1) li.append(el('p', 'meta reason', reason));
+    return li;
+  }
   const actions = el('div', 'actions');
   const remove = el('button', 'secondary danger', 'Remove');
   remove.type = 'button';
@@ -649,14 +764,6 @@ function loginRow(login) {
   remove.addEventListener('click', () => confirmRemove(login));
   actions.append(remove);
   li.append(actions);
-  const reason = removeBlock(login, logins.logins);
-  if (reason) {
-    const line = el('p', 'meta reason', reason);
-    line.id = `login-reason-${login.provider}`;
-    remove.disabled = true;
-    remove.setAttribute('aria-describedby', line.id);
-    li.append(line);
-  }
   return li;
 }
 
@@ -672,10 +779,9 @@ function addControls() {
       return add;
     }
     if (!admin) return null;
-    const line = el('p', 'meta', `${provider}: `);
-    const link = el('a', '', 'Set it up under Sign-in');
-    link.href = '#signin-heading';
-    link.setAttribute('aria-label', `Set it up under Sign-in: ${provider}`);
+    const line = el('p');
+    const link = el('a', '', `Set up ${provider}`);
+    link.href = `#f-${id === 'aad' ? 'microsoft' : id}-clientId`;
     line.append(link);
     return line;
   }).filter(Boolean);
@@ -684,6 +790,7 @@ function addControls() {
 function renderLogins() {
   $('login-list').replaceChildren(...logins.logins.map(loginRow));
   $('login-add').replaceChildren(...addControls());
+  setRow('logins', signInState(logins.logins));
 }
 
 /** The return from the provider (`?login=`): says what happened, or asks about the merge. */
@@ -718,7 +825,7 @@ async function goOn() {
   }
   const button = wanted.action === 'add'
     ? $('login-add').querySelector(`button[data-provider="${wanted.provider}"]`)
-    : $('login-list').querySelector(`li[data-provider="${wanted.provider}"] button:enabled`);
+    : $('login-list').querySelector(`li[data-provider="${wanted.provider}"] button`);
   say('logins-result', button ? goOnText(wanted) : 'You are signed in again.');
   (button ?? $('logins-heading')).focus();
 }

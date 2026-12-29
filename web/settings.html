@@ -31,226 +31,249 @@
     <h1>Settings</h1>
     <p id="settings-status" class="status" role="status"></p>
     <p id="backfill" class="meta" hidden></p>
-    <section id="version" aria-labelledby="version-heading" hidden>
-      <h2 id="version-heading" tabindex="-1">Version</h2>
-      <div role="status">
-        <p id="version-state"></p>
-        <p id="version-reason" class="error" hidden></p>
-      </div>
-      <div id="version-offer" class="actions" hidden>
-        <a id="version-notes">What is new</a>
-        <button type="button" id="update-now">Update now</button>
+    <section id="you" aria-labelledby="you-title" hidden>
+      <h2 id="you-title">You</h2>
+      <div class="group">
+        <details class="row" name="settings" id="logins">
+          <summary id="logins-heading" aria-label="Sign-in"><span class="row-line"><span class="row-name">Sign-in</span><span class="row-state"></span></span></summary>
+          <div class="row-body">
+            <p id="logins-result" class="status" role="status"></p>
+            <div id="login-again" tabindex="-1" role="group" aria-labelledby="login-again-text" hidden>
+              <p id="login-again-text">To change how you sign in, first sign in again.</p>
+              <div id="login-again-buttons"></div>
+            </div>
+            <div id="login-offer" tabindex="-1" role="group" aria-labelledby="login-offer-text" hidden>
+              <p id="login-offer-text"></p>
+              <div class="actions">
+                <button type="button" id="login-merge">Bring together</button>
+                <button type="button" id="login-leave" class="secondary">Leave it</button>
+              </div>
+            </div>
+            <ul id="login-list" class="items" aria-label="Your logins"></ul>
+            <div id="login-add" class="actions"></div>
+            <div id="signin-admin" hidden>
+              <h3>Apps of the login providers</h3>
+              <form data-section="signin" novalidate hidden>
+                <div id="callbacks">
+                  <p>Register these callback addresses with the login providers:</p>
+                  <ul class="links" id="callback-list"></ul>
+                </div>
+                <div class="field">
+                  <label for="f-microsoft-clientId">Microsoft client ID</label>
+                  <input type="text" id="f-microsoft-clientId" data-setting="microsoft.clientId" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientId-state">
+                  <p class="meta" id="f-microsoft-clientId-state" data-state="microsoft.clientId"></p>
+                </div>
+                <div class="field">
+                  <label for="f-microsoft-accounts">Accounts that sign in with Microsoft</label>
+                  <select id="f-microsoft-accounts" data-setting="microsoft.accounts" aria-describedby="f-microsoft-accounts-help f-microsoft-accounts-state">
+                    <option value="all">Personal and work accounts</option>
+                    <option value="personal">Only personal accounts</option>
+                  </select>
+                  <p class="meta" id="f-microsoft-accounts-help">It must be the same as “Supported account types” at Microsoft.</p>
+                  <p class="meta" id="f-microsoft-accounts-state" data-state="microsoft.accounts"></p>
+                </div>
+                <div class="field">
+                  <label for="f-microsoft-clientSecret">Microsoft client secret</label>
+                  <input type="password" id="f-microsoft-clientSecret" data-setting="microsoft.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientSecret-state">
+                  <p class="meta" id="f-microsoft-clientSecret-state" data-state="microsoft.clientSecret"></p>
+                </div>
+                <div class="field">
+                  <label for="f-github-clientId">GitHub client ID</label>
+                  <input type="text" id="f-github-clientId" data-setting="github.clientId" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientId-state">
+                  <p class="meta" id="f-github-clientId-state" data-state="github.clientId"></p>
+                </div>
+                <div class="field">
+                  <label for="f-github-clientSecret">GitHub client secret</label>
+                  <input type="password" id="f-github-clientSecret" data-setting="github.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientSecret-state">
+                  <p class="meta" id="f-github-clientSecret-state" data-state="github.clientSecret"></p>
+                </div>
+                <div class="actions">
+                  <button type="submit">Save</button>
+                  <button type="button" class="secondary" data-anyway hidden>Save anyway</button>
+                </div>
+                <p class="status" role="status" data-result></p>
+              </form>
+            </div>
+          </div>
+        </details>
+        <details class="row" name="settings" id="onedrive">
+          <summary id="onedrive-heading" aria-label="Obsidian"><span class="row-line"><span class="row-name">Obsidian</span><span class="row-state"></span></span></summary>
+          <div class="row-body">
+            <p id="onedrive-unavailable" hidden>This server has no OneDrive yet. <a id="onedrive-guide">How to set it up</a></p>
+            <p id="onedrive-intro" hidden>Squirrel writes your links and what you learned as notes to your OneDrive, to open in Obsidian. It can see only its own folder there.</p>
+            <div id="onedrive-signin" hidden>
+              <p>Open Microsoft and enter this code:</p>
+              <p class="code copy-line"><span id="onedrive-code" aria-hidden="true"></span><span id="onedrive-code-spelled" class="visually-hidden"></span></p>
+              <div class="actions">
+                <a id="onedrive-open" class="oauth" target="_blank" rel="noopener noreferrer">Open Microsoft</a>
+              </div>
+            </div>
+            <div id="onedrive-connected" hidden>
+              <p>Account: <span id="onedrive-account"></span></p>
+              <p id="onedrive-folder-line">Folder: <span id="onedrive-folder"></span></p>
+              <p id="onedrive-notes"></p>
+            </div>
+            <div role="status">
+              <p id="onedrive-waiting"></p>
+              <p id="onedrive-trouble" class="warning"></p>
+              <p id="onedrive-advice"></p>
+              <p id="onedrive-result" class="status"></p>
+            </div>
+            <div class="actions">
+              <button type="button" id="onedrive-connect" hidden></button>
+              <button type="button" id="onedrive-write" hidden>Write now</button>
+              <button type="button" id="onedrive-disconnect" class="secondary" hidden>Disconnect</button>
+              <button type="button" id="onedrive-retry" class="secondary" hidden>Try again</button>
+            </div>
+            <details id="onedrive-help" hidden>
+              <summary>How to open it in Obsidian</summary>
+              <p>On a computer with OneDrive, open the folder of Squirrel as a vault, or move it into your vault.</p>
+              <p>On Android, Obsidian cannot open a folder of the OneDrive app. A sync app is needed. Squirrel has not tested one.</p>
+            </details>
+          </div>
+        </details>
       </div>
     </section>
-    <section id="users" aria-labelledby="users-heading" hidden>
-      <h2 id="users-heading">Users</h2>
-      <p id="users-status" class="status" role="status"></p>
-      <div id="requests" hidden>
-        <h3>Requests</h3>
-        <ul id="request-list" class="items" aria-label="Access requests"></ul>
+    <section id="server" aria-labelledby="server-title" hidden>
+      <h2 id="server-title">This server</h2>
+      <div class="group">
+        <details class="row" name="settings" id="version">
+          <summary id="version-heading" aria-label="Version"><span class="row-line"><span class="row-name">Version</span><span class="row-state"></span></span></summary>
+          <div class="row-body">
+            <div role="status">
+              <p id="version-state"></p>
+              <p id="version-reason" class="error" hidden></p>
+            </div>
+            <div id="version-offer" class="actions" hidden>
+              <a id="version-notes">What is new</a>
+              <button type="button" id="update-now">Update now</button>
+            </div>
+          </div>
+        </details>
+        <details class="row" name="settings" id="users">
+          <summary id="users-heading" aria-label="People"><span class="row-line"><span class="row-name">People</span><span class="row-state"></span></span></summary>
+          <div class="row-body">
+            <p id="users-status" class="status" role="status"></p>
+            <div id="requests" hidden>
+              <h3>Requests</h3>
+              <ul id="request-list" class="items" aria-label="Access requests"></ul>
+            </div>
+            <ul id="user-list" class="items" aria-label="Users"></ul>
+            <form id="add-user">
+              <label for="add-login">Add by GitHub name</label>
+              <div class="tag-input-row">
+                <input type="text" id="add-login" name="login" maxlength="39" required autocomplete="off" autocapitalize="none" spellcheck="false">
+                <button type="submit">Add</button>
+              </div>
+            </form>
+          </div>
+        </details>
+        <details class="row" name="settings" id="claude">
+          <summary id="claude-heading" aria-label="Claude"><span class="row-line"><span class="row-name">Claude</span><span class="row-state"></span></span></summary>
+          <div class="row-body">
+            <form data-section="claude" novalidate hidden>
+              <p>Make a token on a computer where you are signed in to Claude: <code>claude setup-token</code>. It is valid for one year.</p>
+              <p id="token-warning" class="warning" hidden></p>
+              <div class="field">
+                <label for="f-claude-token">Claude Code token</label>
+                <input type="password" id="f-claude-token" data-setting="claude.token" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-claude-token-state">
+                <p class="meta" id="f-claude-token-state" data-state="claude.token"></p>
+              </div>
+              <div class="actions">
+                <button type="submit">Save</button>
+                <button type="button" class="secondary" data-anyway hidden>Save anyway</button>
+              </div>
+              <p class="status" role="status" data-result></p>
+            </form>
+          </div>
+        </details>
+        <details class="row" name="settings" id="address">
+          <summary id="address-heading" aria-label="Address"><span class="row-line"><span class="row-name">Address</span><span class="row-state"></span></span></summary>
+          <div class="row-body">
+            <h3>Public address</h3>
+            <form data-section="address" novalidate hidden>
+              <div class="field">
+                <label for="f-publicAddress">Address of this server</label>
+                <input type="text" id="f-publicAddress" data-setting="publicAddress" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-publicAddress-state">
+                <p class="meta" id="f-publicAddress-state" data-state="publicAddress"></p>
+              </div>
+              <div class="actions">
+                <button type="submit">Save</button>
+                <button type="button" class="secondary" data-anyway hidden>Save anyway</button>
+              </div>
+              <p class="status" role="status" data-result></p>
+            </form>
+            <h3>nginx</h3>
+            <form data-section="nginx" novalidate hidden>
+              <p>Only this address can reach Squirrel. A new one must pass a check within 10 minutes, else the old one comes back.</p>
+              <div class="field">
+                <label for="f-proxyAddress">Address of nginx</label>
+                <input type="text" id="f-proxyAddress" data-setting="proxyAddress" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="decimal">
+              </div>
+              <div class="actions">
+                <button type="submit">Save</button>
+                <button type="button" class="secondary" data-anyway hidden>Save anyway</button>
+              </div>
+              <p class="status" role="status" data-result></p>
+            </form>
+          </div>
+        </details>
+        <details class="row" name="settings" id="media">
+          <summary id="media-heading" aria-label="Audio and video"><span class="row-line"><span class="row-name">Audio and video</span><span class="row-state"></span></span></summary>
+          <div class="row-body">
+            <form data-section="media" novalidate hidden>
+              <div class="field">
+                <label for="f-media-enabled">Audio and video</label>
+                <select id="f-media-enabled" data-setting="media.enabled" aria-describedby="f-media-enabled-state">
+                  <option value="">Server setting</option>
+                  <option value="true">On</option>
+                  <option value="false">Off</option>
+                </select>
+                <p class="meta" id="f-media-enabled-state" data-state="media.enabled"></p>
+              </div>
+              <div class="field">
+                <label for="f-speech-endpoint">Azure Speech endpoint (optional)</label>
+                <input type="text" id="f-speech-endpoint" data-setting="speech.endpoint" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-speech-endpoint-state">
+                <p class="meta" id="f-speech-endpoint-state" data-state="speech.endpoint"></p>
+              </div>
+              <div class="field">
+                <label for="f-speech-key">Azure Speech key</label>
+                <input type="password" id="f-speech-key" data-setting="speech.key" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-speech-key-state">
+                <p class="meta" id="f-speech-key-state" data-state="speech.key"></p>
+              </div>
+              <div class="actions">
+                <button type="submit">Save</button>
+                <button type="button" class="secondary" data-anyway hidden>Save anyway</button>
+              </div>
+              <p class="status" role="status" data-result></p>
+            </form>
+          </div>
+        </details>
+        <details class="row" name="settings" id="move">
+          <summary id="move-heading" aria-label="Backup and move"><span class="row-line"><span class="row-name">Backup and move</span><span class="row-state"></span></span></summary>
+          <div class="row-body">
+            <p>Everything in one file: links, research, people and settings. It holds your passwords, so choose a password for it.</p>
+            <form id="export-form" novalidate hidden>
+              <div class="field">
+                <label for="f-export-password">Password for the file</label>
+                <input type="password" id="f-export-password" autocomplete="new-password" aria-describedby="f-export-password-hint f-export-password-wrong">
+                <p class="meta" id="f-export-password-hint">At least 12 characters.</p>
+                <p class="error" id="f-export-password-wrong" role="alert"></p>
+              </div>
+              <div class="field">
+                <label for="f-export-repeat">The same password again</label>
+                <input type="password" id="f-export-repeat" autocomplete="new-password" aria-describedby="f-export-repeat-wrong">
+                <p class="error" id="f-export-repeat-wrong" role="alert"></p>
+              </div>
+              <div class="actions">
+                <button type="submit">Make the file</button>
+              </div>
+            </form>
+            <p id="export-result" class="status" role="status" data-result></p>
+            <p><a id="export-download" class="oauth" href="/api/export/file" download hidden></a></p>
+          </div>
+        </details>
       </div>
-      <ul id="user-list" class="items" aria-label="Users"></ul>
-      <form id="add-user">
-        <label for="add-login">Add by GitHub name</label>
-        <div class="tag-input-row">
-          <input type="text" id="add-login" name="login" maxlength="39" required autocomplete="off" autocapitalize="none" spellcheck="false">
-          <button type="submit">Add</button>
-        </div>
-      </form>
-    </section>
-    <section id="logins" aria-labelledby="logins-heading" hidden>
-      <h2 id="logins-heading" tabindex="-1">How you sign in</h2>
-      <p id="logins-result" class="status" role="status"></p>
-      <div id="login-again" tabindex="-1" role="group" aria-labelledby="login-again-text" hidden>
-        <p id="login-again-text">To change how you sign in, first sign in again.</p>
-        <div id="login-again-buttons"></div>
-      </div>
-      <div id="login-offer" tabindex="-1" role="group" aria-labelledby="login-offer-text" hidden>
-        <p id="login-offer-text"></p>
-        <div class="actions">
-          <button type="button" id="login-merge">Bring together</button>
-          <button type="button" id="login-leave" class="secondary">Leave it</button>
-        </div>
-      </div>
-      <ul id="login-list" class="items" aria-label="Your logins"></ul>
-      <div id="login-add" class="actions"></div>
-    </section>
-    <section id="onedrive" aria-labelledby="onedrive-heading" hidden>
-      <h2 id="onedrive-heading" tabindex="-1">Obsidian in OneDrive</h2>
-      <p id="onedrive-unavailable" hidden>This server has no OneDrive yet. <a id="onedrive-guide">How to set it up</a></p>
-      <p id="onedrive-intro" hidden>Squirrel writes your links and what you learned as notes to your OneDrive, to open in Obsidian. It can see only its own folder there.</p>
-      <div id="onedrive-signin" hidden>
-        <p>Open Microsoft and enter this code:</p>
-        <p class="code"><span id="onedrive-code" aria-hidden="true"></span><span id="onedrive-code-spelled" class="visually-hidden"></span></p>
-        <div class="actions">
-          <button type="button" id="onedrive-copy" class="secondary">Copy</button>
-          <a id="onedrive-open" class="oauth" target="_blank" rel="noopener noreferrer">Open Microsoft</a>
-        </div>
-      </div>
-      <div id="onedrive-connected" hidden>
-        <p>Account: <span id="onedrive-account"></span></p>
-        <p id="onedrive-folder-line">Folder: <span id="onedrive-folder"></span></p>
-        <p id="onedrive-notes"></p>
-      </div>
-      <div role="status">
-        <p id="onedrive-waiting"></p>
-        <p id="onedrive-trouble" class="warning"></p>
-        <p id="onedrive-advice"></p>
-        <p id="onedrive-result" class="status"></p>
-      </div>
-      <div class="actions">
-        <button type="button" id="onedrive-connect" hidden></button>
-        <button type="button" id="onedrive-write" hidden>Write now</button>
-        <button type="button" id="onedrive-disconnect" class="secondary" hidden>Disconnect</button>
-        <button type="button" id="onedrive-retry" class="secondary" hidden>Try again</button>
-      </div>
-      <details id="onedrive-help" hidden>
-        <summary>How to open it in Obsidian</summary>
-        <p>On a computer with OneDrive, open the folder of Squirrel as a vault, or move it into your vault.</p>
-        <p>On Android, Obsidian cannot open a folder of the OneDrive app. A sync app is needed. Squirrel has not tested one.</p>
-      </details>
-    </section>
-    <div id="config" hidden>
-      <section aria-labelledby="address-heading">
-        <h2 id="address-heading">Public address</h2>
-        <form data-section="address" novalidate>
-          <div class="field">
-            <label for="f-publicAddress">Address of this server</label>
-            <input type="text" id="f-publicAddress" data-setting="publicAddress" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-publicAddress-state">
-            <p class="meta" id="f-publicAddress-state" data-state="publicAddress"></p>
-          </div>
-          <div class="actions">
-            <button type="submit">Save</button>
-            <button type="button" class="secondary" data-check>Check</button>
-          </div>
-          <p class="status" role="status" data-result></p>
-        </form>
-      </section>
-      <section aria-labelledby="nginx-heading">
-        <h2 id="nginx-heading">nginx</h2>
-        <form data-section="nginx" novalidate>
-          <p>Only this address can reach Squirrel. A new one must pass a check within 10 minutes, else the old one comes back.</p>
-          <div class="field">
-            <label for="f-proxyAddress">Address of nginx</label>
-            <input type="text" id="f-proxyAddress" data-setting="proxyAddress" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="decimal">
-          </div>
-          <div class="actions">
-            <button type="submit">Save</button>
-          </div>
-          <p class="status" role="status" data-result></p>
-        </form>
-      </section>
-      <section aria-labelledby="signin-heading">
-        <h2 id="signin-heading" tabindex="-1">Sign-in</h2>
-        <form data-section="signin" novalidate>
-          <div id="callbacks">
-            <p>Register these callback addresses with the login providers:</p>
-            <ul class="links" id="callback-list"></ul>
-          </div>
-          <div class="field">
-            <label for="f-microsoft-clientId">Microsoft client ID</label>
-            <input type="text" id="f-microsoft-clientId" data-setting="microsoft.clientId" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientId-state">
-            <p class="meta" id="f-microsoft-clientId-state" data-state="microsoft.clientId"></p>
-          </div>
-          <div class="field">
-            <label for="f-microsoft-accounts">Accounts that sign in with Microsoft</label>
-            <select id="f-microsoft-accounts" data-setting="microsoft.accounts" aria-describedby="f-microsoft-accounts-help f-microsoft-accounts-state">
-              <option value="all">Personal and work accounts</option>
-              <option value="personal">Only personal accounts</option>
-            </select>
-            <p class="meta" id="f-microsoft-accounts-help">It must be the same as “Supported account types” at Microsoft.</p>
-            <p class="meta" id="f-microsoft-accounts-state" data-state="microsoft.accounts"></p>
-          </div>
-          <div class="field">
-            <label for="f-microsoft-clientSecret">Microsoft client secret</label>
-            <input type="password" id="f-microsoft-clientSecret" data-setting="microsoft.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientSecret-state">
-            <p class="meta" id="f-microsoft-clientSecret-state" data-state="microsoft.clientSecret"></p>
-          </div>
-          <div class="field">
-            <label for="f-github-clientId">GitHub client ID</label>
-            <input type="text" id="f-github-clientId" data-setting="github.clientId" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientId-state">
-            <p class="meta" id="f-github-clientId-state" data-state="github.clientId"></p>
-          </div>
-          <div class="field">
-            <label for="f-github-clientSecret">GitHub client secret</label>
-            <input type="password" id="f-github-clientSecret" data-setting="github.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientSecret-state">
-            <p class="meta" id="f-github-clientSecret-state" data-state="github.clientSecret"></p>
-          </div>
-          <div class="actions">
-            <button type="submit">Save</button>
-            <button type="button" class="secondary" data-check>Check</button>
-          </div>
-          <p class="status" role="status" data-result></p>
-        </form>
-      </section>
-      <section aria-labelledby="claude-heading">
-        <h2 id="claude-heading">Claude</h2>
-        <form data-section="claude" novalidate>
-          <p>Make a token on a computer where you are signed in to Claude: <code>claude setup-token</code>. It is valid for one year.</p>
-          <p id="token-warning" class="warning" hidden></p>
-          <div class="field">
-            <label for="f-claude-token">Claude Code token</label>
-            <input type="password" id="f-claude-token" data-setting="claude.token" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-claude-token-state">
-            <p class="meta" id="f-claude-token-state" data-state="claude.token"></p>
-          </div>
-          <div class="actions">
-            <button type="submit">Save</button>
-            <button type="button" class="secondary" data-check>Check</button>
-          </div>
-          <p class="status" role="status" data-result></p>
-        </form>
-      </section>
-      <section aria-labelledby="media-heading">
-        <h2 id="media-heading">Media</h2>
-        <form data-section="media" novalidate>
-          <div class="field">
-            <label for="f-media-enabled">Audio and video</label>
-            <select id="f-media-enabled" data-setting="media.enabled" aria-describedby="f-media-enabled-state">
-              <option value="">Server setting</option>
-              <option value="true">On</option>
-              <option value="false">Off</option>
-            </select>
-            <p class="meta" id="f-media-enabled-state" data-state="media.enabled"></p>
-          </div>
-          <div class="field">
-            <label for="f-speech-endpoint">Azure Speech endpoint (optional)</label>
-            <input type="text" id="f-speech-endpoint" data-setting="speech.endpoint" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-speech-endpoint-state">
-            <p class="meta" id="f-speech-endpoint-state" data-state="speech.endpoint"></p>
-          </div>
-          <div class="field">
-            <label for="f-speech-key">Azure Speech key</label>
-            <input type="password" id="f-speech-key" data-setting="speech.key" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-speech-key-state">
-            <p class="meta" id="f-speech-key-state" data-state="speech.key"></p>
-          </div>
-          <div class="actions">
-            <button type="submit">Save</button>
-            <button type="button" class="secondary" data-check>Check</button>
-          </div>
-          <p class="status" role="status" data-result></p>
-        </form>
-      </section>
-    </div>
-    <section id="move" aria-labelledby="move-heading" hidden>
-      <h2 id="move-heading" tabindex="-1">Move or keep a copy</h2>
-      <p>Everything in one file: links, research, people and settings. It holds your passwords, so choose a password for it.</p>
-      <form id="export-form" novalidate hidden>
-        <div class="field">
-          <label for="f-export-password">Password for the file</label>
-          <input type="password" id="f-export-password" autocomplete="new-password" aria-describedby="f-export-password-hint f-export-password-wrong">
-          <p class="meta" id="f-export-password-hint">At least 12 characters.</p>
-          <p class="error" id="f-export-password-wrong" role="alert"></p>
-        </div>
-        <div class="field">
-          <label for="f-export-repeat">The same password again</label>
-          <input type="password" id="f-export-repeat" autocomplete="new-password" aria-describedby="f-export-repeat-wrong">
-          <p class="error" id="f-export-repeat-wrong" role="alert"></p>
-        </div>
-        <div class="actions">
-          <button type="submit">Make the file</button>
-        </div>
-      </form>
-      <p id="export-result" class="status" role="status" data-result></p>
-      <p><a id="export-download" class="oauth" href="/api/export/file" download hidden></a></p>
     </section>
     <dialog id="update-dialog" class="token-dialog" aria-labelledby="update-question">
       <p id="update-question">Squirrel stops for about half a minute. It waits for running work and makes a backup first.</p>

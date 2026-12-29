@@ -9,7 +9,8 @@ export const LOGINS_URL = '/api/logins';
 export const LAST_ADMIN_REASON = 'The last admin cannot be changed.';
 
 export const isAdmin = (principal) => principal?.userRoles?.includes('admin') === true;
-export const displayName = (user) => user.name || user.login || user.userId;
+/** `own`: the name of this session, for the own user that the server has no name of. */
+export const displayName = (user, own) => user.name || user.login || (user.isMe && own) || user.userId;
 export const userUrl = (user) => `${USERS_URL}/${encodeURIComponent(user.provider)}/${encodeURIComponent(user.userId)}`;
 export const openRequests = (users) => users.filter((u) => u.status === 'requested');
 

@@ -35,8 +35,8 @@ const answer = async (value) => {
   await shows(`!document.getElementById('remove-login-dialog')?.open`, 'closed');
 };
 const calls = () => mock.state.requests.filter((r) => r.path.startsWith('/api/logins') && r.method !== 'GET').map((r) => `${r.method} ${r.path.slice('/api/logins'.length)}`);
-const rows = () => p.evaluate(`[...document.querySelectorAll('#login-list li')].map((li) => li.querySelector('h3').textContent + (li.querySelector('button').disabled ? ' (off)' : ''))`);
-const reason = (provider) => p.evaluate(`document.getElementById(document.querySelector('#login-list li[data-provider="${provider}"] button').getAttribute('aria-describedby'))?.textContent ?? null`);
+const rows = () => p.evaluate(`[...document.querySelectorAll('#login-list li')].map((li) => li.querySelector('h3').textContent + (li.querySelector('button') ? '' : ' (off)'))`);
+const reason = (provider) => p.evaluate(`document.querySelector('#login-list li[data-provider="${provider}"] .reason')?.textContent ?? null`);
 const fits = () => p.evaluate(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`);
 
 /** Goes to a page that redirects or changes its own address, which `goto` cannot wait for. */
@@ -45,9 +45,12 @@ async function visit(path) {
   await p.evaluate(`location.href = '${path}'`);
 }
 
+const openRow = () => p.evaluate(`document.getElementById('logins').open = true`);
+
 async function open(query = '') {
   await visit(`/settings.html${query}`);
   await shows(`document.querySelector('#login-list li') !== null`, 'logins');
+  await openRow();
 }
 
 before(async () => {
@@ -194,6 +197,7 @@ test('a user moves from GitHub to Microsoft with links in both, by keyboard', as
 
   await visit('/.auth/login/aad?post_login_redirect_uri=/settings.html');
   await shows(`document.querySelector('#login-list li[data-provider="aad"] .meta')?.textContent.includes('this session')`, 'signed in with Microsoft');
+  await openRow();
   await enter('Remove GitHub');
   await shows(`document.getElementById('remove-login-dialog').open`, 'question');
   assert.equal(await text('remove-login-question'), 'You then sign in with Microsoft only. Your links stay.');
@@ -201,7 +205,7 @@ test('a user moves from GitHub to Microsoft with links in both, by keyboard', as
   await says('logins-result', 'GitHub removed. Your links stay.');
   assert.equal(await focused(), 'logins-heading');
   assert.deepEqual(await rows(), ['Microsoft (off)']);
-  assert.match(await reason('aad'), /only login/);
+  assert.equal(await reason('aad'), null);
   assert.deepEqual(calls(), ['POST /aad', 'POST /merge', 'DELETE /github']);
 
   await p.goto(`${base}/index.html`);
@@ -230,10 +234,10 @@ test('after adding a login it says so, and the login of this session can be remo
   assert.equal(mock.state.signedOut, true);
 });
 
-test('the last login can not be removed, and the page says why; a login that never signed in here does not free this one', async () => {
+test('the last login has no Remove; a login that never signed in here does not free this one', async () => {
   await open();
   assert.deepEqual(await rows(), ['GitHub (off)']);
-  assert.equal(await reason('github'), 'This is your only login, so you can not remove it. Add another one first.');
+  assert.equal(await reason('github'), null, 'nobody looks for Remove next to the only login');
 
   mock.state.logins.push({ ...login('aad', 'sample@example.com'), addedAt: '2026-12-01T12:00:00.000Z' });
   await open();
@@ -252,11 +256,12 @@ test('a provider without an app: an admin gets the way to Sign-in, another user 
 
   mock.state.admin = true;
   await open();
-  assert.equal(await p.evaluate(`document.getElementById('login-add').textContent`), 'Microsoft: Set it up under Sign-in');
-  await shows(`!document.getElementById('config').hidden`, 'settings');
+  assert.equal(await p.evaluate(`document.getElementById('login-add').textContent`), 'Set up Microsoft');
+  await shows(`!document.querySelector('form[data-section="signin"]').hidden`, 'settings');
   await p.evaluate(`document.querySelector('#login-add a').focus()`);
   await p.press('Enter');
-  assert.equal(await p.evaluate(`location.hash`), '#signin-heading');
+  assert.equal(await p.evaluate(`location.hash`), '#f-microsoft-clientId');
+  await shows(`document.activeElement.id === 'f-microsoft-clientId'`, 'the field has the focus');
 });
 
 test('each other return from the provider says what happened and takes the focus', async () => {
@@ -402,6 +407,7 @@ test('a failed read, a failed Leave it and an offer that ended meanwhile say why
   mock.state.loginsFail = 500;
   await visit('/settings.html');
   await says('logins-result', 'Could not load your logins.');
+  assert.equal(await p.evaluate(`document.querySelector('#logins .row-state').textContent`), 'Could not load');
   mock.state.loginsFail = 401;
   await visit('/settings.html');
   await shows(`document.getElementById('banner').checkVisibility()`, 'signed out');

@@ -22,7 +22,8 @@ const visible = (id) => p.evaluate(`document.getElementById('${id}').checkVisibi
 const focused = () => p.evaluate(`document.activeElement.id`);
 const posts = () => mock.state.requests.filter((r) => r.method === 'POST' && r.path === '/api/update').length;
 const open = async () => {
-  await p.goto(`${base}/settings.html`);
+  await p.goto(`${base}/__mock/blank`);
+  await p.goto(`${base}/settings.html#version`);
   await p.waitFor(`document.querySelectorAll('#user-list li').length > 0`, { what: 'users' });
 };
 const openDialog = () => p.evaluate(`document.getElementById('update-now').click()`);
@@ -75,7 +76,7 @@ test('the section is first and says "up to date" without a button', async () => 
   mock.state.update = UP_TO_DATE();
   await open();
   await says('Squirrel 0.23.0 is up to date');
-  assert.equal(await p.evaluate(`document.querySelector('main section').id`), 'version');
+  assert.equal(await p.evaluate(`document.querySelector('#server details').id`), 'version');
   assert.equal(await visible('update-now'), false);
   await look('up-to-date');
 });
@@ -203,6 +204,7 @@ test('a first read that fails says that it could not check', async () => {
   mock.state.updateFailure = ['GET', 500, { error: 'server-error', message: 'Test failure.' }];
   await open();
   await says('Could not check for a new version');
+  assert.equal(await p.evaluate(`document.querySelector('#version .row-state').textContent`), 'Could not check');
   assert.equal(await visible('update-now'), false);
 });
 
@@ -232,6 +234,7 @@ test('after 5 minutes without an answer the page stops asking and says so', asyn
   await openDialog();
   await confirm();
   await says('The server has not answered for 5 minutes. Load this page again later.', 60000);
+  assert.equal(await p.evaluate(`document.querySelector('#version .row-state.marked').textContent`), 'No answer');
 });
 
 test('an admin who loses the role during the update gets the refusal', async () => {
