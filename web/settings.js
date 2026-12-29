@@ -15,7 +15,7 @@ import {
 } from './lib/users.js';
 import {
   changedSettings, checkSettings, fieldValue, readSettings, saveSettings, SECRETS, STATUS_COMMAND,
-  stateText, tokenWarning, waitForRestart, EXPORT_FILE_URL, passwordProblem, readExport, sentence, sizeText, startExport,
+  backfillText, stateText, tokenWarning, waitForRestart, EXPORT_FILE_URL, passwordProblem, readExport, sentence, sizeText, startExport,
   followUpdate, readUpdate, startUpdate, versionView, followProxy,
   addressState, claudeState, exportState as exportRow, mediaState, obsidianState, peopleState, signInState, versionState,
 } from './lib/settings.js';
@@ -364,7 +364,7 @@ async function showSettings(filled) {
   settings = body.settings;
   oneDriveClientId = body.oneDriveClientId ?? null;
   proxyChange = body.proxyChange ?? null;
-  $('backfill').textContent = body.backfill ? `Older links get the new version: ${body.backfill.left} left` : '';
+  $('backfill').textContent = body.backfill ? backfillText(body.backfill) : '';
   $('backfill').hidden = !body.backfill;
   for (const input of filled.flatMap(inputs)) input.value = fieldValue(input.dataset.setting, settings[input.dataset.setting]);
   for (const line of document.querySelectorAll('[data-state]')) line.textContent = stateText(line.dataset.state, settings[line.dataset.state]);

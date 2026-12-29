@@ -76,4 +76,21 @@ public abstract class HeartbeatStoreContract
         await store.BeatAsync("pipeline", uncounted, CancellationToken.None);
         Assert.Equal(uncounted, await store.LastBeatAsync("pipeline", CancellationToken.None));
     }
+
+    [Fact]
+    public async Task A_beat_keeps_why_the_backfill_waits_until_the_next_one()
+    {
+        var store = await EmptyStoreAsync();
+
+        foreach (var beat in new[]
+        {
+            new Heartbeat(First, BackfillLeft: 1, BackfillWait: new BackfillWait(BackfillWait.Limit, First.AddDays(3))),
+            new Heartbeat(First.AddMinutes(1), BackfillLeft: 1, BackfillWait: new BackfillWait(BackfillWait.Login)),
+            new Heartbeat(First.AddMinutes(2), BackfillLeft: 1),
+        })
+        {
+            await store.BeatAsync("pipeline", beat, CancellationToken.None);
+            Assert.Equal(beat, await store.LastBeatAsync("pipeline", CancellationToken.None));
+        }
+    }
 }

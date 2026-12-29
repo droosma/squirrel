@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, fieldValue, followUpdate, versionView, UPDATE_SILENCE_MS, followProxy,
+import { backfillText, passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, fieldValue, followUpdate, versionView, UPDATE_SILENCE_MS, followProxy,
   addressState, claudeState, exportState, mediaState, obsidianState, peopleState, signInState, versionState } from '../lib/settings.js';
 
 const stored = (extra) => ({ source: 'stored', isSet: true, updatedAt: '2026-12-23T12:00:00.000Z', ...extra });
@@ -209,4 +209,11 @@ test('each row says its state, and marks what needs the user', () => {
     [exportState('ready'), marked('File is ready')],
     [exportState('failed'), marked('File not made')],
   ]) assert.deepEqual(actual, expected);
+});
+
+test('the line of the older links says why they wait, with the time of this browser', () => {
+  const until = new Date(2027, 0, 1, 3, 0).toISOString();
+  assert.equal(backfillText({ left: 120, wait: null }), 'Older links get the new version: 120 left');
+  assert.equal(backfillText({ left: 120, wait: { for: 'limit', until } }), 'Older links wait for Claude until 1 January, 3:00');
+  assert.equal(backfillText({ left: 120, wait: { for: 'login', until: null } }), 'Older links wait for Claude to log in again');
 });

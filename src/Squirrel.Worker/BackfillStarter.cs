@@ -4,16 +4,17 @@ using Squirrel.Pipeline;
 namespace Squirrel.Worker;
 
 /// <summary>
-/// Queues one <c>learnings-backfill</c> job at start and once per UTC day, while an item is left (docs/pipeline-contract.md "Backfill").
+/// Queues one <c>learnings-backfill</c> job at start, once per UTC day and after a wait, while an item is left (docs/pipeline-contract.md "Backfill").
 /// The queue port cannot look up a job (D50), so it queues only while lane <c>knowledge</c> is empty: a job that still waits is not queued twice.
 /// </summary>
 public sealed class BackfillStarter(BackfillJob job, IProcessingQueue queue, WorkerOptions options, KnowledgeOptions knowledge, TimeProvider time,
-    ILogger<BackfillStarter> logger, IJobQueries? jobs = null) : BackgroundService
+    ILogger<BackfillStarter> logger, IJobQueries? jobs = null, BackfillBudget? budget = null) : BackgroundService
 {
     private static readonly ProcessingMessage Message =
         new(JobKinds.LearningsBackfill, ProcessingReason.Sweep, Kind: JobKinds.LearningsBackfill, Lane: QueueLanes.Knowledge);
 
     private DateOnly done;
+    private int waitsSeen;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -45,6 +46,20 @@ public sealed class BackfillStarter(BackfillJob job, IProcessingQueue queue, Wor
 
     public async Task CheckAsync(CancellationToken cancellationToken)
     {
+        if (budget is not null)
+        {
+            if (budget.Waits())
+            {
+                return;
+            }
+
+            if (budget.WaitsBegun != waitsSeen)
+            {
+                waitsSeen = budget.WaitsBegun;
+                done = default;
+            }
+        }
+
         var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
         if (today == done
             || (!await queue.IsEmptyAsync([QueueLanes.Knowledge], cancellationToken)

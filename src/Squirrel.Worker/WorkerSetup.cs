@@ -41,7 +41,8 @@ public static class WorkerSetup
         var github = config.GetSection("GitHub").Get<GitHubOptions>() ?? new GitHubOptions();
         services.AddSingleton(github);
         services.TryAddSingleton(TimeProvider.System);
-        services.AddSingleton<IClaudeCli>(new ProcessClaudeCli(claude.Path));
+        var cli = new ProcessClaudeCli(claude.Path);
+        services.AddSingleton<IClaudeCli>(sp => sp.GetService<BackfillBudget>() is { } budget ? new BackfillClaudeCli(cli, budget) : cli);
         HttpMessageHandler Web() => web?.Invoke() ?? GenericHttpFetch.CreateHttpHandler(fetch);
         // The notes in OneDrive: the requests to Microsoft have the egress rules of the other fetches (D66).
         services.AddOneDrive(config, () => GenericHttpFetch.CreateHttpHandler(fetch));
@@ -160,6 +161,7 @@ public static class WorkerSetup
             services.AddSingleton(knowledgeOptions);
             services.AddSingleton<IKindJob, TopicDigestJob>();
             services.AddSingleton<BackfillBudget>();
+            services.AddSingleton<IBackfillGate>(sp => sp.GetRequiredService<BackfillBudget>());
             services.AddSingleton(sp => new BackfillJob(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
                 sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<HandlerRegistry>(),
                 sp.GetRequiredService<PipelineRunner>(), sp.GetRequiredService<IReadOnlyDictionary<string, PromptFile>>(), Owner(sp), knowledgeOptions,
@@ -279,7 +281,7 @@ public static class WorkerSetup
 /// A failed write is logged and tried again at the next interval.
 /// </summary>
 public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, WorkerMedia media, ServerSettingsReport report, TimeProvider time,
-    ILogger<HeartbeatWriter> logger, BackfillProgress? backfill = null) : BackgroundService
+    ILogger<HeartbeatWriter> logger, BackfillProgress? backfill = null, BackfillBudget? budget = null) : BackgroundService
 {
     /// <summary>How long a server settings report is repeated: the Claude launcher reads claude.env at every run, so it can change while the worker runs.</summary>
     public static readonly TimeSpan ReportInterval = TimeSpan.FromMinutes(5);
@@ -299,7 +301,7 @@ public sealed class HeartbeatWriter(IHeartbeatStore heartbeats, WorkerMedia medi
                     readAt = time.GetUtcNow();
                 }
 
-                await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, new Heartbeat(time.GetUtcNow(), media.Status(), server, backfill?.Left), stoppingToken);
+                await heartbeats.BeatAsync(WorkerHeartbeat.Pipeline, new Heartbeat(time.GetUtcNow(), media.Status(), server, backfill?.Left, budget?.Wait), stoppingToken);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {

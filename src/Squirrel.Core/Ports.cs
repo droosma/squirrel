@@ -122,12 +122,29 @@ public sealed record MediaStatus(MediaState State, string? Reason = null);
 /// </summary>
 public sealed record ServerSettings(bool? ClaudeToken, bool? MediaEnabled, bool? SpeechEndpoint, bool? SpeechKey);
 
+/// <summary>The wait of the backfill after a usage limit or a login failure (docs/pipeline-contract.md "Backfill").</summary>
+public interface IBackfillGate
+{
+    bool Waits();
+
+    void Blocked(string status, string? error);
+
+    void Forget(string itemId);
+}
+
+/// <summary>Why the backfill waits: <see cref="Limit"/> until <paramref name="Until"/>, or <see cref="Login"/> until a Claude call succeeds.</summary>
+public sealed record BackfillWait(string For, DateTimeOffset? Until = null)
+{
+    public const string Limit = "limit";
+    public const string Login = "login";
+}
+
 /// <summary>
 /// The latest heartbeat of a worker. <paramref name="Media"/> is null for a beat without a media state,
 /// <paramref name="Server"/> for one that says nothing of the server settings. <paramref name="BackfillLeft"/> is the number of older items that
-/// wait for a new version of a step; null: not counted.
+/// wait for a new version of a step; null: not counted. <paramref name="BackfillWait"/> is null when the backfill does not wait.
 /// </summary>
-public sealed record Heartbeat(DateTimeOffset At, MediaStatus? Media = null, ServerSettings? Server = null, int? BackfillLeft = null);
+public sealed record Heartbeat(DateTimeOffset At, MediaStatus? Media = null, ServerSettings? Server = null, int? BackfillLeft = null, BackfillWait? BackfillWait = null);
 
 /// <summary>The local speech model of media (D84, D129).</summary>
 public static class SpeechModel
