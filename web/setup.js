@@ -2,12 +2,13 @@
 // this tab only remembers which steps were passed (no values). Text is set with textContent (D21).
 // The first step can instead bring over another server from one file (capture contract v21).
 import { failureText } from './lib/users.js';
-import { callbackUrls, changedSettings, fieldValue, SECRETS, sentence, STATUS_COMMAND, stateText } from './lib/settings.js';
+import { callbackUrls, changedSettings, fieldValue, restartWait, SECRETS, sentence, STATUS_COMMAND, stateText } from './lib/settings.js';
 import {
   APP_PAGES, applySettings, checkStep, claim, firstOpenStep, hasLogin, linkKey, nginxBlock, publicCheckText, readState, readyLogins,
   saveStep, startPublicCheck, STEPS, unlock, unlockFailure, wrongLogins, arrivedText, readImport, startImport, uploadExport, uploadFailure,
   waitForProxy,
 } from './lib/setup.js';
+import { keepFocus, whileRestarting } from './lib/restart-dialog.js';
 
 const $ = (id) => document.getElementById(id);
 const PASSED = 'squirrel.setup.passed';
@@ -298,13 +299,14 @@ function showWrong(logins) {
 }
 
 async function proxyApplied(address, step) {
+  const refocus = keepFocus();
   busy(true, step);
-  result(step).textContent = 'Restarting\u2026 this takes up to a minute.';
-  const back = await waitForProxy(address);
+  result(step).textContent = '';
+  const late = `The server does not use ${address} after 60 seconds. On the server, run: ${STATUS_COMMAND}.`;
+  const back = await whileRestarting(() => waitForProxy(address), { lost: () => ({ text: late }) });
   busy(false, step);
-  result(step).textContent = back
-    ? ''
-    : `The server does not use ${address} after 60 seconds. On the server, run: ${STATUS_COMMAND}.`;
+  refocus();
+  result(step).textContent = back ? '' : late;
   return back;
 }
 
@@ -374,19 +376,31 @@ function next(step) {
 /** Restarts the server with the saved values, when something was saved since the last restart. */
 async function restart(step) {
   if (sessionStorage.getItem(APPLIED)) return true;
+  const refocus = keepFocus();
   busy(true, step);
-  result(step).textContent = 'Restarting\u2026 this takes up to a minute.';
-  const applied = await applySettings();
+  result(step).textContent = '';
+  const late = `The restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.`;
+  const back = restartWait({ down: true });
+  let applied;
+  await whileRestarting(async () => {
+    applied = applied ? { ...applied, ok: await back() } : await applySettings();
+    return applied;
+  }, {
+    outcome: ({ ok, status }) => {
+      if (ok) return 'back';
+      return status === 202 ? 'lost' : 'stop';
+    },
+    lost: () => ({ text: late }),
+  });
   busy(false, step);
+  refocus();
   if (applied.ok) {
     sessionStorage.setItem(APPLIED, '1');
     result(step).textContent = '';
     return true;
   }
   if (!ended(applied.status)) {
-    result(step).textContent = applied.status === 202
-      ? `The restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.`
-      : failureText(applied);
+    result(step).textContent = applied.status === 202 ? late : failureText(applied);
   }
   return false;
 }

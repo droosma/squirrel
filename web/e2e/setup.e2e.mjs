@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launch } from './browser.mjs';
 import { createMockApi } from './mock-api.mjs';
+import { popup, WAITING } from './restart-popup.mjs';
 
 let mock;
 let base;
@@ -181,7 +182,7 @@ test('the steps go from the key to the sign-in link, with Restarting on the way'
   await says(`document.getElementById('nginx')`, 'server_name squirrel.example.com;');
   await says(`document.getElementById('nginx')`, `proxy_pass ${base};`);
   await next('check');
-  await says(inStep('check', '[data-result]'), 'Restarting');
+  await popup(p).says(WAITING);
   await on('finish', { timeout: 20000 });
   const link = `document.querySelector('#sign-in-links a')`;
   await p.waitFor(`${link} !== null`, { what: 'sign-in link' });
@@ -561,8 +562,9 @@ test('without a found nginx, the address step asks for it and waits for the serv
   assert.equal(await disabled('address'), true);
   await p.type('#f-proxyAddress', '10.0.0.7');
   await next('address');
-  await says(inStep('address', '[data-result]'), 'Restarting');
+  await popup(p).says(WAITING);
   await on('signin');
+  await popup(p).gone();
   assert.deepEqual(writes().filter(([method]) => method === 'PUT'), [['PUT', '/setup/settings', { settings: { proxyAddress: '10.0.0.7' } }]]);
 });
 

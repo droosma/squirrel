@@ -1,6 +1,7 @@
 // The three steps of one login provider on the Settings page: a new app, and "Change app". All text is set with textContent (D21).
 import { PROVIDER_NAMES } from './logins.js';
-import { changedSettings, checkSettings, saveSettings, sentence, stateText, STATUS_COMMAND, waitForRestart } from './settings.js';
+import { WAITING_NOTE, whileRestarting } from './restart-dialog.js';
+import { changedSettings, checkSettings, restartWait, saveSettings, sentence, stateText, STATUS_COMMAND } from './settings.js';
 import {
   accountsFor, accountsNote, appExists, callbackUrl, checkFailure, otherAccounts, PROVIDER_PAGES, SETTING_KEYS,
   turnOffNames, turnOffRefusal,
@@ -20,6 +21,9 @@ export function emphasize(node) {
   void node.offsetWidth; // starts the animation anew
   node.classList.add('pressed-again');
 }
+
+const LATE = `Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.`;
+const restarted = (options) => whileRestarting(restartWait(), { lost: () => ({ text: LATE }), ...options });
 
 const SECRET_HINTS = { aad: 'Copy the Value, not the Secret ID.', github: '' };
 
@@ -215,8 +219,9 @@ export function createAppPanel(provider, deps) {
       const result = await saveSettings(changes);
       if (result.status !== 202) return refused(result);
       secret.input.value = '';
-      say([note, 'Restarting\u2026 this takes up to a minute.'].filter(Boolean).join(' '));
-      if (!await waitForRestart()) return say(`Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.`);
+      say(note);
+      const options = { note: [note, WAITING_NOTE].filter(Boolean).join(' '), leaves: !deps.hasLogin(provider) };
+      if (!await restarted(options)) return say(LATE);
       chosen = null;
       if (!await deps.read()) return say('Saved and restarted, but the server did not answer. Load this page again.');
       await deps.reloadLogins();
@@ -241,8 +246,8 @@ export function createAppPanel(provider, deps) {
     if (result.status !== 202) {
       return say(result.body?.error === 'no-login-left' ? turnOffRefusal(provider) : sentence(failureText(result)));
     }
-    say('Restarting\u2026 this takes up to a minute.');
-    if (!await waitForRestart()) return say(`Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.`);
+    say('');
+    if (!await restarted()) return say(LATE);
     if (!await deps.read()) return say('Saved and restarted, but the server did not answer. Load this page again.');
     await deps.reloadLogins();
     if (appExists(deps.settings(), provider)) {

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { launch } from './browser.mjs';
 import { createMockApi } from './mock-api.mjs';
+import { popup, WAITING } from './restart-popup.mjs';
 
 let mock;
 let base;
@@ -259,9 +260,11 @@ test('a restart that takes long is said, and Continue goes on without saving aga
   await openSteps();
   await fillIn();
   await submit();
-  await says(`${form()} [data-result]`, 'Restarting');
+  await popup(p).says(WAITING);
   assert.equal(await value('f-microsoft-clientSecret'), '');
   await p.evaluate(`{ const real = Date.now; Date.now = () => real() + 61000; }`);
+  await popup(p).says('Squirrel is not back', 'systemctl status squirrel-web squirrel-worker');
+  await popup(p).press('Close');
   await says(`${form()} [data-result]`, 'systemctl status squirrel-web squirrel-worker');
   mock.state.downUntil = 0;
   await submit();

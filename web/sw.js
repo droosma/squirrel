@@ -67,6 +67,7 @@ const SHELL_FILES = [
   '/lib/page.js',
   '/lib/progress.js',
   '/lib/remove-item.js',
+  '/lib/restart-dialog.js',
   '/lib/research.js',
   '/lib/row-rules.js',
   '/lib/scene.js',
