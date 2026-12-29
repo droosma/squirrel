@@ -633,7 +633,7 @@ public sealed class LoginRouteTests : LoginHost
         await Reload(host);
         await AddUser(host, Other);
         await AddUser(host, new ItemOwner("github", "89"), UserRole.Admin);
-        var me = Own(host);
+        var me = SignedInNow(host);
         Assert.Equal(Landing("offer"), await Add(me, "88"));
         var key = blocked == Me.UserId ? Me : Other;
         beforeMerge = async () => Assert.Equal(UserChange.Done, await store.SetStatusAsync(key.Provider, key.UserId, UserStatus.Blocked, default));
@@ -651,7 +651,7 @@ public sealed class LoginRouteTests : LoginHost
         var host = Merging();
         await Reload(host);
         await AddUser(host, Other, status: UserStatus.Requested);
-        var me = Own(host);
+        var me = SignedInNow(host);
         store.OnDeleteRequested = async () => Assert.Equal(UserChange.Done, await store.SetStatusAsync("github", "88", UserStatus.Active, default));
 
         Assert.Equal(Landing("offer"), await Add(me, "88"));
@@ -701,7 +701,7 @@ public sealed class LoginRouteTests : LoginHost
         await Reload(host);
         await AddUser(host, Other);
         await AddUser(host, new ItemOwner("github", "89"), UserRole.Admin);
-        var me = Own(host);
+        var me = SignedInNow(host);
         var (admin, _) = await SignInWithCookie(host, "89");
         Assert.Equal(HttpStatusCode.Created, (await Capture(me, "a2b3c4d5-0000-4000-8000-000000000008", "https://example.com/a")).StatusCode);
         Assert.Equal(Landing("offer"), await Add(me, "88"));
