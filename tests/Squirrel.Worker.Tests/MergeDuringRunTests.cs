@@ -72,7 +72,6 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
             {
                 topics = new[] { new { name = "rust", fromNote = false } },
                 entities = new[] { new { name = "Ada", type = "person" } },
-                tools = Array.Empty<object>(),
                 claims = new[] { new { text = "Ada wrote it.", quote = "", entity = "Ada" } },
                 questions = Array.Empty<string>(),
             });
@@ -137,16 +136,20 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         var item = await SaveAsync(unowned);
         var entity = await knowledge.UpsertEntityAsync(Old, "project", "alpha", [], Ct);
         Assert.True(await knowledge.AddLinkAsync(Old, new KnowledgeLink("item-entity", "a", entity.Id, "model", "a"), Ct));
+        var content = provider.GetRequiredService<IContentStore>();
+        await content.SaveAsync("a", Artifacts.Text, "alpha", Ct);
         var github = new OneRepository(new GitHubRepo("acme/alpha", "https://github.com/acme/alpha", 1, null));
-        var cli = new FakeClaudeCli(() =>
-        {
-            Merge();
-            return Answer(new { choices = new[] { new { tool = "alpha", candidate = "acme/alpha", confidence = 0.9 } } });
-        });
-        var context = new PipelineContext(item) { Text = "A reel." };
-        context.Set(Artifacts.Tools, JsonSerializer.Serialize(new[] { new FoundTool("alpha", entity.Id, "") }, SquirrelJson.Options));
+        var cli = new QueueClaude(
+            () => Answer(new { things = new[] { new { kind = "tool", name = "alpha", maker = "", said = "", rating = "", seen = new[] { "caption" } } } }),
+            () =>
+            {
+                Merge();
+                return Answer(new { choices = new[] { new { id = 0, candidate = "https://github.com/acme/alpha", confidence = 0.9 } } });
+            });
+        var step = new ThingsStep(cli, [new CaptionReader(content)], ThingKind.LoadAll([GitHubFinder.FinderName]), [new GitHubFinder(github)], knowledge,
+            provider.GetRequiredService<IStepStore>(), content, Fallback(), new ClaudeOptions(), TimeProvider.System);
 
-        await new ToolRepos(cli, github, new RepoCandidates(github), knowledge, Fallback(), new ClaudeOptions()).RunAsync(context, Ct);
+        await step.RunAsync(new PipelineContext(item) { Text = "alpha" }, Ct);
 
         Assert.Equal("https://github.com/acme/alpha", (await knowledge.GetEntityAsync(New, entity.Id, Ct))!.Url);
     }
@@ -225,6 +228,8 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
 
     private sealed class OneRepository(GitHubRepo? repo) : IGitHubClient
     {
+        public Task<string?> GetReadmeAsync(string owner, string repo, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
         public Task<GitHubRepo?> GetRepoAsync(string owner, string name, CancellationToken cancellationToken) => Task.FromResult(repo);
 
         public Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken) =>

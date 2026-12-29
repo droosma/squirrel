@@ -68,7 +68,8 @@ public sealed class SharedReelPipelineTests : IDisposable
             new ClaudeCodeHeadless(claude, items, new OwnerPolicy(Mine), claudeOptions),
             new GitHubLinks(github),
             new KnowledgeDistil(claude, knowledge, Me, claudeOptions, new InMemoryResearchStore(TimeProvider.System), queue, NullLogger<KnowledgeDistil>.Instance),
-            new ToolRepos(claude, github, new RepoCandidates(github), knowledge, Me, claudeOptions),
+            new ThingsStep(claude, [new CaptionReader(items), new CommentsReader(items), new SpeechReader(items)], ThingKind.LoadAll([GitHubFinder.FinderName]),
+                [new GitHubFinder(github)], knowledge, items, items, Me, claudeOptions, TimeProvider.System),
             new EntityConfirm(knowledge, [], github, confirm),
             new ArticleFind(claude, fetch, new PodcastHttp(web, new FetchOptions()), new HackerNewsSearch(web, TimeProvider.System, NullLogger<HackerNewsSearch>.Instance, newestFirst: true),
                 items, claudeOptions, TimeProvider.System, NullLogger<ArticleFind>.Instance),
@@ -117,6 +118,8 @@ public sealed class SharedReelPipelineTests : IDisposable
     /// <summary>Every searched name is a repository of acme-labs.</summary>
     private sealed class FakeGitHub : IGitHubClient
     {
+        public Task<string?> GetReadmeAsync(string owner, string repo, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
         private static GitHubRepo Repo(string name) => new($"acme-labs/{name}", $"https://github.com/acme-labs/{name}", 100);
 
         public Task<GitHubRepo?> GetRepoAsync(string owner, string repo, CancellationToken cancellationToken) =>
@@ -126,7 +129,7 @@ public sealed class SharedReelPipelineTests : IDisposable
             Task.FromResult<IReadOnlyList<GitHubRepo>>(query.EndsWith(" in:name", StringComparison.Ordinal) ? [Repo(query[..^" in:name".Length])] : []);
     }
 
-    /// <summary>Answers each call by its schema; the distil answer names the tools of the reel whose URL is in the input.</summary>
+    /// <summary>Answers each call by its schema; the recognise answer names the tools that its input names.</summary>
     private sealed class FakeClaude : IClaudeCli
     {
         public int Summaries { get; private set; }
@@ -151,14 +154,27 @@ public sealed class SharedReelPipelineTests : IDisposable
                 ArticleCalls++;
                 output = new { verdicts = new[] { new { article = 0, candidate = "c1", verdict = "confirmed", confidence = 0.95 } } };
             }
-            else if (schema.Contains("\"choices\"", StringComparison.Ordinal))
+            else if (stdin.StartsWith("<<<THINGS-", StringComparison.Ordinal))
             {
                 RepoChoices++;
-                string[] asked = [.. FourTools, "Folder Method"];
+                var asked = JsonDocument.Parse(stdin.Split('\n')[1]).RootElement.GetProperty("things").EnumerateArray();
                 output = new
                 {
-                    choices = asked.Where(t => stdin.Contains($"\"{t}\"", StringComparison.Ordinal))
-                        .Select(t => new { tool = t, candidate = $"acme-labs/{Slug(t)}", confidence = 0.9 }),
+                    choices = asked.Select(t => new
+                    {
+                        id = t.GetProperty("id").GetInt32(),
+                        candidate = $"https://github.com/acme-labs/{Slug(t.GetProperty("name").GetString()!)}",
+                        confidence = 0.9,
+                    }).ToList(),
+                };
+            }
+            else if (schema.Contains("\"things\"", StringComparison.Ordinal))
+            {
+                string[] names = [.. FourTools, .. stdin.Contains("Organise an agent", StringComparison.Ordinal) ? new[] { "Folder Method" } : []];
+                output = new
+                {
+                    things = names.Where(t => stdin.Contains(t, StringComparison.Ordinal))
+                        .Select(t => new { kind = "tool", name = t, maker = "", said = "", rating = "", seen = new[] { "caption" } }).ToList(),
                 };
             }
             else if (schema.Contains("\"resolutions\"", StringComparison.Ordinal))
@@ -168,13 +184,10 @@ public sealed class SharedReelPipelineTests : IDisposable
             else if (schema.Contains("\"topics\"", StringComparison.Ordinal))
             {
                 Distils++;
-                string[] tools = stdin.Contains(ToolsReel, StringComparison.Ordinal) ? FourTools
-                    : stdin.Contains(VideoReel, StringComparison.Ordinal) ? ["Folder Method"] : [];
                 output = new
                 {
                     topics = Array.Empty<object>(),
                     entities = Array.Empty<object>(),
-                    tools = tools.Select(t => new { name = t, hint = "" }),
                     claims = Array.Empty<object>(),
                     questions = Array.Empty<string>(),
                     articles = stdin.Contains(ArticleReel, StringComparison.Ordinal)

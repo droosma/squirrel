@@ -36,6 +36,8 @@ public sealed record CaseOutcome(IReadOnlyList<CaseLearning> Learnings, IReadOnl
     IReadOnlyList<string> Articles, IReadOnlyDictionary<string, CaseCost> Costs, IReadOnlyList<string> Errors)
 {
     public IReadOnlyDictionary<string, IReadOnlyList<string>> Extracts { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
+
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> Things { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
 }
 
 public sealed class CaseStopped(string message) : Exception(message);
@@ -105,7 +107,7 @@ public sealed class CasePipeline(CaseSettings settings, TryEnvironment environme
         var errors = new List<string>();
         var result = await Runner(services,
             [
-                PipelineSteps.Extract, PipelineSteps.Summarise, PipelineSteps.Links, PipelineSteps.Follow, PipelineSteps.Distil, PipelineSteps.Repos,
+                PipelineSteps.Extract, PipelineSteps.Summarise, PipelineSteps.Links, PipelineSteps.Follow, PipelineSteps.Distil, PipelineSteps.Things,
                 PipelineSteps.Articles, PipelineSteps.Found, PipelineSteps.Learnings,
             ],
             handler => new CountedStep(handler, claude, costs, errors), new KeptExtract(text)).RunAsync(item, null, ct, QueueLanes.Knowledge);
@@ -127,16 +129,17 @@ public sealed class CasePipeline(CaseSettings settings, TryEnvironment environme
 
         var learnings = (await services.GetRequiredService<ILearningStore>().ListForItemAsync(Owner, item.Id, ct))
             .Select(l => new CaseLearning(l.Item!.Text, l.Item.Why, l.Item.How)).ToList();
-        var tools = await content.ReadAsync(item.Id, Artifacts.Tools, ct) is { } json
-            ? JsonSerializer.Deserialize<List<FoundTool>>(json, SquirrelJson.Options)!.Select(t => t.Name).ToList()
-            : [];
+        var things = (await ResultAsync(steps, item.Id, PipelineSteps.Things, "things", ct))
+            .GroupBy(t => Text(t, "kind") ?? "")
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(t => Text(t, "name")).OfType<string>().ToList(), StringComparer.Ordinal);
+        var tools = things.GetValueOrDefault(ThingKind.Tool) ?? [];
         var found = await ResultAsync(steps, item.Id, PipelineSteps.Found, "found", ct);
         var articles = await ResultAsync(steps, item.Id, PipelineSteps.Articles, "articles", ct);
         return new CaseOutcome(learnings, tools,
             found.Select(f => Text(f, "url")).OfType<string>().Where(u => PageAddress.RepositoryOf(u) is not null).ToList(),
             articles.Where(a => Text(a, "status") == ToolStatus.Confirmed).Select(a => Text(a, "url")).OfType<string>().ToList(),
             costs, errors)
-        { Extracts = entries };
+        { Extracts = entries, Things = things };
     }
 
     /// <summary>The call of one kind, alone, so that its cost is known.</summary>

@@ -1,0 +1,12 @@
+{
+  "url": "https://www.instagram.com/reels/Dhcq5cjBxFq/",
+  "why": "Names five tools; some have a namesake or a repository with another name (#1073)",
+  "tools": ["Antialgorithm", "AI Studio", "Visualize", "Shorts Studio", "Sprite Stacking"],
+  "repositories": [
+    "https://github.com/mankidev/antialgorithm",
+    "https://github.com/scrolltide/ai-studio-skill",
+    "https://github.com/Aaryan1524/Visualize",
+    "https://github.com/fahniazz/shorts-studio-skills",
+    "https://github.com/danielwh2/ply2d"
+  ]
+}

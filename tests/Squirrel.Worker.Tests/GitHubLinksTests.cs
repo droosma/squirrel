@@ -10,6 +10,8 @@ public class GitHubLinksTests
 {
     internal sealed class StubGitHub(Func<string, string, GitHubRepo?>? repo = null, IReadOnlyList<GitHubRepo>? matches = null, bool down = false) : IGitHubClient
     {
+        public Task<string?> GetReadmeAsync(string owner, string repo, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
         public List<string> Calls { get; } = [];
 
         public Task<GitHubRepo?> GetRepoAsync(string owner, string name, CancellationToken cancellationToken)
@@ -38,6 +40,8 @@ public class GitHubLinksTests
 
     private sealed class ThrowingGitHub(Exception ex) : IGitHubClient
     {
+        public Task<string?> GetReadmeAsync(string owner, string repo, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
         public Task<GitHubRepo?> GetRepoAsync(string owner, string name, CancellationToken cancellationToken) => throw ex;
 
         public Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken) => throw ex;
@@ -419,6 +423,28 @@ public class GitHubClientTests
 
     private static GitHubClient Client(StubHttp http, GitHubOptions? options = null) =>
         new(new HttpClient(http) { BaseAddress = new Uri("https://api.github.com/") }, options ?? Fast, TimeProvider.System);
+
+    [Fact]
+    public async Task The_readme_is_the_decoded_content_and_a_repository_without_one_has_none()
+    {
+        var content = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("# Widget ☕"));
+        var http = new StubHttp(request => request.RequestUri!.AbsolutePath == "/repos/a/b/readme"
+            ? Json($$"""{"content":"{{content}}","encoding":"base64"}""")
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
+
+        Assert.Equal("# Widget ☕", await Client(http).GetReadmeAsync("a", "b", CancellationToken.None));
+        Assert.Null(await Client(http).GetReadmeAsync("a", "c", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_repository_has_its_start_date_and_topics()
+    {
+        var http = new StubHttp(_ => Json("""{"full_name":"a/b","html_url":"https://github.com/a/b","created_at":"2026-12-01T10:00:00Z","topics":["claude","skills"]}"""));
+
+        var repo = await Client(http).GetRepoAsync("a", "b", CancellationToken.None);
+
+        Assert.Equal(("2026-12-01", "claude skills"), (repo!.Created, string.Join(' ', repo.Topics!)));
+    }
 
     [Fact]
     public async Task A_rate_limit_response_is_retried_with_a_back_off_until_it_works()

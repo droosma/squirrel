@@ -9,7 +9,7 @@ using Squirrel.Core;
 namespace Squirrel.Pipeline;
 
 /// <summary>
-/// Distil v1 (D83; docs/design/knowledge-graph.md 3.2, 4.1, 4.2): one structured Claude Code call per item for topics, entities, tools, claims and questions,
+/// Distil v1 (D83; docs/design/knowledge-graph.md 3.2, 4.1, 4.2): one structured Claude Code call per item for topics, entities, claims and questions,
 /// and a second small call only when known entities are candidates for an extracted one. Every model string is validated before it is stored.
 /// An auth failure gives blocked-auth, a usage limit gives blocked-quota; both come before any write. Any other CLI failure throws, so the worker retries.
 /// </summary>
@@ -23,8 +23,6 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     public const int MaxQuestions = 5;
     public const int MaxClaims = 10;
     public const int MaxEntities = 10;
-    public const int MaxTools = ToolInfo.MaxTools;
-    public const int MaxHintLength = 100;
     public const int MaxCandidates = 5;
     public const int MaxStringLength = 200;
     public const int MaxArticles = 2;
@@ -58,7 +56,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
 
     public IReadOnlyList<string> Inputs => [Artifacts.Text, Artifacts.Title];
 
-    public IReadOnlyList<string> Outputs => [Artifacts.Tools, Artifacts.Articles];
+    public IReadOnlyList<string> Outputs => [Artifacts.Articles];
 
     public bool CanHandle(CaptureItem item) => true;
 
@@ -87,8 +85,6 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
     private sealed record Topic(string Name, bool FromNote, string Kind = "topic");
 
     private sealed record Entity(string Name, string Type);
-
-    private sealed record Tool(string Name, string? Hint);
 
     private sealed record Claim(string Text, string? Quote, string? EntityName);
 
@@ -123,12 +119,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         }
 
         var picked = ReadTopics(extracted!.Value, item.Note);
-        var listed = ReadEntities(extracted.Value);
-        var tools = ReadTools(extracted.Value);
-        var entities = listed.Take(MaxEntities).ToList();
-        // Each tool is also an entity (D133). The entity cap does not drop one, and one the model did not list is a project.
-        var toolEntities = tools.Select(t => EntityFor(t, entities) ?? EntityFor(t, listed) ?? new Entity(t.Name, "project")).ToList();
-        entities.AddRange(toolEntities.Where(e => !entities.Contains(e)));
+        var entities = ReadEntities(extracted.Value).Take(MaxEntities).ToList();
         var claims = ReadClaims(extracted.Value);
         var questions = ReadStrings(extracted.Value, "questions").Where(q => !UrlPattern().IsMatch(q)).Take(MaxQuestions).ToList();
 
@@ -212,12 +203,10 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
 
         var entityResults = new JsonArray();
         var ids = new Dictionary<string, string>(StringComparer.Ordinal);
-        var storedIds = new Dictionary<Entity, string>();
         foreach (var entity in entities)
         {
             var (stored, resolution) = await StoreEntityAsync(owner, item.Id, entity, candidates.GetValueOrDefault(entity), decisions.GetValueOrDefault(entity.Name), cancellationToken);
             ids[KnowledgeModel.Key(entity.Name)] = stored.Id;
-            storedIds[entity] = stored.Id;
             entityResults.Add(new JsonObject { ["name"] = stored.Name, ["type"] = stored.Type, ["resolution"] = resolution });
             if (entity.Type == "project" && topicIds.TryGetValue(TagRules.VariantKey(TagRules.Normalize(entity.Name)), out var topicId) && picked.Any(t => t.Kind == "project" && t.FromNote && TagRules.VariantKey(t.Name) == TagRules.VariantKey(TagRules.Normalize(entity.Name))))
             {
@@ -232,8 +221,6 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
             await knowledge.AddClaimAsync(owner, item.Id, claim.Text, claim.Quote, subject, cancellationToken);
         }
 
-        var presented = tools.Select((t, i) => new FoundTool(t.Name, storedIds[toolEntities[i]], t.Hint)).ToList();
-        context.Set(Artifacts.Tools, JsonSerializer.Serialize(presented, SquirrelJson.Options));
         var articles = item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube ? ReadArticles(extracted.Value, text) : [];
         context.Set(Artifacts.Articles, JsonSerializer.Serialize(articles, SquirrelJson.Options));
 
@@ -375,15 +362,6 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         return entities;
     }
 
-    /// <summary>The tools in text order: blank names go, names that differ only in case are one, at most <see cref="MaxTools"/>.</summary>
-    private static List<Tool> ReadTools(JsonElement root) =>
-        Objects(root, "tools")
-            .Select(o => new Tool(Clean(Text(o, "name")), NullIfEmpty(CaptureValidator.Truncate(Clean(Text(o, "hint")), MaxHintLength)!.Trim())))
-            .Where(t => t.Name.Length > 0)
-            .DistinctBy(t => KnowledgeModel.Key(t.Name))
-            .Take(MaxTools)
-            .ToList();
-
     /// <summary>The clues of the articles that the item presents (D910). A site is a host name; an IP address is none.</summary>
     private static List<ArticleClue> ReadArticles(JsonElement root, string text) =>
         Objects(root, "articles")
@@ -415,10 +393,6 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
         var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
         return host.Contains('.') ? host : null;
     }
-
-    /// <summary>The entity with the name of the tool: a project before another type. Null when there is none.</summary>
-    private static Entity? EntityFor(Tool tool, IReadOnlyList<Entity> entities) =>
-        entities.Where(e => KnowledgeModel.Key(e.Name) == KnowledgeModel.Key(tool.Name)).OrderByDescending(e => e.Type == "project").FirstOrDefault();
 
     private static List<Claim> ReadClaims(JsonElement root)
     {

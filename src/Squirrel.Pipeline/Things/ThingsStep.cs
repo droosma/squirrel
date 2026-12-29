@@ -1,0 +1,511 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Squirrel.Core;
+
+namespace Squirrel.Pipeline;
+
+/// <summary>A thing that a post presents (docs/pipeline-contract.md "Things").</summary>
+public sealed record PostThing(string Kind, string Name, string? Maker, string? Said, string? Rating, IReadOnlyList<string> Seen)
+{
+    public string Status { get; init; } = ToolStatus.None;
+
+    public string? Url { get; init; }
+
+    public string? Title { get; init; }
+
+    public IReadOnlyDictionary<string, object> Details { get; init; } = new Dictionary<string, object>();
+
+    public string? Entity { get; init; }
+
+    public string? Text { get; init; }
+
+    public string? Search { get; init; }
+}
+
+/// <summary>
+/// Step <c>things</c> (docs/pipeline-contract.md "Things"): the readers give the text of the post, one call recognises the things of all kinds,
+/// the finder of each kind gives candidates and one call chooses. In the first release it also writes the old <c>repos</c> result.
+/// </summary>
+public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader> readers, IReadOnlyList<ThingKind> kinds,
+    IReadOnlyList<IThingFinder> finders, IKnowledgeStore knowledge, IStepStore steps, IContentStore content, FallbackOwner instanceOwner,
+    ClaudeOptions options, TimeProvider time) : IHandler
+{
+    public const int MaxThings = 20;
+
+    public const int MaxBlockChars = 8_000;
+
+    public const int MaxCandidates = 8;
+
+    public const int MaxEvidence = 1_000;
+
+    public const int MaxPostChars = 2_000;
+
+    public const double ConfirmThreshold = 0.8;
+
+    public const double GuessThreshold = 0.5;
+
+    private const int MaxName = 200;
+    private const int MaxSaid = 500;
+    private const int MaxRating = 40;
+    private const int MaxDetails = 12;
+
+    private static readonly JsonSerializerOptions PlainJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static PromptFile Recognise => PromptFile.Load("things.recognise");
+
+    private static PromptFile Choose => PromptFile.Load("things.choose");
+
+    public string Step => PipelineSteps.Things;
+
+    public string Name => "Things";
+
+    public string Version => (Recognise.Version + Choose.Version + kinds.Sum(k => k.Version)).ToString(CultureInfo.InvariantCulture);
+
+    public string Configuration =>
+        $"model={options.Model}\nconfirm={ConfirmThreshold.ToString(CultureInfo.InvariantCulture)}\nguess={GuessThreshold.ToString(CultureInfo.InvariantCulture)}\n"
+        + $"recognise={Recognise.SystemText(("kinds", KindsText()))}\nrecogniseSchema={Recognise.Schema}\nchoose={Choose.SystemText()}\nchooseSchema={Choose.Schema}"
+        + string.Concat(kinds.Select(k => $"\nkind={k.Name}\nmax={k.Max}\nfinder={k.Finder}"))
+        + PromptFile.ModelOverrides(Recognise, Choose);
+
+    public IReadOnlyList<string> Inputs => [Artifacts.Text];
+
+    public bool CanHandle(CaptureItem item) => item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube;
+
+    private sealed class Run
+    {
+        public int Calls;
+        public List<string> Errors { get; } = [];
+        public JsonArray Readers { get; } = [];
+    }
+
+    private sealed class Stopped(StepOutcome outcome) : Exception
+    {
+        public StepOutcome Outcome => outcome;
+    }
+
+    public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
+    {
+        var run = new Run();
+        var startedAt = Now();
+        try
+        {
+            var blocks = await ReadAsync(context.Item, run, cancellationToken);
+            var earlier = await EarlierAsync(context.Item.Id, cancellationToken);
+            var recognised = blocks.Count > 0 ? await RecogniseAsync(blocks, run, cancellationToken) : run.Readers.Count > 0 ? null : [];
+            if (recognised is null)
+            {
+                return Outcome(earlier, run);
+            }
+
+            var things = Limit(Merge(recognised));
+            things = await FindAndChooseAsync(context, things, blocks, earlier, run, cancellationToken);
+
+            // Held over the writes: a merge of users can have moved the item, and the writes are for the owner that it has now.
+            await using var hold = await knowledge.HoldItemAsync(context.Item.Id, cancellationToken);
+            if (hold is null)
+            {
+                return StepOutcome.Done(new JsonObject());
+            }
+
+            await WriteEntitiesAsync(await instanceOwner.HeldAsync(hold.Owner, cancellationToken), context.Item.Id, things, cancellationToken);
+            await steps.AddAsync(context.Item.Id, ReposResult(things, run, startedAt), cancellationToken);
+            return Outcome(things, run);
+        }
+        catch (Stopped stopped)
+        {
+            return stopped.Outcome;
+        }
+    }
+
+    private static StepOutcome Outcome(IReadOnlyList<PostThing> things, Run run)
+    {
+        var result = new JsonObject
+        {
+            ["things"] = JsonSerializer.SerializeToNode(things, SquirrelJson.Options),
+            ["readers"] = run.Readers.DeepClone(),
+            ["calls"] = run.Calls,
+        };
+        if (run.Errors.Count > 0)
+        {
+            result["error"] = string.Join(" ", run.Errors);
+        }
+
+        return StepOutcome.Done(result);
+    }
+
+    private string Now() => CaptureValidator.FormatTimestamp(time.GetUtcNow());
+
+    private CaptureStep ReposResult(IReadOnlyList<PostThing> things, Run run, string startedAt)
+    {
+        var tools = new JsonArray();
+        foreach (var thing in things.Where(t => t.Kind == ThingKind.Tool))
+        {
+            var found = thing.Status != ToolStatus.None;
+            tools.Add(new JsonObject
+            {
+                ["name"] = thing.Name,
+                ["status"] = thing.Status,
+                ["url"] = found ? thing.Url : null,
+                ["title"] = found ? thing.Title : null,
+            });
+        }
+
+        var result = new JsonObject { ["tools"] = tools, ["calls"] = run.Calls };
+        if (run.Errors.Count > 0)
+        {
+            result["error"] = string.Join(" ", run.Errors);
+        }
+
+        return new CaptureStep(PipelineSteps.Repos, Name, Version, StepStatus.Done, startedAt, Now(), JsonSerializer.SerializeToElement(result), null);
+    }
+
+    private async Task<List<PostBlock>> ReadAsync(CaptureItem item, Run run, CancellationToken ct)
+    {
+        var source = new PostSource(item, _ => Task.FromResult<PostMedia?>(null));
+        var blocks = new List<PostBlock>();
+        foreach (var reader in readers.Where(r => r.CanRead(item)))
+        {
+            try
+            {
+                blocks.AddRange((await reader.ReadAsync(source, ct)).Where(b => !string.IsNullOrWhiteSpace(b.Text)));
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                run.Readers.Add(new JsonObject { ["source"] = reader.Source, ["error"] = ex.Message });
+                run.Errors.Add($"{reader.Source}: {ex.Message}");
+            }
+        }
+
+        return blocks.OrderBy(b => SourceOrder(b.Source)).ToList();
+    }
+
+    private static int SourceOrder(string source) => PostSources.InOrder.ToList().IndexOf(source);
+
+    private string KindsText() => string.Join("\n\n", kinds.Select(k => $"Kind \"{k.Name}\" (at most {k.Max}):\n{k.Recognise}"));
+
+    private async Task<List<PostThing>?> RecogniseAsync(IReadOnlyList<PostBlock> blocks, Run run, CancellationToken ct)
+    {
+        var nonce = SummaryPrompt.NewNonce();
+        var input = new StringBuilder();
+        foreach (var block in blocks)
+        {
+            var source = block.Source.ToUpperInvariant();
+            var text = block.Text.Length > MaxBlockChars ? block.Text[..MaxBlockChars] + "\n[text cut]" : block.Text;
+            input.Append($"<<<{source}-{nonce} START>>>\n{text}\n<<<{source}-{nonce} END>>>\n");
+        }
+
+        var answer = await CallAsync(Recognise, input.ToString(), run, ct, ("kinds", KindsText()));
+        return answer is null ? null : ReadThings(answer.Value);
+    }
+
+    private async Task<JsonElement?> CallAsync(PromptFile prompt, string stdin, Run run, CancellationToken ct, params (string, string)[] values)
+    {
+        ClaudeEnvelope envelope;
+        try
+        {
+            run.Calls++;
+            var output = await cli.RunAsync(prompt.Arguments(options.Model, values), stdin, options.Timeout, ct);
+            envelope = ClaudeOutput.ParseEnvelope(output);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            run.Errors.Add(ex.Message);
+            return null;
+        }
+
+        switch (envelope.Kind)
+        {
+            case ClaudeOutputKind.AuthFailure:
+                throw new Stopped(StepOutcome.Stop(StepStatus.BlockedAuth, envelope.Error!));
+            case ClaudeOutputKind.QuotaLimit:
+                throw new Stopped(StepOutcome.Stop(StepStatus.BlockedQuota, envelope.Error!));
+            case ClaudeOutputKind.Error:
+                run.Errors.Add(envelope.Error!);
+                return null;
+        }
+
+        if (envelope.Structured is not { ValueKind: JsonValueKind.Object } structured)
+        {
+            run.Errors.Add("The answer of the model has no structured output.");
+            return null;
+        }
+
+        return structured;
+    }
+
+    private List<PostThing> ReadThings(JsonElement root)
+    {
+        var things = new List<PostThing>();
+        foreach (var o in Objects(root, "things"))
+        {
+            var kind = AutomaticTags.Text(o, "kind");
+            var name = Clean(AutomaticTags.Text(o, "name"), MaxName);
+            var seen = o.TryGetProperty("seen", out var array) && array.ValueKind == JsonValueKind.Array
+                ? array.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!)
+                    .Where(PostSources.InOrder.Contains).Distinct().OrderBy(SourceOrder).ToList()
+                : [];
+            if (name is null || seen.Count == 0 || kinds.All(k => k.Name != kind))
+            {
+                continue;
+            }
+
+            things.Add(new PostThing(kind!, name, Clean(AutomaticTags.Text(o, "maker"), MaxName), Clean(AutomaticTags.Text(o, "said"), MaxSaid),
+                Clean(AutomaticTags.Text(o, "rating"), MaxRating), seen));
+        }
+
+        return things;
+    }
+
+    private static IEnumerable<JsonElement> Objects(JsonElement root, string name) => AutomaticTags.Entries(root, name);
+
+    private static string? Clean(string? value, int max) =>
+        CaptureValidator.Truncate(new string((value ?? "").Where(c => !char.IsControl(c)).ToArray()).Trim(), max)!.Trim() is { Length: > 0 } text ? text : null;
+
+    private static string Key(string text) =>
+        new string(text.ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c is '+' or '#').ToArray()) is { Length: > 0 } key ? key : text;
+
+    private static bool IsSame(PostThing one, PostThing other) =>
+        one.Kind == other.Kind && Key(one.Name) == Key(other.Name) && (one.Maker is null || other.Maker is null || Key(one.Maker) == Key(other.Maker));
+
+    private static List<PostThing> Merge(IReadOnlyList<PostThing> entries)
+    {
+        var groups = new List<List<PostThing>>();
+        var merged = new List<PostThing>();
+        foreach (var entry in entries)
+        {
+            var at = merged.FindIndex(m => IsSame(m, entry));
+            if (at < 0)
+            {
+                groups.Add([entry]);
+                merged.Add(entry);
+                continue;
+            }
+
+            groups[at].Add(entry);
+            var bySource = groups[at].OrderBy(e => SourceOrder(e.Seen[0])).ToList();
+            merged[at] = new PostThing(entry.Kind, bySource[0].Name,
+                bySource.Select(e => e.Maker).FirstOrDefault(v => v is not null),
+                bySource.Select(e => e.Said).FirstOrDefault(v => v is not null),
+                bySource.Select(e => e.Rating).FirstOrDefault(v => v is not null),
+                groups[at].SelectMany(e => e.Seen).Distinct().OrderBy(SourceOrder).ToList());
+        }
+
+        return merged;
+    }
+
+    private List<PostThing> Limit(IReadOnlyList<PostThing> things)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        return things.Where(t => (counts[t.Kind] = counts.GetValueOrDefault(t.Kind) + 1) <= kinds.First(k => k.Name == t.Kind).Max)
+            .Take(MaxThings).ToList();
+    }
+
+    private static List<NamedAddress> Addresses(IReadOnlyList<PostBlock> blocks) =>
+    [
+        .. from block in blocks
+           from line in block.Text.Split('\n')
+           from Match match in Address().Matches(line)
+           select new NamedAddress("https://" + match.Groups["rest"].Value, line),
+    ];
+
+    private async Task<List<PostThing>> FindAndChooseAsync(PipelineContext context, List<PostThing> things, IReadOnlyList<PostBlock> blocks,
+        IReadOnlyList<PostThing> earlier, Run run, CancellationToken ct)
+    {
+        var addresses = Addresses(blocks);
+        var answers = new FinderAnswer?[things.Count];
+        foreach (var finder in finders)
+        {
+            var mine = Enumerable.Range(0, things.Count).Where(i => kinds.First(k => k.Name == things[i].Kind).Finder == finder.Name).ToList();
+            if (mine.Count == 0)
+            {
+                continue;
+            }
+
+            var wanted = mine.Select(i => ToFind(things[i], addresses)).ToList();
+            FinderResult result;
+            try
+            {
+                result = await finder.CandidatesAsync(wanted, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                result = new FinderResult(mine.Select(_ => new FinderAnswer(ToolStatus.None, [], Failed: true)).ToList(), ex.Message);
+            }
+
+            if (result.Error is { } error)
+            {
+                run.Errors.Add(error);
+            }
+
+            foreach (var (i, answer, thing) in mine.Zip(result.Answers, wanted))
+            {
+                answers[i] = answer;
+                things[i] = things[i] with { Search = finder.SearchAddress(thing) };
+            }
+        }
+
+        var offered = Enumerable.Range(0, things.Count)
+            .Where(i => answers[i] is { Status: null, Candidates.Count: > 0 })
+            .ToDictionary(i => i, i => (IReadOnlyList<Candidate>)answers[i]!.Candidates.Take(MaxCandidates).ToList());
+        var post = string.Join("\n\n", blocks.Where(b => b.Source == PostSources.Caption).Select(b => b.Text));
+        var choices = offered.Count > 0 ? await ChooseAsync(context, post, things, offered, run, ct) : [];
+
+        for (var i = 0; i < things.Count; i++)
+        {
+            var thing = things[i];
+            var answer = answers[i];
+            if (answer is { Failed: true } || (offered.ContainsKey(i) && choices is null))
+            {
+                things[i] = Kept(thing, earlier);
+            }
+            else if (answer is { Status: ToolStatus.Confirmed })
+            {
+                things[i] = Found(thing, ToolStatus.Confirmed, answer.Url, answer.Title, answer.Details, answer.Text, answer.Maker, answer.Entity);
+            }
+            else if (choices is not null && choices.TryGetValue(i, out var choice))
+            {
+                var (candidate, status) = choice;
+                things[i] = Found(thing, status, candidate.Url, candidate.Title, candidate.Details, candidate.Text, candidate.Maker, answer!.Entity);
+            }
+            else
+            {
+                things[i] = thing with { Url = thing.Search };
+            }
+        }
+
+        return things;
+    }
+
+    private static ThingToFind ToFind(PostThing thing, IReadOnlyList<NamedAddress> addresses) =>
+        new(thing.Kind, thing.Name, thing.Maker, thing.Said, addresses);
+
+    private static PostThing Found(PostThing thing, string status, string? url, string? title, IReadOnlyDictionary<string, object>? details,
+        string? text, string? maker, string? entity)
+    {
+        var confirmed = status == ToolStatus.Confirmed;
+        return thing with
+        {
+            Status = status,
+            Url = url,
+            Title = title,
+            Details = confirmed && details is not null ? details.Take(MaxDetails).ToDictionary(d => d.Key, d => d.Value) : new Dictionary<string, object>(),
+            Text = confirmed ? text : null,
+            Maker = thing.Maker ?? (confirmed ? maker : null),
+            Entity = entity,
+        };
+    }
+
+    private static PostThing Kept(PostThing thing, IReadOnlyList<PostThing> earlier) =>
+        earlier.FirstOrDefault(e => e.Status is ToolStatus.Confirmed or ToolStatus.Guess && IsSame(e, thing)) is { } old
+            ? thing with
+            {
+                Status = old.Status,
+                Url = old.Url,
+                Title = old.Title,
+                Details = old.Details,
+                Entity = old.Entity,
+                Text = old.Text,
+                Maker = thing.Maker ?? old.Maker,
+            }
+            : thing with { Url = thing.Search };
+
+    private async Task<Dictionary<int, (Candidate, string)>?> ChooseAsync(PipelineContext context, string post, IReadOnlyList<PostThing> things,
+        IReadOnlyDictionary<int, IReadOnlyList<Candidate>> offered, Run run, CancellationToken ct)
+    {
+        var posted = await PostDate.OfAsync(content, context.Item, ct);
+        var nonce = SummaryPrompt.NewNonce();
+        var input = JsonSerializer.Serialize(new
+        {
+            summary = context.Summary ?? context.Item.Summary,
+            post = post.Length == 0 ? null : post.Length > MaxPostChars ? post[..MaxPostChars] : post,
+            postDate = posted?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            things = offered.Select(o => new
+            {
+                id = o.Key,
+                kind = things[o.Key].Kind,
+                name = things[o.Key].Name,
+                maker = things[o.Key].Maker,
+                said = things[o.Key].Said,
+                candidates = o.Value.Select(c => new
+                {
+                    url = c.Url,
+                    title = c.Title,
+                    evidence = c.Evidence.Length > MaxEvidence ? c.Evidence[..MaxEvidence] : c.Evidence,
+                }),
+            }),
+        }, PlainJson);
+        if (await CallAsync(Choose, $"<<<THINGS-{nonce} START>>>\n{input}\n<<<THINGS-{nonce} END>>>\n", run, ct) is not { } answer)
+        {
+            return null;
+        }
+
+        var choices = new Dictionary<int, (Candidate, string)>();
+        var seen = new HashSet<int>();
+        foreach (var o in Objects(answer, "choices"))
+        {
+            if (!o.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out var index)
+                || !offered.TryGetValue(index, out var list) || !seen.Add(index))
+            {
+                continue;
+            }
+
+            var url = AutomaticTags.Text(o, "candidate");
+            var confidence = o.TryGetProperty("confidence", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetDouble() : 0;
+            var candidate = list.FirstOrDefault(x => x.Url.Equals(url, StringComparison.OrdinalIgnoreCase));
+            if (candidate is not null && confidence >= GuessThreshold)
+            {
+                choices[index] = (candidate, confidence >= ConfirmThreshold ? ToolStatus.Confirmed : ToolStatus.Guess);
+            }
+        }
+
+        return choices;
+    }
+
+    private async Task WriteEntitiesAsync(KnowledgeOwner owner, string itemId, IReadOnlyList<PostThing> things, CancellationToken ct)
+    {
+        foreach (var thing in things.Where(t => t.Status != ToolStatus.None && t.Url is not null && t.Entity is not null))
+        {
+            var entity = (await knowledge.FindEntityCandidatesAsync(owner, thing.Name, 20, ct))
+                .Where(e => KnowledgeModel.Key(e.Name) == KnowledgeModel.Key(thing.Name)
+                    || e.Aliases.Any(a => KnowledgeModel.Key(a) == KnowledgeModel.Key(thing.Name)))
+                .OrderByDescending(e => e.Type == thing.Entity).FirstOrDefault()
+                ?? await knowledge.UpsertEntityAsync(owner, thing.Entity!, thing.Name, [], ct);
+            await knowledge.AddLinkAsync(owner, new KnowledgeLink("item-entity", itemId, entity.Id, "model", itemId), ct);
+            // Items share entities by name: the guess of one item never replaces the confirmed address of another.
+            if (thing.Status == ToolStatus.Confirmed
+                || await knowledge.GetEntityAsync(owner, entity.Id, ct) is not { Status: EntityStatus.Confirmed, Url: not null })
+            {
+                await knowledge.SetEntityCheckAsync(owner, entity.Id, thing.Url,
+                    thing.Status == ToolStatus.Confirmed ? EntityStatus.Confirmed : EntityStatus.Unconfirmed, ct);
+            }
+        }
+    }
+
+    /// <summary>The things of the latest <c>things</c> result of the post, else those of its latest <c>repos</c> result.</summary>
+    private async Task<IReadOnlyList<PostThing>> EarlierAsync(string itemId, CancellationToken ct)
+    {
+        var done = (await steps.ListAsync(itemId, ct)).Where(s => s.Status == StepStatus.Done).ToList();
+        foreach (var step in done.Where(s => s.Step == PipelineSteps.Things).Reverse())
+        {
+            if (step.Result is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("things", out var array) && array.ValueKind == JsonValueKind.Array)
+            {
+                return array.Deserialize<List<PostThing>>(SquirrelJson.Options) ?? [];
+            }
+        }
+
+        var repos = done.LastOrDefault(s => s.Step == PipelineSteps.Repos);
+        return ToolInfo.FromResult(repos?.Result)?.Select(t => new PostThing(ThingKind.Tool, t.Name, null, null, null, [])
+        {
+            Status = t.Status,
+            Url = t.Url,
+            Title = t.Title,
+        }).ToList() ?? [];
+    }
+
+    [GeneratedRegex(@"(?<![\p{L}\p{N}.@-])(?:https?://)?(?<rest>(?:[a-z0-9-]+\.)+[a-z]{2,}/[^\s""'<>()\[\]]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Address();
+}

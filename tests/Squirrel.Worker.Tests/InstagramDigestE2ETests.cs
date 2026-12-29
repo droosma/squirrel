@@ -35,6 +35,8 @@ public class InstagramDigestE2ETests : IAsyncLifetime
 
     private sealed class FakeGitHub : IGitHubClient
     {
+        public Task<string?> GetReadmeAsync(string owner, string repo, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
         public Task<GitHubRepo?> GetRepoAsync(string owner, string name, CancellationToken cancellationToken) =>
             Task.FromResult<GitHubRepo?>($"{owner}/{name}" == "acme-labs/nutcracker" ? new GitHubRepo("acme-labs/nutcracker", RepoUrl, 7) : null);
 

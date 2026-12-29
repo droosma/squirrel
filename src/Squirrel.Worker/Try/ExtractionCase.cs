@@ -5,7 +5,8 @@ namespace Squirrel.Worker;
 
 public sealed record ExtractionCase(string Url, string? Why = null, string? Article = null, IReadOnlyList<string>? Learnings = null,
     IReadOnlyList<IReadOnlyList<string>>? Together = null, IReadOnlyList<IReadOnlyList<string>>? Apart = null, IReadOnlyList<string>? Tools = null,
-    IReadOnlyList<string>? Repositories = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? Extracts = null)
+    IReadOnlyList<string>? Repositories = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? Extracts = null,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? Things = null)
 {
     private static readonly JsonSerializerOptions Strict = new(JsonSerializerDefaults.Web) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
 
@@ -44,6 +45,11 @@ public sealed record ExtractionCase(string Url, string? Why = null, string? Arti
         if (read.Extracts?.Values.Any(entries => entries is null) == true)
         {
             throw new TryCommand.Refused($"The case file {name} is not right: each kind of extracts has a list.");
+        }
+
+        if (read.Things?.Values.Any(names => names is null) == true)
+        {
+            throw new TryCommand.Refused($"The case file {name} is not right: each kind of things has a list.");
         }
 
         return read with { Name = Path.GetFileNameWithoutExtension(file) };

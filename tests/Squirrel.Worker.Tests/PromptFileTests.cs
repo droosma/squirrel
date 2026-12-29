@@ -66,9 +66,11 @@ public class PromptFileTests
     {
         var recorded = JsonSerializer.Deserialize<Dictionary<string, Recorded>>(
             File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "prompts", "versions.json")), JsonSerializerOptions.Web)!;
-        var files = PromptFile.LoadAll().Values;
+        var files = PromptFile.LoadAll().Values.Select(f => (f.Name, f.Version, Hash: Hash(f)))
+            .Concat(ThingKind.LoadAll([GitHubFinder.FinderName]).Select(k => (Name: $"things.{k.Name}", k.Version, Hash: Hash(k))))
+            .ToList();
 
-        var problems = files.Select(f => Problem(f.Name, f.Version, Hash(f), recorded.GetValueOrDefault(f.Name))).OfType<string>()
+        var problems = files.Select(f => Problem(f.Name, f.Version, f.Hash, recorded.GetValueOrDefault(f.Name))).OfType<string>()
             .Concat(recorded.Keys.Except(files.Select(f => f.Name)).Select(n => $"Remove {n} from Prompts/versions.json."))
             .Order()
             .ToList();
@@ -108,10 +110,14 @@ public class PromptFileTests
     /// <summary>Everything of a file that reaches the model, with the values that are known at start.</summary>
     private static string Hash(PromptFile file)
     {
-        (string, string)[] marks = [("tags", "{tags}"), ("topics", "{topics}"), ("limit", "{limit}"), ("factLimit", "{factLimit}")];
+        (string, string)[] marks = [("tags", "{tags}"), ("topics", "{topics}"), ("limit", "{limit}"), ("factLimit", "{factLimit}"), ("kinds", "{kinds}")];
         var text = $"{file.Model}\n{file.SystemText(marks)}\n{file.RequestText(marks)}\n{file.Schema}";
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
     }
+
+    private static string Hash(ThingKind kind) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"{kind.Name}\n{kind.Label}\n{kind.Tag}\n{kind.Max}\n{kind.Finder}\n{kind.MakesItem}\n{kind.Recognise}")))[..16];
 
     [Fact]
     public void A_call_fills_the_marks_of_system_and_request()
@@ -206,7 +212,7 @@ public class PromptFileTests
 
         Assert.Equal("5", PromptFile.HandlerVersion(Version(5), Version(1)));
         Assert.Equal("6", PromptFile.HandlerVersion(Version(5), Version(2)));
-        Assert.Equal(("5", "3"), (KnowledgeDistil.CurrentVersion, ItemLearnings.CurrentVersion));
+        Assert.Equal(("6", "3"), (KnowledgeDistil.CurrentVersion, ItemLearnings.CurrentVersion));
     }
 
     [Fact]

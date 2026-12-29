@@ -22,7 +22,7 @@ public sealed record TrySources(ICaptureStore Captures, IContentStore Content, I
 
 public sealed class TrySteps(TrySources sources, TryEnvironment environment, KnowledgeOwner owner, ExtractKinds kinds)
 {
-    public static readonly IReadOnlyList<string> All = [PipelineSteps.Summarise, PipelineSteps.Distil, PipelineSteps.Articles, PipelineSteps.Learnings];
+    public static readonly IReadOnlyList<string> All = [PipelineSteps.Summarise, PipelineSteps.Distil, PipelineSteps.Things, PipelineSteps.Articles, PipelineSteps.Learnings];
 
     public const string KindPrefix = PipelineSteps.Extracts + ".";
 
@@ -38,9 +38,9 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
             return $"the step {step} does not run for source type {item.SourceType}";
         }
 
-        if (step == PipelineSteps.Articles && item.SourceType is not (SourceTypes.Instagram or SourceTypes.YouTube))
+        if (step is PipelineSteps.Things or PipelineSteps.Articles && item.SourceType is not (SourceTypes.Instagram or SourceTypes.YouTube))
         {
-            return "the step articles runs only for instagram and youtube";
+            return $"the step {step} runs only for instagram and youtube";
         }
 
         foreach (var artifact in Inputs(step))
@@ -57,7 +57,7 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
     public async Task<int> MaxCallsAsync(string step, CaptureItem item, CancellationToken ct) => step switch
     {
         PipelineSteps.Summarise => (await sources.Content.ReadAsync(item.Id, Artifacts.Text, ct))!.Length > environment.Claude.MaxInputChars ? ClaudeCodeHeadless.MaxParts + 1 : 1,
-        PipelineSteps.Distil => 2,
+        PipelineSteps.Distil or PipelineSteps.Things => 2,
         PipelineSteps.Articles => 4,
         _ when KindName(step) is not null => 1,
         _ => 3,
@@ -109,7 +109,8 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
         IReadOnlyList<TryLine> lines = errors.Count > 0 ? [] : step switch
         {
             PipelineSteps.Summarise => SummaryLines(context.Summary, result),
-            PipelineSteps.Distil => [.. DistilLines(result), .. recorded, .. ToolLines(context.Get(Artifacts.Tools))],
+            PipelineSteps.Distil => [.. DistilLines(result), .. recorded],
+            PipelineSteps.Things => ThingLines(result),
             PipelineSteps.Articles => ArticleLines(result),
             _ => recorded,
         };
@@ -129,7 +130,9 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
                 return SummaryLines(item.Summary, last);
             case PipelineSteps.Distil:
                 var claims = (await sources.Knowledge.ListClaimsAsync(owner.For(item), item.Id, ct)).Select(c => new TryLine("claim", c.Text));
-                return [.. DistilLines(last), .. claims, .. ToolLines(await sources.Content.ReadAsync(item.Id, Artifacts.Tools, ct))];
+                return [.. DistilLines(last), .. claims];
+            case PipelineSteps.Things:
+                return ThingLines(last);
             case PipelineSteps.Articles:
                 return ArticleLines(last);
             case var _ when KindName(step) is { } kind:
@@ -180,6 +183,10 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
         {
             case PipelineSteps.Summarise:
                 return new ClaudeCodeHeadless(claude, captures, environment.Owners, environment.Claude);
+            case PipelineSteps.Things:
+                var repositories = WorkerSetup.CreateGitHubClient(environment.Web?.Invoke(), environment.GitHub, environment.Time);
+                return WorkerSetup.CreateThings(claude, repositories, WorkerSetup.LoadThingKinds(), Knowledge([], item.Owner),
+                    ReadOnlyStore.Over(sources.Steps, (nameof(IStepStore.AddAsync), _ => Task.FromResult(true))), content, owner, environment.Claude, environment.Time);
             case PipelineSteps.Articles:
                 var web = environment.Web ?? (() => GenericHttpFetch.CreateHttpHandler(environment.Fetch));
                 return WorkerSetup.CreateArticleFind(claude, new GenericHttpFetch(
@@ -211,6 +218,7 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
             new KnowledgeTopic(NewId(), (string)a[1]!, (string)a[2]!, (string)a[3]!, null, null, null, "", ""))),
         (nameof(IKnowledgeStore.UpsertEntityAsync), a => Task.FromResult(new KnowledgeEntity(NewId(), (string)a[1]!, (string)a[2]!, []))),
         (nameof(IKnowledgeStore.AddLinkAsync), _ => Task.FromResult(true)),
+        (nameof(IKnowledgeStore.SetEntityCheckAsync), _ => Task.FromResult(true)),
         (nameof(IKnowledgeStore.RemoveLinksAsync), _ => Task.CompletedTask),
         (nameof(IKnowledgeStore.ListClaimsAsync), _ => Task.FromResult<IReadOnlyList<KnowledgeClaim>>([])),
         (nameof(IKnowledgeStore.AddClaimAsync), a =>
@@ -300,8 +308,11 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
         .. Elements(result, "questions").Where(q => q.ValueKind == JsonValueKind.String).Select(q => new TryLine("question", q.GetString()!)),
     ];
 
-    private static IEnumerable<TryLine> ToolLines(string? json) =>
-        json is null ? [] : (JsonSerializer.Deserialize<List<FoundTool>>(json, SquirrelJson.Options) ?? []).Select(t => new TryLine("tool", t.Name, t.Hint ?? ""));
+    private static IReadOnlyList<TryLine> ThingLines(JsonElement? result) =>
+        Elements(result, "things")
+            .Select(t => new TryLine(Text(t, "kind"), Text(t, "name"),
+                string.Join(' ', new[] { Text(t, "name"), Text(t, "status"), Text(t, "url") }.Where(p => p.Length > 0))))
+            .ToList();
 
     private static IReadOnlyList<TryLine> ArticleLines(JsonElement? result) =>
         Elements(result, "articles")

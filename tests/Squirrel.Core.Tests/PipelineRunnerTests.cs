@@ -404,14 +404,26 @@ public class PipelineRunnerTests
     [Theory]
     [InlineData(null)]
     [InlineData(QueueLanes.Media)]
-    public async Task A_run_outside_lane_knowledge_stops_before_repos_and_returns_it_as_the_follow_up_step(string? lane)
+    public async Task A_run_outside_lane_knowledge_stops_before_things_and_returns_it_as_the_follow_up_step(string? lane)
     {
-        var repos = new FakeHandler(PipelineSteps.Repos, "ToolRepos", _ => StepOutcome.Done([]));
+        var things = new FakeHandler(PipelineSteps.Things, "Things", _ => StepOutcome.Done([]));
 
-        var result = await Runner(Fetch(), Extract(), Summarise(), repos).RunAsync(Stored, null, CancellationToken.None, lane);
+        var result = await Runner(Fetch(), Extract(), Summarise(), things).RunAsync(Stored, null, CancellationToken.None, lane);
 
-        Assert.Equal(PipelineSteps.Repos, result.FollowUpStep);
-        Assert.Equal(0, repos.Runs);
+        Assert.Equal(PipelineSteps.Things, result.FollowUpStep);
+        Assert.Equal(0, things.Runs);
+    }
+
+    [Fact]
+    public async Task A_waiting_job_from_the_old_repos_step_runs_from_the_things_step()
+    {
+        var fetch = Fetch();
+        var things = new FakeHandler(PipelineSteps.Things, "Things", _ => StepOutcome.Done([]));
+        await Runner(fetch, Extract(), Summarise(), things).RunAsync(Stored, null, CancellationToken.None, QueueLanes.Knowledge);
+
+        await Runner(fetch, Extract(), Summarise(), things).RunAsync(Stored, PipelineSteps.Repos, CancellationToken.None, QueueLanes.Knowledge);
+
+        Assert.Equal((1, 2), (fetch.Runs, things.Runs));
     }
 
     [Fact]

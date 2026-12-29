@@ -453,6 +453,7 @@ public static class PipelineSteps
     public const string Links = "links";
     public const string Follow = "follow";
     public const string Distil = "distil";
+    public const string Things = "things";
     public const string Repos = "repos";
     public const string Confirm = "confirm";
     public const string Articles = "articles";
@@ -461,10 +462,10 @@ public static class PipelineSteps
     public const string Extracts = "extracts";
     public const string Pipeline = "pipeline";
 
-    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Follow, Distil, Repos, Confirm, Articles, Found, Learnings, Extracts];
+    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Follow, Distil, Things, Confirm, Articles, Found, Learnings, Extracts];
 
     /// <summary>The steps that run only in a job of lane <see cref="QueueLanes.Knowledge"/> (D83).</summary>
-    public static bool IsKnowledge(string? step) => step is Follow or Distil or Repos or Confirm or Articles or Found or Learnings or Extracts;
+    public static bool IsKnowledge(string? step) => step is Follow or Distil or Things or Repos or Confirm or Articles or Found or Learnings or Extracts;
 }
 
 /// <summary>Artifact names in the content store (docs/pipeline-contract.md, "Artifacts").</summary>
@@ -480,12 +481,7 @@ public static class Artifacts
     public const string Followed = "followed";
     public const string Comments = "comments";
     public const string Articles = "articles";
-    public const string Tools = "tools";
 }
-
-/// <summary>One entry of the artifact <see cref="Artifacts.Tools"/> (D133): a tool that the item presents, and its knowledge entity.</summary>
-/// <param name="Hint">Owner, maker or star count as the text gives it, at most 100 characters.</param>
-public sealed record FoundTool(string Name, string EntityId, string? Hint);
 
 public static class ProcessingReason
 {

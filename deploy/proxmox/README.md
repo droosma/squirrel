@@ -472,7 +472,7 @@ squirrel-try learnings --items topic:agentic-os --against stored
 
 | Part | Meaning |
 |---|---|
-| step | `summarise`, `distil`, `articles`, `learnings`, or `extracts.<name>` for a kind with a prompt file |
+| step | `summarise`, `distil`, `things`, `articles`, `learnings`, or `extracts.<name>` for a kind with a prompt file |
 | `--item <id or address>` | One link |
 | `--items newest:<n>` or `--items topic:<name>` | The newest links, or the links of a topic. A link that the step cannot run is skipped |
 | `--runs <n>` | Runs for each link (default 1) |

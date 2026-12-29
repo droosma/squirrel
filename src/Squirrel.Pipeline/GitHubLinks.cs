@@ -1,6 +1,7 @@
 using System.Net;
 using AngleSharp.Html.Parser;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -25,13 +26,17 @@ public sealed class GitHubOptions
 }
 
 /// <summary>A repository the GitHub API found.</summary>
-public sealed record GitHubRepo(string FullName, string HtmlUrl, int Stars = 0, string? Description = null);
+public sealed record GitHubRepo(string FullName, string HtmlUrl, int Stars = 0, string? Description = null, string? Created = null,
+    IReadOnlyList<string>? Topics = null);
 
 /// <summary>The GitHub REST calls of the links step. The real one uses HTTP; tests use a stub.</summary>
 public interface IGitHubClient
 {
     /// <summary>The repository, or null when GitHub answers 404. Throws <see cref="GitHubUnavailableException"/> when GitHub cannot answer.</summary>
     Task<GitHubRepo?> GetRepoAsync(string owner, string repo, CancellationToken cancellationToken);
+
+    /// <summary>The text of the README, or null when the repository has none. Throws <see cref="GitHubUnavailableException"/> when GitHub cannot answer.</summary>
+    Task<string?> GetReadmeAsync(string owner, string repo, CancellationToken cancellationToken);
 
     /// <summary>The matches of a repository search, best first.</summary>
     Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken);
@@ -52,6 +57,21 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
     {
         using var response = await SendAsync($"repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}", cancellationToken);
         return response.StatusCode == HttpStatusCode.NotFound ? null : await ReadRepoAsync(response, cancellationToken);
+    }
+
+    public async Task<string?> GetReadmeAsync(string owner, string repo, CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync($"repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/readme", cancellationToken);
+        if (response.StatusCode != HttpStatusCode.OK)
+        {
+            return null;
+        }
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        return json.RootElement.ValueKind == JsonValueKind.Object
+            && json.RootElement.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String
+            ? Encoding.UTF8.GetString(Convert.FromBase64String(content.GetString()!))
+            : null;
     }
 
     public async Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken)
@@ -83,7 +103,11 @@ public sealed class GitHubClient(HttpClient http, GitHubOptions options, TimePro
                 name.GetString()!,
                 url.GetString()!,
                 element.TryGetProperty("stargazers_count", out var stars) && stars.TryGetInt32(out var n) ? n : 0,
-                element.TryGetProperty("description", out var description) && description.ValueKind == JsonValueKind.String ? description.GetString() : null)
+                element.TryGetProperty("description", out var description) && description.ValueKind == JsonValueKind.String ? description.GetString() : null,
+                element.TryGetProperty("created_at", out var created) && created.ValueKind == JsonValueKind.String && created.GetString() is { Length: >= 10 } at ? at[..10] : null,
+                element.TryGetProperty("topics", out var topics) && topics.ValueKind == JsonValueKind.Array
+                    ? topics.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).ToList()
+                    : null)
             : null;
 
     /// <summary>One GET with the pause and the retries. Returns a 200, 404 or 422 response. 401 and other non-retryable statuses throw at once; 403 (rate limit), 429 and 5xx throw after the last retry.</summary>

@@ -25,6 +25,8 @@ public static class WorkerSetup
 
         // A prompt file that is not right fails the start, with its name (docs/pipeline-contract.md "Prompt files").
         services.AddSingleton(PromptFile.LoadAll());
+        // A kind file that is not right fails the start the same way (docs/pipeline-contract.md "Kinds").
+        var thingKinds = LoadThingKinds();
 
         var fetch = config.GetSection("Fetch").Get<FetchOptions>() ?? new FetchOptions();
         if (fetch.AllowPrivateAddresses && !environment.IsDevelopment())
@@ -103,7 +105,7 @@ public static class WorkerSetup
         services.AddSingleton<IHandler>(sp => sp.GetRequiredService<InstagramCaptionExtract>());
         services.AddSingleton<IHandler, ReadabilityExtract>();
         services.AddSingleton<IHandler, ClaudeCodeHeadless>();
-        services.AddSingleton<IGitHubClient>(sp => new GitHubClient(CreateGitHubHttp(web?.Invoke()), github, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp => CreateGitHubClient(web?.Invoke(), github, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IHandler, GitHubLinks>();
         services.AddSingleton<IHandler>(sp => new LinkFollow(sp.GetRequiredService<GenericHttpFetch>(), config.GetSection("Follow").Get<FollowOptions>() ?? new FollowOptions()));
         // D99: one instance owner rule (Auth:Owner, falling back to Knowledge:Owner) for the backfill and for the knowledge of items with no owner.
@@ -127,12 +129,9 @@ public static class WorkerSetup
                 knowledgeOptions.BackfillPerDay = perDay;
             }
 
-            services.AddSingleton<IHandler>(sp =>
-            {
-                var client = sp.GetRequiredService<IGitHubClient>();
-                return new ToolRepos(sp.GetRequiredService<IClaudeCli>(), client, new RepoCandidates(client), sp.GetRequiredService<IKnowledgeStore>(),
-                    Owner(sp), sp.GetRequiredService<ClaudeOptions>());
-            });
+            services.AddSingleton<IHandler>(sp => CreateThings(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IGitHubClient>(), thingKinds,
+                sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IStepStore>(), sp.GetRequiredService<IContentStore>(), Owner(sp),
+                sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<TimeProvider>()));
             services.AddSingleton<IHandler>(sp =>
             {
                 return CreateArticleFind(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<GenericHttpFetch>(),
@@ -207,6 +206,16 @@ public static class WorkerSetup
             config, ChildUser.Claude, ChildUser.ClaudeRunner, sp.GetRequiredService<ILogger<ServerSettingsReport>>()));
         services.AddHostedService<HeartbeatWriter>();
     }
+
+    internal static IReadOnlyList<ThingKind> LoadThingKinds() => ThingKind.LoadAll([GitHubFinder.FinderName]);
+
+    internal static IGitHubClient CreateGitHubClient(HttpMessageHandler? web, GitHubOptions options, TimeProvider time) =>
+        new GitHubClient(CreateGitHubHttp(web), options, time);
+
+    internal static ThingsStep CreateThings(IClaudeCli cli, IGitHubClient github, IReadOnlyList<ThingKind> kinds, IKnowledgeStore knowledge,
+        IStepStore steps, IContentStore content, FallbackOwner owner, ClaudeOptions claude, TimeProvider time) =>
+        new(cli, [new CaptionReader(content), new CommentsReader(content), new SpeechReader(content)], kinds, [new GitHubFinder(github)],
+            knowledge, steps, content, owner, claude, time);
 
     internal static ArticleFind CreateArticleFind(IClaudeCli cli, GenericHttpFetch pages, Func<HttpMessageHandler> web, FetchOptions fetch, IContentStore content,
         ClaudeOptions claude, TimeProvider time, ILoggerFactory loggers) =>

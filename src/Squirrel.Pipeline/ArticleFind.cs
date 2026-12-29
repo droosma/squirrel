@@ -84,7 +84,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         }
 
         var item = context.Item;
-        var date = await ItemDateAsync(item, cancellationToken);
+        var date = await PostDate.OfAsync(content, item, cancellationToken);
         var search = new Search(item, date?.AddDays(LaterDays) ?? DateTimeOffset.MaxValue,
             item.SourceType == SourceTypes.YouTube ? null : date?.AddDays(-MaxAgeDays)) { TimeLeft = SiteTime };
         var heardHosts = clues.SelectMany(c => c.Heard ?? []).ToHashSet(StringComparer.Ordinal);
@@ -452,19 +452,6 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
             && host is not ("youtube.com" or "m.youtube.com" or "youtu.be" or "instagram.com");
     }
 
-    /// <summary>The date in the description of an Instagram page, else the time of the capture.</summary>
-    private async Task<DateTimeOffset?> ItemDateAsync(CaptureItem item, CancellationToken cancellationToken)
-    {
-        if (item.SourceType == SourceTypes.Instagram && await content.ReadAsync(item.Id, Artifacts.Html, cancellationToken) is { } html
-            && PostDate().Match(html) is { Success: true } match
-            && DateTimeOffset.TryParse(match.Groups["date"].Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var posted))
-        {
-            return posted;
-        }
-
-        return DateTimeOffset.TryParse(item.CapturedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var captured) ? captured : null;
-    }
-
     /// <summary>
     /// Reads one part of a site: at most <see cref="MaxSiteRequests"/> requests to the site in all, within the requests and the time that are
     /// left for all sites, less the <paramref name="kept"/> requests.
@@ -830,9 +817,6 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
 
         return verdicts;
     }
-
-    [GeneratedRegex(@"<meta\b[^>]*?description[^>]*?\son (?<date>(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}):", RegexOptions.CultureInvariant)]
-    private static partial Regex PostDate();
 
     [GeneratedRegex(@"(?<=\d),(?=\d{3}(?!\d))")]
     private static partial Regex Thousands();

@@ -4,7 +4,7 @@ This page tells how to change what Squirrel takes from a link, and how to add a 
 
 ## Where the extraction is
 
-Each call to the model is one file, `src/Squirrel.Pipeline/Prompts/<step>.<call>.md`. The file has a header (`version`, `older`, `model`), a system prompt, a request and a schema. The `repos` step and the topic digest keep their prompts in code.
+Each call to the model is one file, `src/Squirrel.Pipeline/Prompts/<step>.<call>.md`. The file has a header (`version`, `older`, `model`), a system prompt, a request and a schema. The step `things` also has one file for each kind of thing, in `src/Squirrel.Pipeline/Things/` (docs/pipeline-contract.md "Things"). The topic digest keeps its prompt in code.
 
 ## Change a prompt
 
@@ -43,7 +43,7 @@ On a server, `squirrel-try` runs one step on saved links and changes nothing. On
 squirrel-try learnings --items newest:5 --prompt /root/learnings.extract.md --against stored
 ```
 
-`squirrel-try` runs `summarise`, `distil`, `articles` and `learnings`. Without `--yes`, it first says the most calls to Claude Code that it can make, and asks to go on.
+`squirrel-try` runs `summarise`, `distil`, `things`, `articles` and `learnings`. Without `--yes`, it first says the most calls to Claude Code that it can make, and asks to go on.
 
 This is the output for one saved article and the copy from above. It comes from `dotnet Squirrel.Worker.dll try`, the program that `squirrel-try` starts, on a development machine with a throwaway database. Most lines are cut here, and long lines end with `...`.
 
@@ -163,10 +163,11 @@ A new version reaches the older links by itself. No tap is needed. One backfill 
 |---|---|---|
 | `summarise` | `none` | Nothing by itself. A new summary of an old link is not wanted. A reprocess by hand gives one |
 | `distil` | `all` | Each older link gets the new version of the topics, entities and claims |
+| `things` | `all` | Each older reel and video gets the new version of its things |
 | `articles` | `none` | Nothing by itself. A link that the backfill runs from `distil` also runs this step again |
 | `learnings` | `all` | Each older link with learnings for its source type gets new learnings and facts |
 | `extracts.<kind>` | `newest 200` for a new kind | The newest 200 links of each owner get the kind, also when the kind is new |
-| `follow`, `repos`, `confirm`, `found`, the topic digest | No prompt file | Nothing by itself. A run from an earlier step runs them again |
+| `follow`, `confirm`, `found`, the topic digest | No prompt file | Nothing by itself. A run from an earlier step runs them again |
 
 The backfill goes from the newest link to the oldest. It runs at most `Knowledge:BackfillPerDay` links each UTC day (default 50, one limit for all steps), and only while no new link waits. A login failure or a usage limit stops it until the next day. Settings shows how many links are left. What the user decided stays: tags, ticks, splits, deleted items and own notes. The full rules are in [pipeline-contract.md](pipeline-contract.md#backfill).
 
