@@ -545,6 +545,96 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         Assert.Equal(["A link", "Squirrel"], w.Names());
     }
 
+    [Fact]
+    public async Task A_run_stores_its_progress_at_the_start_and_at_most_once_a_second()
+    {
+        var w = await LinksAsync(20);
+        var seen = new List<VaultProgress>();
+        w.Cloud.Lost = call =>
+        {
+            if (call.Method == HttpMethod.Put)
+            {
+                seen.Add(w.Vault.GetConnectionAsync(Me, Ct).Result!.Progress!);
+            }
+
+            return false;
+        };
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((0, 21, "Link 019"), (seen[0].Done, seen[0].Total, seen[0].Current));
+        var stored = seen.Distinct().ToList();
+        Assert.True(stored.Count is > 2 and < 21, $"{stored.Count} stores");
+        Assert.All(stored.Zip(stored.Skip(1)), p => Assert.True(p.Second.At - p.First.At >= VaultSyncJob.ProgressPause));
+        Assert.All(stored.Zip(stored.Skip(1)), p => Assert.True(p.Second.Done > p.First.Done));
+        Assert.Null(connection.Progress);
+        Assert.Equal("https://onedrive.live.com/squirrel", connection.FolderUrl);
+    }
+
+    [Fact]
+    public async Task A_first_fill_of_two_runs_counts_on()
+    {
+        var w = await LinksAsync(VaultSyncJob.MaxWrites + 10);
+        var seen = new List<VaultProgress>();
+        w.Cloud.Lost = call =>
+        {
+            if (call.Method == HttpMethod.Put)
+            {
+                seen.Add(w.Vault.GetConnectionAsync(Me, Ct).Result!.Progress!);
+            }
+
+            return false;
+        };
+
+        var first = await w.RunAsync();
+        Assert.Equal((VaultSyncJob.MaxWrites, 211, (string?)null, (DateTimeOffset?)w.Clock.Now),
+            (first.Progress!.Done, first.Progress.Total, first.Progress.Current, first.Progress.At));
+        var before = seen.Count;
+        var second = await w.RunAsync();
+
+        Assert.Equal((VaultSyncJob.MaxWrites, 211), (seen[before].Done, seen[before].Total));
+        Assert.Null(second.Progress);
+    }
+
+    [Fact]
+    public async Task A_trouble_ends_the_progress_and_the_next_run_counts_on()
+    {
+        var w = await LinksAsync(8);
+        var uploads = 0;
+        w.Cloud.Instead = call => call.Method == HttpMethod.Put && ++uploads > 3 ? FakeMicrosoft.Error((System.Net.HttpStatusCode)507, "x") : null;
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((VaultTrouble.Full, new VaultProgress(3, 9, null, null)), (connection.Trouble, connection.Progress));
+        VaultProgress? resumed = null;
+        w.Cloud.Instead = null;
+        w.Cloud.Lost = call =>
+        {
+            if (call.Method == HttpMethod.Put)
+            {
+                resumed ??= w.Vault.GetConnectionAsync(Me, Ct).Result!.Progress;
+            }
+
+            return false;
+        };
+        connection = await w.RunAsync();
+        Assert.Equal((3, 9), (resumed!.Done, resumed.Total));
+        Assert.Null(connection.Progress);
+    }
+
+    [Fact]
+    public async Task An_error_that_ends_a_run_ends_the_progress()
+    {
+        var w = await LinksAsync(8);
+        var uploads = 0;
+        w.Cloud.Lost = call => call.Method == HttpMethod.Put && ++uploads == 3 ? throw new InvalidOperationException("stop") : false;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => w.RunAsync());
+
+        var progress = (await w.Vault.GetConnectionAsync(Me, Ct))!.Progress!;
+        Assert.Equal((2, 9, (string?)null, (DateTimeOffset?)null), (progress.Done, progress.Total, progress.Current, progress.At));
+    }
+
     private static void FailUploads(World w, params string[] names) =>
         w.Cloud.Instead = call => call.Method == HttpMethod.Put
             && names.Any(n => Uri.UnescapeDataString(call.Address.AbsolutePath).Contains($"/{n}.md", StringComparison.Ordinal))

@@ -1,10 +1,14 @@
-# Capture contract v36
+# Capture contract v37
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v37
+
+v37 adds the fields `progress` and `folderUrl` to the OneDrive shape, so a client can show how far a run is that writes notes now ("The OneDrive shape"). It is additive: no field or route of v36 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47).
 
 ## What is new in v36
 
@@ -125,7 +129,9 @@ The configuration key `OneDrive:ClientId` names the app at Microsoft. Without it
 ```json
 { "state": "connected", "account": "name@example.com", "folder": "Apps/Squirrel",
   "notes": { "written": 318, "waiting": 0 }, "lastSyncedAt": "2026-12-27T14:05:00.000Z",
-  "trouble": null, "signIn": null }
+  "trouble": null, "signIn": null,
+  "folderUrl": "https://onedrive.live.com/…",
+  "progress": { "done": 120, "total": 318, "current": "Hyperion" } }
 ```
 
 | Field | Meaning |
@@ -136,6 +142,8 @@ The configuration key `OneDrive:ClientId` names the app at Microsoft. Without it
 | `notes` | `written`: the notes that Squirrel wrote and that it still keeps. `waiting`: the notes that the last run found to write and did not write yet. Null unless `connected`. |
 | `lastSyncedAt` | When the last run ended with nothing left to write. Null before that. |
 | `trouble` | Null, or `{ "code": "<code>", "message": "<words>" }`. Clients show `message` as text. |
+| `folderUrl` | **(v37)** The address of the folder of Squirrel on the web, as Microsoft gives it. Only an `https` address. Null unless `connected`, and when it is not known. |
+| `progress` | **(v37)** Not null only while a run writes notes. `total`: the notes to write. `done`: how many of them are written. `current`: the name of the note that the run writes now, or null; clients show it as text. A writing of more than one run (a run writes at most 200 notes) counts on. The value is at most about a second old. A run that stopped without an end leaves a value that is older than 1 minute, and the host then gives null. |
 | `signIn` | Null unless `signing-in`: `{ "userCode": "ABCD-EFGH", "address": "https://…", "expiresAt": "…" }`. The user enters `userCode` at `address`. The device code itself is never returned. |
 
 | `trouble.code` | `state` | Meaning | What helps |
@@ -149,6 +157,8 @@ The configuration key `OneDrive:ClientId` names the app at Microsoft. Without it
 | `sign-in-expired` | `not-connected` or `connected` | The code ran out | Connect again |
 
 The connection stores its own trouble (the first five codes). The host keeps the result of a failed sign-in (`sign-in-refused`, `sign-in-expired`) apart from it, in memory, until the next sign-in starts, `DELETE` or a restart. While the host keeps it, `trouble` shows it. It changes nothing in the connection: a connection that `signed-out` or `refused` stopped stays stopped.
+
+While `progress` is not null a client can ask again every 2 seconds.
 
 ### GET /api/settings/onedrive (v28)
 

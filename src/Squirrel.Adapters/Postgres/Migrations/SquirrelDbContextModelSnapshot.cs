@@ -720,9 +720,29 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("folder_item_id");
 
+                    b.Property<string>("FolderUrl")
+                        .HasColumnType("text")
+                        .HasColumnName("folder_url");
+
                     b.Property<DateTimeOffset?>("LastRunAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_run_at");
+
+                    b.Property<DateTimeOffset?>("ProgressAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("progress_at");
+
+                    b.Property<string>("ProgressCurrent")
+                        .HasColumnType("text")
+                        .HasColumnName("progress_current");
+
+                    b.Property<int?>("ProgressDone")
+                        .HasColumnType("integer")
+                        .HasColumnName("progress_done");
+
+                    b.Property<int?>("ProgressTotal")
+                        .HasColumnType("integer")
+                        .HasColumnName("progress_total");
 
                     b.Property<DateTimeOffset?>("RetryAfter")
                         .HasColumnType("timestamp with time zone")

@@ -6,13 +6,15 @@ namespace Squirrel.Api.Web;
 
 public sealed record OneDriveNotesView(int Written, int Waiting);
 
+public sealed record OneDriveProgressView(int Done, int Total, string? Current);
+
 public sealed record OneDriveTroubleView(string Code, string Message);
 
 public sealed record OneDriveSignInView(string UserCode, string Address, string ExpiresAt);
 
 public sealed record OneDriveView(
     string State, string? Account, string? Folder, OneDriveNotesView? Notes, string? LastSyncedAt, OneDriveTroubleView? Trouble,
-    OneDriveSignInView? SignIn);
+    OneDriveSignInView? SignIn, string? FolderUrl = null, OneDriveProgressView? Progress = null);
 
 public static class OneDriveRoutes
 {
@@ -61,6 +63,7 @@ public sealed class OneDriveEndpoints(
 {
     private const string Refused = "sign-in-refused";
     private const string Expired = "sign-in-expired";
+    private static readonly TimeSpan OldestProgress = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan SlowDownStep = TimeSpan.FromSeconds(5);
 
     private readonly ConcurrentDictionary<ItemOwner, SignIn> signIns = new();
@@ -194,7 +197,10 @@ public sealed class OneDriveEndpoints(
         var notes = await store.ListNotesAsync(owner, connection.AccountId, ct);
         return new OneDriveView("connected", connection.AccountName, connection.Folder,
             new OneDriveNotesView(notes.Count(n => n.ItemId is not null && !n.NotThere), connection.Waiting),
-            connection.LastSyncedAt is { } at ? CaptureValidator.FormatTimestamp(at) : null, trouble, null);
+            connection.LastSyncedAt is { } at ? CaptureValidator.FormatTimestamp(at) : null, trouble, null, connection.FolderUrl,
+            connection.Progress is { At: { } stored } run && time.GetUtcNow() - stored <= OldestProgress
+                ? new OneDriveProgressView(run.Done, run.Total, run.Current)
+                : null);
     }
 
     private static OneDriveTroubleView? Trouble(string? code) => code is null ? null : new OneDriveTroubleView(code, code switch

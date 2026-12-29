@@ -488,6 +488,16 @@ public sealed class OneDriveConnectionRow
     public DateTimeOffset? LastRunAt { get; set; }
 
     public int Waiting { get; set; }
+
+    public string? FolderUrl { get; set; }
+
+    public int? ProgressDone { get; set; }
+
+    public int? ProgressTotal { get; set; }
+
+    public string? ProgressCurrent { get; set; }
+
+    public DateTimeOffset? ProgressAt { get; set; }
 }
 
 /// <summary>One note that was written to a OneDrive (VaultStore).</summary>

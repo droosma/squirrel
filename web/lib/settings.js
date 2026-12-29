@@ -233,11 +233,12 @@ const TROUBLES = {
   'sign-in-expired': needs('Code ran out'),
 };
 
-export function obsidianState({ state, notes, lastSyncedAt, trouble }) {
+export function obsidianState({ state, notes, lastSyncedAt, trouble, progress }) {
   if (state === 'not-available') return { text: 'Not available' };
   if (state === 'signing-in') return { text: 'Waiting for Microsoft' };
   if (trouble) return TROUBLES[trouble.code] ?? needs('Something went wrong');
   if (state !== 'connected') return { text: 'Not connected' };
+  if (progress) return { text: `Writing: ${progress.done} of ${progress.total}` };
   const { written = 0, waiting = 0 } = notes ?? {};
   if (waiting > 0) return { text: `Writing: ${written} of ${written + waiting}` };
   if (!lastSyncedAt) return { text: 'Writing first notes' };

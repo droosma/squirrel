@@ -42,6 +42,8 @@ public sealed class FakeMicrosoft(TimeProvider? time = null) : HttpMessageHandle
     public Dictionary<string, object> Claims { get; set; } =
         new() { ["tid"] = "tenant-1", ["oid"] = "object-1", ["preferred_username"] = "piet@example.com", ["name"] = "Piet Jansen" };
 
+    public string? WebUrl { get; set; } = "https://onedrive.live.com/squirrel";
+
     public bool Full { get; set; }
 
     public bool Refuses { get; set; }
@@ -182,7 +184,7 @@ public sealed class FakeMicrosoft(TimeProvider? time = null) : HttpMessageHandle
                 ? Error(HttpStatusCode.Forbidden, "accessDenied")
                 : Json(HttpStatusCode.OK, new
                 {
-                    id = Root, name = "Squirrel", eTag = "\"root\"", folder = new { }, parentReference = new { id = "apps!1", path = "/drive/root:/Apps" },
+                    id = Root, name = "Squirrel", eTag = "\"root\"", folder = new { }, webUrl = WebUrl, parentReference = new { id = "apps!1", path = "/drive/root:/Apps" },
                 });
         }
 

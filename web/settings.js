@@ -21,8 +21,9 @@ import {
 } from './lib/settings.js';
 import {
   canWrite, connectOneDrive, disconnectOneDrive, GUIDE_URL, needsSignIn, notesText, pollDelay, pollSignIn, readOneDrive,
-  spelled, troubleAdvice, writeNotes,
+  spelled, troubleAdvice, writeNotes, endText, followRun, heardText, leftText, SQUIRREL_NOTES,
 } from './lib/onedrive.js';
+import { squirrelArt } from './lib/squirrel.js';
 import {
   acceptOffer, goOnText, keepAdding, keepWanted, leaveOffer, markUsed, mergeFailure, offerGoneText, offerText, PROVIDER_NAMES, readLogins,
   readOffer, removeBlock, removeLogin, removeQuestion, returnText, startLogin, takeAdding, takeWanted,
@@ -56,6 +57,7 @@ let drive = null; // the last shape of GET /api/settings/onedrive
 let driveLoaded; // the first read of OneDrive
 let driveRun = 0; // only the newest answer about OneDrive is shown
 let driveTimer;
+let writing = null; // what the row shows of a writing
 let logins = null; // the last answer of GET /api/logins
 let loginsRead; // its first read
 let loginsLoaded; // and what the return from a provider says after it
@@ -668,6 +670,7 @@ function showOneDrive({ status, body }) {
   }
   if (!body?.state) return oneDriveFailed(status);
   drive = body;
+  writing = followRun(writing, body, Date.now());
   say('onedrive-result', '');
   renderOneDrive();
   return true;
@@ -714,6 +717,7 @@ function renderOneDrive() {
     say('onedrive-folder', folder ?? '');
     say('onedrive-notes', notesText(drive));
   }
+  renderWriting();
   say('onedrive-waiting', state === 'signing-in' ? 'Waiting for Microsoft...' : '');
   say('onedrive-trouble', trouble?.message ?? '');
   say('onedrive-advice', trouble ? troubleAdvice(trouble.code) : '');
@@ -725,6 +729,43 @@ function renderOneDrive() {
   $('onedrive-help').hidden = !available;
   if (focused && focused.closest('[hidden]')) $('onedrive-heading').focus();
   waitForOneDrive();
+}
+
+function renderWriting() {
+  const run = writing;
+  $('onedrive-run').hidden = !run;
+  $('onedrive-notes').hidden = Boolean(run);
+  const heard = heardText(run);
+  if (!run) $('onedrive-heard').textContent = '';
+  else if (heard && $('onedrive-heard').textContent !== heard) $('onedrive-heard').textContent = heard;
+  if (!run) return showArt(null);
+  const ended = run.kind === 'end';
+  const big = run.most >= SQUIRREL_NOTES;
+  showArt(big ? (ended ? 'stashed' : 'burying') : null, run.kind === 'stopped');
+  const bar = $('onedrive-bar');
+  bar.hidden = ended || !big;
+  if (!ended) {
+    bar.setAttribute('aria-valuemax', String(run.total));
+    bar.setAttribute('aria-valuenow', String(Math.round(run.shown * run.total)));
+    bar.setAttribute('aria-valuetext', `${run.done} of ${run.total} notes`);
+    bar.firstElementChild.style.width = `${run.shown * 100}%`;
+  }
+  say('onedrive-count', ended ? endText(run.written) : `${run.done} of ${run.total} notes`);
+  say('onedrive-current', run.current ?? '');
+  say('onedrive-left', run.left ? leftText(run.left) : '');
+  const link = $('onedrive-folder-open');
+  const address = ended && run.folderUrl?.startsWith('https://') ? run.folderUrl : null;
+  link.parentElement.hidden = !address;
+  if (address) link.href = address;
+  else link.removeAttribute('href');
+}
+
+function showArt(state, still = false) {
+  const holder = $('onedrive-art');
+  const key = state ? `${state} ${still}` : '';
+  if (holder.dataset.shows === key) return;
+  holder.dataset.shows = key;
+  holder.replaceChildren(...(state ? [squirrelArt(document, state, 224, { still })] : []));
 }
 
 async function changeOneDrive(send, done = '') {

@@ -1,0 +1,1 @@
+- While your notes go to OneDrive, Settings shows how far it is, which note is being written and about how long it takes, and at the end how many notes are there, with a link to the folder. (#1133)

@@ -271,6 +271,139 @@ test('without a client id a user sees nothing, and an admin one line with the gu
   for (const id of ['onedrive-intro', 'onedrive-connected', 'onedrive-help', 'onedrive-connect']) assert.equal(await visible(id), false, id);
 });
 
+const PROGRESS = (done, total, current = 'Hyperion') => ({ done, total, current });
+const first = (done, total, current) => connection({ written: done, lastSyncedAt: null, folderUrl: 'https://onedrive.live.com/squirrel', progress: PROGRESS(done, total, current) });
+const bar = () => p.evaluate(`(() => { const b = document.getElementById('onedrive-bar'); return [b.getAttribute('role'), b.getAttribute('aria-valuenow'), b.getAttribute('aria-valuemax'), b.firstElementChild.style.width, b.checkVisibility()]; })()`);
+const art = () => p.evaluate(`document.querySelector('#onedrive-art img')?.currentSrc.split('?')[0].split('/').pop() ?? null`);
+const rowState = () => p.evaluate(`document.querySelector('#onedrive .row-state').textContent`);
+const finish = (written) => Object.assign(mock.state.oneDrive.connection, { written, progress: null, lastSyncedAt: new Date().toISOString() });
+
+test('a first fill shows the squirrel, the bar and the note at hand, and ends with the stashed squirrel', async () => {
+  mock.state.oneDrive.connection = first(0, 318, 'Ada Lovelace');
+  await open();
+  await says('onedrive-count', '0 of 318 notes');
+  assert.equal(await text('onedrive-current'), 'Ada Lovelace');
+  assert.equal(await art(), 'burying.webp');
+  assert.equal(await visible('onedrive-notes'), false);
+  assert.equal(await text('onedrive-heard'), 'Squirrel writes your notes to your OneDrive.');
+  assert.equal(await rowState(), 'Writing: 0 of 318');
+
+  mock.state.oneDrive.connection = first(106, 318, '<b>Hyperion</b>');
+  await says('onedrive-count', '106 of 318 notes');
+  assert.equal(await text('onedrive-current'), '<b>Hyperion</b>');
+  const [role, now, max, width_] = await bar();
+  assert.deepEqual([role, now, max], ['progressbar', '106', '318']);
+  assert.equal(await text('onedrive-heard'), '25 percent of your notes written.');
+  await shows(`document.getElementById('onedrive-left').textContent.startsWith('About ')`, 'time left');
+
+  mock.state.oneDrive.connection = first(50, 318, 'Earlier');
+  await says('onedrive-current', 'Earlier');
+  assert.deepEqual(await bar(), ['progressbar', '106', '318', width_, true]);
+
+  finish(318);
+  await says('onedrive-count', '318 notes are in your OneDrive');
+  assert.equal(await art(), 'stashed.webp');
+  assert.equal((await bar())[4], false);
+  assert.equal(await p.evaluate(`document.getElementById('onedrive-folder-open').checkVisibility() && document.getElementById('onedrive-folder-open').href`), 'https://onedrive.live.com/squirrel');
+  assert.equal(await text('onedrive-heard'), '318 notes are in your OneDrive.');
+  assert.equal(await rowState(), '318 notes, up to date');
+});
+
+test('a run of 3 shows words only', async () => {
+  mock.state.oneDrive.connection = first(1, 3);
+  await open();
+  await says('onedrive-count', '1 of 3 notes');
+  assert.equal(await art(), null);
+  assert.equal((await bar())[4], false);
+  finish(3);
+  await says('onedrive-count', '3 notes are in your OneDrive');
+  assert.equal(await art(), null);
+});
+
+test('a full OneDrive and a worker that died keep the bar where it was', async () => {
+  for (const [trouble, words] of [['full', /get more storage/], [null, /^$/]]) {
+    mock.state.oneDrive.connection = first(159, 318);
+    await open();
+    await says('onedrive-count', '159 of 318 notes');
+    Object.assign(mock.state.oneDrive.connection, { progress: null, waiting: trouble ? 159 : 0, trouble });
+    await says('onedrive-current', '');
+    await shows(`document.getElementById('onedrive-current').textContent === ''`, 'stopped');
+    assert.equal(await text('onedrive-count'), '159 of 318 notes');
+    assert.deepEqual(await bar(), ['progressbar', '159', '318', '50%', true]);
+    assert.equal(await art(), 'burying-still.webp');
+    assert.match(await text('onedrive-advice'), words);
+  }
+});
+
+test('a second browser that opens the page in the middle sees the same writing', async () => {
+  mock.state.oneDrive.connection = first(120, 318);
+  await open();
+  const other = await browser.newPage();
+  await other.goto(`${base}/settings.html#onedrive`);
+  await other.waitFor(`document.getElementById('onedrive-count').textContent === '120 of 318 notes'`, { what: 'second page', timeout: 15000 });
+  await says('onedrive-count', '120 of 318 notes');
+  await other.close();
+});
+
+test('with reduced motion the pictures are still and the bar does not move', async () => {
+  await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
+  try {
+    mock.state.oneDrive.connection = first(120, 318);
+    await open();
+    await says('onedrive-count', '120 of 318 notes');
+    assert.equal(await art(), 'burying-still.webp');
+    assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('#onedrive-bar span')).transitionDuration`), '0s');
+    assert.equal(await p.evaluate(`document.getElementById('onedrive').getAnimations({ subtree: true }).length`), 0);
+    finish(318);
+    await says('onedrive-count', 'are in your OneDrive');
+    assert.equal(await art(), 'stashed-still.webp');
+  } finally {
+    await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);
+  }
+});
+
+const shoot = async (name, w, selector = '#onedrive') => {
+  for (const scheme of ['light', 'dark']) {
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+    await p.evaluate(`Promise.all([...document.images].map((i) => i.decode().catch(() => {})))`);
+    const { x, y, width: wide, height } = await p.evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height }; })()`);
+    const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: x - 8, y: y - 8, width: wide + 16, height: height + 24, scale: 1 } }, p.sessionId);
+    await writeFile(`${process.env.SHOT}-${name}-${w}-${scheme}.png`, Buffer.from(data, 'base64'));
+  }
+  await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);
+};
+
+test('proof shots of a writing: a third, an error half way, the end and the closed row; nothing scrolls sideways', async () => {
+  for (const w of [320, 390, 1280]) {
+    await width(w);
+    const fits = async (name) => {
+      assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= ${w}`), true, `${name} ${w}`);
+      if (process.env.SHOT && w > 320) await shoot(name, w);
+    };
+    mock.state.oneDrive.connection = first(94, 318, 'Hyperion');
+    await open();
+    await says('onedrive-count', '94 of 318');
+    mock.state.oneDrive.connection = first(106, 318, 'Hyperion');
+    await shows(`document.getElementById('onedrive-left').textContent !== ''`, 'time left');
+    await fits('third');
+    await p.evaluate(`document.getElementById('onedrive').open = false`);
+    await fits('closed');
+    await p.evaluate(`document.getElementById('onedrive').open = true`);
+    Object.assign(mock.state.oneDrive.connection, { written: 159, waiting: 159, progress: PROGRESS(159, 318, 'A_very_long_name_of_a_note_without_any_space_at_all_to_break_it') });
+    await says('onedrive-count', '159 of 318');
+    await fits('long-name');
+    Object.assign(mock.state.oneDrive.connection, { progress: null, trouble: 'full' });
+    await says('onedrive-trouble', 'full');
+    await fits('error');
+    mock.state.oneDrive.connection = first(159, 318);
+    await open();
+    await says('onedrive-count', '159 of 318');
+    finish(318);
+    await says('onedrive-count', 'are in your OneDrive');
+    await fits('end');
+  }
+});
+
 test('proof shots of each state at 390 px and 1280 px, by day and by night; nothing scrolls sideways', async () => {
   const signIn = { userCode: 'ABCD-EFGH', address: 'https://www.microsoft.com/link', expiresAt: '2030-01-01T00:00:00.000Z' };
   const states = {

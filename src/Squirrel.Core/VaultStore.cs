@@ -64,7 +64,9 @@ public sealed record OneDriveConnection(
     string? Folder,
     string? FolderItemId,
     DateTimeOffset? LastSyncedAt,
-    int Waiting)
+    int Waiting,
+    string? FolderUrl = null,
+    VaultProgress? Progress = null)
 {
     /// <summary>Without the token and the account name, so a log line shows neither.</summary>
     public override string ToString() => $"{nameof(OneDriveConnection)} {{ {nameof(Owner)} = {Owner}, {nameof(Trouble)} = {Trouble} }}";
@@ -77,7 +79,11 @@ public sealed record VaultRunResult(
     string? Folder,
     string? FolderItemId,
     DateTimeOffset? LastSyncedAt,
-    int Waiting);
+    int Waiting,
+    string? FolderUrl = null,
+    VaultProgress? Progress = null);
+
+public sealed record VaultProgress(int Done, int Total, string? Current, DateTimeOffset? At);
 
 /// <summary>
 /// Outbound port: the OneDrive connections and the lists of written notes (docs/pipeline-contract.md "Vault sync"). Self-hosted
@@ -104,6 +110,8 @@ public interface IVaultStore
 
     /// <summary>Stores the result when the connection has still the account and the sign-in time of <paramref name="read"/>.</summary>
     Task<bool> SaveRunAsync(OneDriveConnection read, VaultRunResult result, CancellationToken ct);
+
+    Task<bool> SaveProgressAsync(OneDriveConnection read, VaultProgress progress, CancellationToken ct);
 
     Task<IAsyncDisposable?> TryLockRunAsync(ItemOwner owner, CancellationToken ct);
 

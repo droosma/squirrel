@@ -179,8 +179,8 @@ export function createMockApi() {
       const trouble = code ? { code, message: ONEDRIVE_TROUBLE[code] } : null;
       const connection = drive.connection;
       if (!connection) return { ...empty, state: 'not-connected', trouble };
-      const { account, folder, written, waiting, lastSyncedAt } = connection;
-      return { ...empty, state: 'connected', account, folder, notes: { written, waiting }, lastSyncedAt, trouble };
+      const { account, folder, written, waiting, lastSyncedAt, folderUrl = null, progress = null } = connection;
+      return { ...empty, state: 'connected', account, folder, notes: { written, waiting }, lastSyncedAt, trouble, folderUrl, progress };
     };
     const route = `${req.method} ${url.pathname.slice('/api/settings/onedrive'.length)}`;
     if (drive.failWith) return error(drive.failWith, 'test-failure', 'Test failure.');

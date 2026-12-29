@@ -30,8 +30,8 @@ public sealed record SignInResult(SignInState State, string? AccountId = null, s
 /// <summary>A file or a folder. <paramref name="ParentId"/> is the OneDrive id of the folder that it is in.</summary>
 public sealed record OneDriveItem(string Id, string Name, string ETag, string? ParentId, bool IsFolder, DateTimeOffset? Modified = null);
 
-/// <summary>The folder of Squirrel. <paramref name="Path"/> is its place from the top of the OneDrive, null when Microsoft does not tell it.</summary>
-public sealed record OneDriveAppFolder(string Id, string? Path);
+/// <summary>The folder of Squirrel. <paramref name="Path"/> is its place from the top of the OneDrive, null when Microsoft does not tell it. <paramref name="Url"/> is its web address.</summary>
+public sealed record OneDriveAppFolder(string Id, string? Path, string? Url = null);
 
 /// <summary>
 /// Outbound port: sign-in at Microsoft and the files in the folder of Squirrel (docs/pipeline-contract.md "Vault sync").

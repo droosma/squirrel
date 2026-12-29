@@ -49,6 +49,8 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
                 folder = CASE WHEN c.account_id = excluded.account_id THEN c.folder END,
                 folder_item_id = CASE WHEN c.account_id = excluded.account_id THEN c.folder_item_id END,
                 last_run_at = CASE WHEN c.account_id = excluded.account_id THEN c.last_run_at END,
+                folder_url = CASE WHEN c.account_id = excluded.account_id THEN c.folder_url END,
+                progress_done = NULL, progress_total = NULL, progress_current = NULL, progress_at = NULL,
                 account_id = excluded.account_id, account_name = excluded.account_name, token = excluded.token,
                 saved_at = excluded.saved_at, trouble = NULL, retry_after = NULL, waiting = 0
             """, ct);
@@ -75,6 +77,10 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
         var savedAt = read.SavedAt.ToUniversalTime();
         var retryAfter = result.RetryAfter?.ToUniversalTime();
         var lastSyncedAt = result.LastSyncedAt?.ToUniversalTime();
+        var progressAt = result.Progress?.At?.ToUniversalTime();
+        int? done = result.Progress?.Done;
+        int? total = result.Progress?.Total;
+        var current = result.Progress?.Current;
         await using var db = await factory.CreateDbContextAsync(ct);
         return await db.OneDriveConnections
             .Where(c => c.OwnerProvider == provider && c.OwnerUserId == userId && c.AccountId == read.AccountId && c.SavedAt == savedAt)
@@ -84,7 +90,27 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
                 .SetProperty(c => c.Folder, result.Folder)
                 .SetProperty(c => c.FolderItemId, result.FolderItemId)
                 .SetProperty(c => c.LastRunAt, lastSyncedAt)
-                .SetProperty(c => c.Waiting, result.Waiting), ct) == 1;
+                .SetProperty(c => c.Waiting, result.Waiting)
+                .SetProperty(c => c.FolderUrl, result.FolderUrl)
+                .SetProperty(c => c.ProgressDone, done)
+                .SetProperty(c => c.ProgressTotal, total)
+                .SetProperty(c => c.ProgressCurrent, current)
+                .SetProperty(c => c.ProgressAt, progressAt), ct) == 1;
+    }
+
+    public async Task<bool> SaveProgressAsync(OneDriveConnection read, VaultProgress progress, CancellationToken ct)
+    {
+        var (provider, userId) = read.Owner;
+        var savedAt = read.SavedAt.ToUniversalTime();
+        var at = progress.At?.ToUniversalTime();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.OneDriveConnections
+            .Where(c => c.OwnerProvider == provider && c.OwnerUserId == userId && c.AccountId == read.AccountId && c.SavedAt == savedAt)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(c => c.ProgressDone, progress.Done)
+                .SetProperty(c => c.ProgressTotal, progress.Total)
+                .SetProperty(c => c.ProgressCurrent, progress.Current)
+                .SetProperty(c => c.ProgressAt, at), ct) == 1;
     }
 
     public async Task<IAsyncDisposable?> TryLockRunAsync(ItemOwner owner, CancellationToken ct)
@@ -196,7 +222,8 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
 
     private static OneDriveConnection Connection(OneDriveConnectionRow row) => new(new ItemOwner(row.OwnerProvider, row.OwnerUserId),
         row.AccountId, row.AccountName, null, row.Token, row.SavedAt, row.Trouble, row.RetryAfter, row.Folder, row.FolderItemId,
-        row.LastRunAt, row.Waiting);
+        row.LastRunAt, row.Waiting, row.FolderUrl,
+        row is { ProgressDone: { } done, ProgressTotal: { } total } ? new VaultProgress(done, total, row.ProgressCurrent, row.ProgressAt) : null);
 
     internal static VaultNoteRow Row(ItemOwner owner, string accountId, WrittenVaultNote note) => new()
     {
