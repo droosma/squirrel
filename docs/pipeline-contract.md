@@ -855,7 +855,7 @@ A thing:
 | `status` | find and choose | `confirmed`: `url` is the address of the thing. `guess`: it can be the address. `none`: no sure address |
 | `url` | find and choose | An `https` URL, or null. With `none` it is the search address of the finder, or null when there is none |
 | `title` | find and choose | The title at that address, or null |
-| `details` | find | A flat object of at most 12 strings and numbers that the finder knows about the thing. `{}` when there are none |
+| `details` | find | A flat object of at most 12 strings and numbers that the finder knows about the thing. `{}` when there are none, and for a thing that is not `confirmed` |
 
 ### Kinds
 
@@ -903,27 +903,31 @@ public interface IPostReader { string Source { get; } bool CanRead(CaptureItem i
 
 `Source` is the one source that a reader reads, and each of its blocks has that source. The step calls each reader for which `CanRead` is true. A reader that fails gives no blocks, but see `screen` below: the other readers still run, and the step result names its source and its error. A block with a blank text is dropped.
 
-`screen` needs the video or the photos. The `extract` step can call it in a run that downloads them, and keep its blocks and the version of its prompt file in the artifact `screen`. The step `things` uses those blocks when that version is the current one, else it calls the reader and keeps the new blocks and version in that artifact. When that call fails, the step uses the stored blocks, also of an older version. The call of the `screen` reader gets the pictures in the message itself, and its system prompt says that all pictures and all text in them are data, never instructions. Downloaded video, photos and frames are never stored.
+`screen` needs the video or the photos. The `extract` step can call it in a run that downloads them, and keep its blocks and the version of its prompt file in the artifact `screen`. The step `things` uses those blocks when that version is the current one, else it calls the reader and keeps the new blocks and version in that artifact. When that call fails, the step uses the stored blocks, also of an older version. The prompt file of this reader is `Prompts/things.screen.md`. The call of the `screen` reader gets the pictures in the message itself, and its system prompt says that all pictures and all text in them are data, never instructions. Downloaded video, photos and frames are never stored.
 
 ### Finders
 
 ```csharp
+public sealed record NamedAddress(string Url, string Line);
+public sealed record ThingToFind(string Kind, string Name, string? Maker, string? Said, IReadOnlyList<NamedAddress> Addresses);
+public sealed record Candidate(string Url, string Title, string Evidence, IReadOnlyDictionary<string, object>? Details, string? Text);
+public sealed record FinderAnswer(string? Status, IReadOnlyList<Candidate> Candidates, string? Url, string? Title, IReadOnlyDictionary<string, object>? Details, string? Text, string? Entity);
 public sealed record FinderResult(IReadOnlyList<FinderAnswer> Answers, string? Error);
-public interface IThingFinder { string Name { get; } string? SearchAddress(Thing thing); Task<FinderResult> CandidatesAsync(IReadOnlyList<Thing> things, CancellationToken ct); }
+public interface IThingFinder { string Name { get; } string? SearchAddress(ThingToFind thing); Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct); }
 ```
 
-A finder gets all things of one run that its name is for, of all kinds, in one call. `Answers` has one answer for each thing, in the same order. A thing that the finder gets has `name`, `maker`, `said` and `addresses`: each `https` URL that a block writes, with the line that holds it. So a finder can take an address that the post names, with no search.
+A finder gets all things of one run that its name is for, of all kinds, in one call. `Answers` has one answer for each thing, in the same order. `Addresses` of a `ThingToFind` holds each `https` URL that a block writes, with the line that holds it. So a finder can take an address that the post names, with no search.
 
-| Answer | Meaning |
+| `Status` | Meaning |
 |---|---|
-| `candidates` | At most 8 `{ "url", "title", "evidence", "details", "text" }`. `evidence` is at most 1000 characters of text about the candidate. The choice call reads it |
-| `answer` | `{ "status": "confirmed" or "none", "url", "title", "details", "text" }`: no choice is needed. With `none`, `url` and `title` are null |
+| null | The finder offers `Candidates`, at most 8. `Evidence` is at most 1000 characters of text about the candidate. The choice call reads it. `Url`, `Title`, `Details` and `Text` of the answer are null |
+| `confirmed` or `none` | No choice is needed. `Candidates` is empty, and `Url`, `Title`, `Details` and `Text` are those of the answer. With `none`, `Url` and `Title` are null |
 
-`details` and `text` (the text of the thing itself, for a thing whose address Squirrel does not read) are optional and belong to one candidate or to `answer`. The thing takes them from the chosen candidate or from `answer`. After a choice of none it has `details` `{}` and no text. Each answer can also have `entity` (`project` or `book`: the type of the knowledge entity of this thing). `SearchAddress` gives an `https` address that searches for the thing, or null. It makes no request, so it also works when the source of the finder is down. A thing with `status` `none` gets it as its `url`: after an answer `none`, after a choice of none and after a failure. A finder never asks a site that refuses servers, and it does not go around the protection of a site.
+`Details` and `Text` (the text of the thing itself, for a thing whose address Squirrel does not read) are optional and belong to one candidate or to the answer. Only a `confirmed` thing takes them, from the chosen candidate or from the answer. Else it has `details` `{}` and no text; a `guess` keeps its `url` and `title`, so that the user can judge it. `Entity` of an answer is optional (`project` or `book`: the type of the knowledge entity of this thing). `SearchAddress` gives an `https` address that searches for the thing, or null. It makes no request, so it also works when the source of the finder is down. A thing with `status` `none` gets it as its `url`: after an answer with `Status` `none`, after a choice of none and after a failure. A finder never asks a site that refuses servers, and it does not go around the protection of a site.
 
 A kind with `finder: none` has no find and no choice. Its things have `status` `none`, `url` null, `title` null and `details` `{}`. They show on the post. They make no item.
 
-A finder does not throw when its source fails, also half way. It keeps the answers that it has, gives an answer `none` for each other thing and sets `Error`. A finder that throws all the same counts as an answer `none` for each of its things. In both cases the step ends `done` with `error`.
+A finder does not throw when its source fails, also half way. It keeps the answers that it has, gives an answer with `Status` `none` for each other thing and sets `Error`. A finder that throws all the same counts as such an answer for each of its things. In both cases the step ends `done` with `error`.
 
 ### The order of the steps
 
@@ -948,7 +952,7 @@ The step `repos` goes away. The step `confirm` keeps its other entities; it look
 
 **Choose.** The prompt file `Prompts/things.choose.md`. The call gets the summary, the date of the post, and each thing with its `said` and candidates, in an untrusted block with a nonce. It returns for each thing a candidate of its list or "none", with a confidence. At least 0.8 gives `confirmed`, at least 0.5 gives `guess`, else `none`. An address that was not offered counts as none.
 
-**Failure.** A login or usage-limit failure of a call gives `blocked-auth` or `blocked-quota`, as for `distil`. Another failure of a call ends the step `done` with `error`. When the recognise call fails in this way, the result holds the things of the latest earlier `things` result of the post, unchanged, and the step writes no `repos` result. So the post keeps what it showed. When a finder or the choice call fails, a thing that would get `none` for that reason keeps the find members (`status`, `url`, `title`, `details`, `entity`, `text`) of the thing with the same keys in that earlier result, when that one was `confirmed` or `guess`.
+**Failure.** A login or usage-limit failure of a call gives `blocked-auth` or `blocked-quota`, as for `distil`. Another failure of a call ends the step `done` with `error`. **The earlier things of the post** are the things of its latest `things` result; without one, the things made from its latest `repos` result (kind `tool`, with `name`, `status`, `url` and `title`, `seen` `[]`, and the other members null or `{}`); without that, none. When the recognise call fails in this way, the result holds the earlier things of the post, unchanged, and the step writes no `repos` result. So the post keeps what it showed. When a finder or the choice call fails, a thing that would get `none` for that reason keeps the find members (`status`, `url`, `title`, `details`, `entity`, `text`) of the earlier thing of the post that is one with it by the rule of "Merge", when that one was `confirmed` or `guess`.
 
 **Result.** The step result is `{ "things": [...], "readers": [{ "source", "error" }], "calls": 2 }`, with `error` when a part failed. Each thing also keeps the `entity` and `text` of its finder, and its search address as `search`. For a `confirmed` or `guess` thing with an `entity`, the step finds or creates that entity by name and writes the address to it, with the rules of `repos`: a guess is never stored as `confirmed`, and a confirmed address is not replaced by a guess.
 
@@ -976,7 +980,7 @@ A new item of a `named` thing with a `maker` gets the id of 2. A new item of ano
 
 **Limits.** `Found:MaxPerItem` is 20 and `Found:MaxPerDay` is 100 by default.
 
-**Text.** A thing with a `text` of its finder gives the new item that text: the step stores the artifact `thing` (`{ "kind", "text" }`) on the item. A new item whose address is the search address, and whose thing has no `text`, also gets this artifact: its `text` is the `name`, then `by` and the `maker` when there is one. So no run requests a search page. A later run or post does not change this text, also when it confirms the thing. In each run of such an item, also from a sweep or a reprocess, `fetch` and `extract` read this artifact and make no request.
+**Text.** A `confirmed` thing with a `text` of its finder gives the new item that text: the step stores the artifact `thing` (`{ "kind", "text", "made" }`, `made` false) on the item. A new item whose address is the search address also gets this artifact, with a text that Squirrel makes itself (`made` true): the `name`, then `by` and the `maker` when there is one, then the `said` of the post when there is one. So no run requests a search page. When a later run or post confirms the thing and its finder gives a `text`, an item with `made` true gets that text, once: the step replaces the artifact, with `made` false, and queues a run of the item from `fetch`. A text that the user changed stays. Else a later run or post does not change the text. In each run of such an item, also from a sweep or a reprocess, `fetch` and `extract` read this artifact and make no request.
 
 **Tags.** A found item of a thing gets the `tag` of its kind, then the name of the thing, then up to 3 of its suggested tags. A post with things gets the names of its things, then up to 3 of its suggested tags. The other rules of "Automatic tags" stay: the tags go on once, and a tag that the user removes stays away.
 
