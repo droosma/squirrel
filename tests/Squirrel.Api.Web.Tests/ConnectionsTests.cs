@@ -64,7 +64,7 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
     {
         var step = new FoundItems(Service<ICaptureStore>(), Service<IStepStore>(), Service<IContentStore>(), Service<IProcessingQueue>(),
             Service<IKnowledgeStore>(), Mine, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance,
-            ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]));
+            ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]));
         var outcome = await step.RunAsync(new PipelineContext((await Service<ICaptureStore>().GetAsync(id, default))!), default);
         await Step(id, PipelineSteps.Found, outcome.Result!);
         return outcome.Result!["found"]!.AsArray().Select(e => (string)e!["itemId"]!).ToList();
