@@ -57,7 +57,7 @@ public sealed class YtDlpPostMedia(IYtDlpRunner runner, PublicAddressProxy proxy
             "--ignore-config", "--no-config-locations", "--use-extractors", instagram ? "instagram" : "youtube", "-4", "--sleep-requests", "1",
             "--socket-timeout", "20", "--no-warnings", "--no-cache-dir", "--proxy", $"http://127.0.0.1:{proxy.Port}",
             "-o", Path.Combine(folder, "media-%(playlist_index|1)s.%(ext)s"), "--format", Format, "--max-filesize", $"{media.MaxAudioMegabytes}M",
-            "--match-filter", $"duration<=?{PictureFrames.MaxSeconds}",
+            "--match-filter", $"duration<=?{PictureFrames.MaxSeconds} & !is_live",
         ];
         // A photo post has no formats: its photos come as the thumbnails of its entries.
         arguments.AddRange(instagram
@@ -73,16 +73,16 @@ public sealed class YtDlpPostMedia(IYtDlpRunner runner, PublicAddressProxy proxy
         }
 
         var files = Directory.GetFiles(folder, "media-*").Order(StringComparer.Ordinal).ToList();
-        var videos = files.Where(f => VideoExtensions.Contains(Path.GetExtension(f).ToLowerInvariant())).ToList();
-        var filmed = videos.Select(Path.GetFileNameWithoutExtension).ToHashSet(StringComparer.Ordinal);
-        var photos = files.Where(f => PhotoExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()) && !filmed.Contains(Path.GetFileNameWithoutExtension(f))).ToList();
-        if (result.ExitCode != 0 && videos.Count == 0 && photos.Count == 0)
+        var video = files.FirstOrDefault(f => VideoExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()));
+        var filmed = Path.GetFileNameWithoutExtension(video);
+        var photos = files.Where(f => PhotoExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()) && Path.GetFileNameWithoutExtension(f) != filmed).ToList();
+        if (result.ExitCode != 0 && video is null)
         {
             var line = result.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? $"exit code {result.ExitCode}";
             throw new InvalidOperationException($"the download failed: {line}");
         }
 
-        return new PostMedia(videos.FirstOrDefault(), photos);
+        return new PostMedia(video, photos);
     }
 
     /// <summary>The address is rebuilt from the id of the post: the saved URL is never passed on (D75).</summary>

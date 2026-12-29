@@ -1723,7 +1723,7 @@ The answer holds every name of the table except `instanceOwner`, and `Cache-Cont
 | Field | Meaning |
 |---|---|
 | `source` | `stored`: a stored value counts. `server`: no stored value counts, so the server value does. |
-| `isSet` | Whether there is a value. With `server`, the web host cannot read the files of the worker, so for `claude.token`, `media.enabled`, `media.screen`, `speech.endpoint` and `speech.key` it is what the worker reports with its heartbeat (docs/pipeline-contract.md "Worker heartbeat"): `true`, `false`, or `null` (unknown) when there is no heartbeat of at most 2 minutes old, or it does not say. |
+| `isSet` | Whether there is a value. With `server`, the web host cannot read the files of the worker, so for `claude.token`, `media.enabled`, `speech.endpoint` and `speech.key` it is what the worker reports with its heartbeat (docs/pipeline-contract.md "Worker heartbeat"): `true`, `false`, or `null` (unknown) when there is no heartbeat of at most 2 minutes old, or it does not say. The heartbeat does not say `media.screen`, so with `server` it is always `null`. |
 | `value` | Only for a name that is not secret, when `isSet` is true: a string, or a boolean for `media.enabled` and `media.screen`. Absent when the worker reports `isSet`: it never sends a value. |
 | `last4` | Only for a stored secret of at least 12 characters: its last 4 characters. |
 | `updatedAt` | Only with `stored`: when the value was saved, in the timestamp format of `capturedAt`. |
