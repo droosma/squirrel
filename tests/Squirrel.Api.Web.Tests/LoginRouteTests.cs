@@ -695,6 +695,40 @@ public sealed class LoginRouteTests : LoginHost
     }
 
     [Fact]
+    public async Task A_delete_of_a_user_waits_for_a_merge_that_runs()
+    {
+        var host = Merging();
+        await Reload(host);
+        await AddUser(host, Other);
+        await AddUser(host, new ItemOwner("github", "89"), UserRole.Admin);
+        var me = Own(host);
+        var (admin, _) = await SignInWithCookie(host, "89");
+        Assert.Equal(HttpStatusCode.Created, (await Capture(me, "a2b3c4d5-0000-4000-8000-000000000008", "https://example.com/a")).StatusCode);
+        Assert.Equal(Landing("offer"), await Add(me, "88"));
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        beforeMerge = () =>
+        {
+            held.SetResult();
+            return release.Task;
+        };
+        var merge = me.PostAsync("/api/logins/merge", null);
+        await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var delete = admin.DeleteAsync($"/api/users/{Me.Provider}/{Uri.EscapeDataString(Me.UserId)}");
+
+        Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(500)));
+        release.SetResult();
+        Assert.Equal(HttpStatusCode.Forbidden, (await merge.WaitAsync(TimeSpan.FromSeconds(10))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await delete.WaitAsync(TimeSpan.FromSeconds(10))).StatusCode);
+        Assert.Equal(["88", "89"], (await store.ListAsync(default)).Select(u => u.UserId).Order());
+        Assert.Null(await store.FindAsync(Me.Provider, Me.UserId, Both, default));
+        var captures = await host.Services.GetRequiredService<ICaptureStore>().ListAsync(new OwnerScope(Me, false),
+            new CaptureQuery([], [], null, 10) { Archived = ArchivedFilter.All }, default);
+        Assert.Empty(captures.Items);
+    }
+
+    [Fact]
     public async Task An_admin_can_delete_their_own_user()
     {
         var host = Merging(owner: "github:89");
