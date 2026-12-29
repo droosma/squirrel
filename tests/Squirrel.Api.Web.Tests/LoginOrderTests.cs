@@ -140,9 +140,12 @@ public class LoginOrderTests
                 Content = body is null ? null : new StringContent(body, Encoding.UTF8, "application/json"),
             };
             using var response = await browser.Client.SendAsync(request);
-            RuleBrokenException.Unless((int)response.StatusCode < 500, "NoServerError", $"{method} {path} gives {(int)response.StatusCode}.");
+            NoServerError(response, $"{method} {path}");
             return response.IsSuccessStatusCode;
         }
+
+        private static void NoServerError(HttpResponseMessage response, string request) =>
+            RuleBrokenException.Unless((int)response.StatusCode < 500, "NoServerError", $"{request} gives {(int)response.StatusCode}.");
 
         public async Task<bool> SaveAsync(string person)
         {
@@ -166,6 +169,7 @@ public class LoginOrderTests
 
             Tick();
             using var response = await browser.Client.PostAsync("/api/logins/github", null);
+            NoServerError(response, "POST /api/logins/github");
             if (!response.IsSuccessStatusCode)
             {
                 return false;
@@ -185,6 +189,7 @@ public class LoginOrderTests
             Tick();
             browser.Ticket = null;
             using var challenge = await browser.Client.GetAsync(url);
+            NoServerError(challenge, "The challenge");
             if (challenge.Headers.Location is not { IsAbsoluteUri: true, Host: "github.com" } github)
             {
                 return false;
@@ -232,6 +237,7 @@ public class LoginOrderTests
             foreach (var (person, browser) in browsers)
             {
                 using var list = await browser.Client.GetAsync("/api/captures");
+                NoServerError(list, "GET /api/captures");
                 if (!list.IsSuccessStatusCode)
                 {
                     continue;

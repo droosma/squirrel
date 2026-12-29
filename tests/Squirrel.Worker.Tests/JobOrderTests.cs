@@ -288,15 +288,17 @@ public class JobOrderTests
                 }
 
                 await cancel.CancelAsync();
+                var ended = run;
+                (run, resume, cancel) = (null, null, new CancellationTokenSource());
                 try
                 {
-                    await run;
+                    await ended;
                 }
                 catch (OperationCanceledException)
                 {
                 }
 
-                (run, resume, Job, cancel) = (null, null, null, new CancellationTokenSource());
+                Job = null;
                 return true;
             }
 
@@ -307,8 +309,10 @@ public class JobOrderTests
                     return true;
                 }
 
-                var worked = await run!;
-                (run, Job) = (null, null);
+                var ended = run!;
+                run = null;
+                var worked = await ended;
+                Job = null;
                 return worked;
             }
 
