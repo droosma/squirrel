@@ -76,7 +76,7 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 
 `priorAttempts` (integer, optional) is the Storage Queue adapter's own field in the message body: the claims of an earlier copy of the message. Other adapters and the worker ignore it.
 
-## Display title (D60, amended by D62, D138 and D146)
+## Display title (D60, amended by D62, D138 and D1112)
 
 At the end of a run that reaches the `summarised` status (also a `fromStep: links` run), the runner sets the item field `displayTitle`:
 
