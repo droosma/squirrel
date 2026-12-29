@@ -100,8 +100,9 @@ public static class WorkerSetup
             {
                 services.AddSingleton<IPostMediaDownload, YtDlpPostMedia>();
                 services.AddSingleton(sp => new PostMediaFolder(sp.GetRequiredService<IPostMediaDownload>(), media));
+                services.AddSingleton(sp => new ScreenBudget(sp.GetRequiredService<TimeProvider>()));
                 services.AddSingleton(sp => new ScreenReader(sp.GetRequiredService<IClaudeCli>(), new PictureFrames(media.FfmpegPath),
-                    new ScreenBudget(sp.GetRequiredService<TimeProvider>()), sp.GetRequiredService<ClaudeOptions>()));
+                    sp.GetRequiredService<ScreenBudget>(), sp.GetRequiredService<ClaudeOptions>()));
             }
         }
 
@@ -177,6 +178,7 @@ public static class WorkerSetup
                 sp.GetRequiredService<BackfillBudget>(), sp.GetRequiredService<BackfillProgress>())
             {
                 ReadsScreen = sp.GetService<ScreenReader>() is not null,
+                ScreenHasPlace = id => sp.GetService<ScreenBudget>()?.HasPlace(id) ?? true,
             });
             services.AddSingleton<IKindJob>(sp => new BackfillKindJob(JobKinds.LearningsBackfill, sp.GetRequiredService<BackfillJob>()));
             services.AddSingleton<IKindJob>(sp => new BackfillKindJob(JobKinds.DistilBackfill, sp.GetRequiredService<BackfillJob>()));

@@ -177,8 +177,12 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         }
         else if (backfilled && result.Status is CaptureStatus.BlockedQuota or CaptureStatus.BlockedAuth)
         {
-            logger.LogWarning("{ItemId}: the backfill waits for Claude; job {JobId} completed, the item keeps its status ({Error})", item.Id, job.Id, result.Error);
-            backfill?.Blocked(result.Status, result.Error);
+            logger.LogWarning("{ItemId}: the backfill run stopped at a limit or a login failure; job {JobId} completed, the item keeps its status ({Error})", item.Id, job.Id, result.Error);
+            if (!result.StepLimit)
+            {
+                backfill?.Blocked(result.Status, result.Error);
+            }
+
             backfill?.Forget(item.Id);
             await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
         }

@@ -18,7 +18,7 @@ public enum RunOutcome
 }
 
 /// <summary><c>FollowUpStep</c> is set when the run stopped before a step that runs in its own lane (D83): the worker then queues a reprocess job for it.</summary>
-public sealed record PipelineResult(RunOutcome Outcome, string? Status = null, string? Error = null, string? FollowUpStep = null);
+public sealed record PipelineResult(RunOutcome Outcome, string? Status = null, string? Error = null, string? FollowUpStep = null, bool StepLimit = false);
 
 /// <summary>
 /// The in-process pipeline runner (D5, D51): runs the item's plan in order, passes artifacts through the context and the content store,
@@ -103,7 +103,7 @@ public sealed class PipelineRunner(
                 if (statusWhenBlocked is not null && outcome.Status is StepStatus.BlockedQuota or StepStatus.BlockedAuth)
                 {
                     return await SaveAsync(item.Id, record, statusWhenBlocked, cancellationToken)
-                        ? new PipelineResult(RunOutcome.Finished, outcome.Status, record.Error)
+                        ? new PipelineResult(RunOutcome.Finished, outcome.Status, record.Error, StepLimit: outcome.StepLimit)
                         : Gone;
                 }
 
