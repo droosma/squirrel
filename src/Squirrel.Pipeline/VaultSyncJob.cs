@@ -348,7 +348,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                     try
                     {
                         var found = await job.Drive.GetAsync(connection, row.ItemId!, ct);
-                        file = Inside(found) ? found : null;
+                        file = await InsideAsync(found) ? found : null;
                     }
                     catch (OneDriveException e) when (e.Failure == OneDriveFailure.Missing)
                     {
@@ -397,7 +397,30 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             }
         }
 
-        private bool Inside(OneDriveItem file) => file.ParentId is { } parent && inside.Contains(parent);
+        private async Task<bool> InsideAsync(OneDriveItem file)
+        {
+            var above = new HashSet<string>(StringComparer.Ordinal);
+            var parent = file.ParentId;
+            while (parent is not null && !inside.Contains(parent) && above.Add(parent))
+            {
+                try
+                {
+                    parent = (await job.Drive.GetAsync(connection, parent, ct)).ParentId;
+                }
+                catch (OneDriveException e) when (e.Failure == OneDriveFailure.Missing)
+                {
+                    return false;
+                }
+            }
+
+            if (parent is null || !inside.Contains(parent))
+            {
+                return false;
+            }
+
+            inside.UnionWith(above);
+            return true;
+        }
 
         private async Task FindPendingAsync(List<OneDriveItem> unknown, HashSet<string> mine)
         {
@@ -721,9 +744,10 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 return;
             }
 
+            var id = row.ItemId;
             for (var attempt = 0; attempt <= MaxRestarts; attempt++)
             {
-                if (await ReadFileAsync(row.ItemId) is not { } file)
+                if (await ReadFileAsync(id) is not { } file)
                 {
                     await LostAsync(row);
                     return;
@@ -731,6 +755,13 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
                 var (item, bytes) = file;
                 var start = VaultNote.LineStart(bytes);
+                var deletes = start >= 0 && !VaultNote.UserWrote(bytes.AsSpan(start));
+                if (!deletes && row.State == VaultNoteStates.Deleting)
+                {
+                    row = row with { State = VaultNoteStates.Synced };
+                    await ChangeAsync([], [row]);
+                }
+
                 try
                 {
                     if (start < 0)
@@ -744,7 +775,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                         return;
                     }
 
-                    if (!VaultNote.UserWrote(bytes.AsSpan(start)))
+                    if (deletes)
                     {
                         await ChangeAsync([], [row with { State = VaultNoteStates.Deleting }]);
                         await CheckAsync();
@@ -754,7 +785,8 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                         }
                         catch (OneDriveException e) when (e.Failure is OneDriveFailure.Changed or OneDriveFailure.Missing)
                         {
-                            await ChangeAsync([], [row.State == VaultNoteStates.Deleting ? row with { State = VaultNoteStates.Synced } : row]);
+                            row = row with { State = VaultNoteStates.Synced };
+                            await ChangeAsync([], [row]);
                             throw;
                         }
 
@@ -814,7 +846,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             try
             {
                 var item = await job.Drive.GetAsync(connection, id, ct);
-                return Inside(item) ? (item, await job.Drive.ReadAsync(connection, id, ct)) : null;
+                return await InsideAsync(item) ? (item, await job.Drive.ReadAsync(connection, id, ct)) : null;
             }
             catch (OneDriveException e) when (e.Failure == OneDriveFailure.Missing)
             {
