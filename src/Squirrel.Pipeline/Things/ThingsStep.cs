@@ -38,6 +38,8 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
 
     public const int MaxBlockChars = 8_000;
 
+    public const int MaxSpeechChars = 40_000;
+
     public const int MaxCandidates = 8;
 
     public const int MaxEvidence = 1_000;
@@ -80,6 +82,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         public int Calls;
         public List<string> Errors { get; } = [];
         public JsonArray Readers { get; } = [];
+        public List<string> Cut { get; } = [];
     }
 
     private sealed class Stopped(StepOutcome outcome) : Exception
@@ -95,14 +98,18 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         {
             var blocks = await ReadAsync(context.Item, run, cancellationToken);
             var earlier = await EarlierAsync(context.Item.Id, cancellationToken);
-            var recognised = blocks.Count > 0 ? await RecogniseAsync(blocks, run, cancellationToken) : run.Readers.Count > 0 ? null : [];
+            var recognised = blocks.Count > 0 ? await RecogniseAsync(blocks, earlier, run, cancellationToken) : run.Readers.Count > 0 ? null : [];
             if (recognised is null)
             {
-                return Outcome(earlier, run);
+                return Outcome(earlier ?? [], run);
             }
 
             var things = Limit(Merge(recognised));
             things = await FindAndChooseAsync(context, things, blocks, earlier, run, cancellationToken);
+            if (run.Readers.Count > 0 && earlier is not null)
+            {
+                things = Limit([.. things, .. earlier.Where(e => !things.Any(t => IsSame(t, e)))]);
+            }
 
             // Held over the writes: a merge of users can have moved the item, and the writes are for the owner that it has now.
             await using var hold = await knowledge.HoldItemAsync(context.Item.Id, cancellationToken);
@@ -132,6 +139,11 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         if (run.Errors.Count > 0)
         {
             result["error"] = string.Join(" ", run.Errors);
+        }
+
+        if (run.Cut.Count > 0)
+        {
+            result["cut"] = new JsonArray([.. run.Cut.Select(source => (JsonNode)source)]);
         }
 
         return StepOutcome.Done(result);
@@ -187,22 +199,30 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
 
     private string KindsText() => string.Join("\n\n", kinds.Select(k => $"Kind \"{k.Name}\" (at most {k.Max}):\n{k.Recognise}"));
 
-    private async Task<List<PostThing>?> RecogniseAsync(IReadOnlyList<PostBlock> blocks, Run run, CancellationToken ct)
+    private async Task<List<PostThing>?> RecogniseAsync(IReadOnlyList<PostBlock> blocks, IReadOnlyList<PostThing>? earlier, Run run, CancellationToken ct)
     {
         var nonce = SummaryPrompt.NewNonce();
         var input = new StringBuilder();
         foreach (var block in blocks)
         {
             var source = block.Source.ToUpperInvariant();
-            var text = block.Text.Length > MaxBlockChars ? block.Text[..MaxBlockChars] + "\n[text cut]" : block.Text;
+            var max = block.Source == PostSources.Speech ? MaxSpeechChars : MaxBlockChars;
+            var text = block.Text;
+            if (text.Length > max)
+            {
+                text = text[..max] + "\n[text cut]";
+                run.Cut.Add(block.Source);
+            }
+
             input.Append($"<<<{source}-{nonce} START>>>\n{text}\n<<<{source}-{nonce} END>>>\n");
         }
 
-        var answer = await CallAsync(Recognise, input.ToString(), run, ct, ("kinds", KindsText()));
+        var answer = await CallAsync(Recognise, input.ToString(), earlier, run, ct, ("kinds", KindsText()));
         return answer is null ? null : ReadThings(answer.Value);
     }
 
-    private async Task<JsonElement?> CallAsync(PromptFile prompt, string stdin, Run run, CancellationToken ct, params (string, string)[] values)
+    private async Task<JsonElement?> CallAsync(PromptFile prompt, string stdin, IReadOnlyList<PostThing>? earlier, Run run, CancellationToken ct,
+        params (string, string)[] values)
     {
         ClaudeEnvelope envelope;
         try
@@ -211,7 +231,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             var output = await cli.RunAsync(prompt.Arguments(options.Model, values), stdin, options.Timeout, ct);
             envelope = ClaudeOutput.ParseEnvelope(output);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (earlier is not null && !ct.IsCancellationRequested)
         {
             run.Errors.Add(ex.Message);
             return null;
@@ -224,17 +244,27 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             case ClaudeOutputKind.QuotaLimit:
                 throw new Stopped(StepOutcome.Stop(StepStatus.BlockedQuota, envelope.Error!));
             case ClaudeOutputKind.Error:
-                run.Errors.Add(envelope.Error!);
-                return null;
+                return Failed(envelope.Error!, earlier, run);
         }
 
         if (envelope.Structured is not { ValueKind: JsonValueKind.Object } structured)
         {
-            run.Errors.Add("The answer of the model has no structured output.");
-            return null;
+            return Failed("The answer of the model has no structured output.", earlier, run);
         }
 
         return structured;
+    }
+
+    // Without an earlier result there is nothing to keep: the step fails, and the worker tries again.
+    private static JsonElement? Failed(string error, IReadOnlyList<PostThing>? earlier, Run run)
+    {
+        if (earlier is null)
+        {
+            throw new InvalidOperationException(error);
+        }
+
+        run.Errors.Add(error);
+        return null;
     }
 
     private List<PostThing> ReadThings(JsonElement root)
@@ -309,11 +339,11 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         .. from block in blocks
            from line in block.Text.Split('\n')
            from Match match in Address().Matches(line)
-           select new NamedAddress("https://" + match.Groups["rest"].Value, line),
+           select new NamedAddress("https://" + match.Groups["rest"].Value.TrimEnd('.', ',', ';', ':', '!', '?'), line),
     ];
 
     private async Task<List<PostThing>> FindAndChooseAsync(PipelineContext context, List<PostThing> things, IReadOnlyList<PostBlock> blocks,
-        IReadOnlyList<PostThing> earlier, Run run, CancellationToken ct)
+        IReadOnlyList<PostThing>? earlier, Run run, CancellationToken ct)
     {
         var addresses = Addresses(blocks);
         var answers = new FinderAnswer?[things.Count];
@@ -352,7 +382,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             .Where(i => answers[i] is { Status: null, Candidates.Count: > 0 })
             .ToDictionary(i => i, i => (IReadOnlyList<Candidate>)answers[i]!.Candidates.Take(MaxCandidates).ToList());
         var post = string.Join("\n\n", blocks.Where(b => b.Source == PostSources.Caption).Select(b => b.Text));
-        var choices = offered.Count > 0 ? await ChooseAsync(context, post, things, offered, run, ct) : [];
+        var choices = offered.Count > 0 ? await ChooseAsync(context, post, things, offered, earlier, run, ct) : [];
 
         for (var i = 0; i < things.Count; i++)
         {
@@ -399,8 +429,8 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         };
     }
 
-    private static PostThing Kept(PostThing thing, IReadOnlyList<PostThing> earlier) =>
-        earlier.FirstOrDefault(e => e.Status is ToolStatus.Confirmed or ToolStatus.Guess && IsSame(e, thing)) is { } old
+    private static PostThing Kept(PostThing thing, IReadOnlyList<PostThing>? earlier) =>
+        earlier?.FirstOrDefault(e => e.Status is ToolStatus.Confirmed or ToolStatus.Guess && IsSame(e, thing)) is { } old
             ? thing with
             {
                 Status = old.Status,
@@ -414,7 +444,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             : thing with { Url = thing.Search };
 
     private async Task<Dictionary<int, (Candidate, string)>?> ChooseAsync(PipelineContext context, string post, IReadOnlyList<PostThing> things,
-        IReadOnlyDictionary<int, IReadOnlyList<Candidate>> offered, Run run, CancellationToken ct)
+        IReadOnlyDictionary<int, IReadOnlyList<Candidate>> offered, IReadOnlyList<PostThing>? earlier, Run run, CancellationToken ct)
     {
         var posted = await PostDate.OfAsync(content, context.Item, ct);
         var nonce = SummaryPrompt.NewNonce();
@@ -438,7 +468,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
                 }),
             }),
         }, PlainJson);
-        if (await CallAsync(Choose, $"<<<THINGS-{nonce} START>>>\n{input}\n<<<THINGS-{nonce} END>>>\n", run, ct) is not { } answer)
+        if (await CallAsync(Choose, $"<<<THINGS-{nonce} START>>>\n{input}\n<<<THINGS-{nonce} END>>>\n", earlier, run, ct) is not { } answer)
         {
             return null;
         }
@@ -486,14 +516,14 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
     }
 
     /// <summary>The things of the latest <c>things</c> result of the post, else those of its latest <c>repos</c> result.</summary>
-    private async Task<IReadOnlyList<PostThing>> EarlierAsync(string itemId, CancellationToken ct)
+    private async Task<IReadOnlyList<PostThing>?> EarlierAsync(string itemId, CancellationToken ct)
     {
         var done = (await steps.ListAsync(itemId, ct)).Where(s => s.Status == StepStatus.Done).ToList();
         foreach (var step in done.Where(s => s.Step == PipelineSteps.Things).Reverse())
         {
             if (step.Result is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("things", out var array) && array.ValueKind == JsonValueKind.Array)
             {
-                return array.Deserialize<List<PostThing>>(SquirrelJson.Options) ?? [];
+                return array.Deserialize<List<PostThing>>(SquirrelJson.Options);
             }
         }
 
@@ -503,7 +533,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             Status = t.Status,
             Url = t.Url,
             Title = t.Title,
-        }).ToList() ?? [];
+        }).ToList();
     }
 
     [GeneratedRegex(@"(?<![\p{L}\p{N}.@-])(?:https?://)?(?<rest>(?:[a-z0-9-]+\.)+[a-z]{2,}/[^\s""'<>()\[\]]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

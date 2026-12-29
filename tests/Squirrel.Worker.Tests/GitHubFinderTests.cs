@@ -109,6 +109,41 @@ public class GitHubFinderTests
         Assert.Equal(GitHubFinder.MaxCandidates, github.Readmes.Count);
     }
 
+    [Theory]
+    [InlineData("ada/kit", "Ada")]
+    [InlineData("someone/nap-timer", null)]
+    [InlineData("ada-lovelace/other", "Ada Lovelace")]
+    public async Task A_small_repository_with_the_maker_or_the_name_stays_among_popular_ones(string small, string? maker)
+    {
+        var github = new StubGitHub
+        {
+            Search = q => q.EndsWith("in:name", StringComparison.Ordinal) ? Enumerable.Range(1, 4).Select(i => Repo($"n/r{i}", 100 + i)).Append(Repo(small, 40)).ToList()
+                : q.Contains("stars:", StringComparison.Ordinal) ? Enumerable.Range(1, 3).Select(i => Repo($"s/r{i}", 1000 + i)).ToList()
+                : [],
+        };
+
+        var candidates = (await FindAsync(github, Tool("Nap Timer", maker))).Answers[0].Candidates;
+
+        Assert.Equal(GitHubFinder.MaxCandidates, candidates.Count);
+        Assert.Equal(small, candidates[^1].Title);
+    }
+
+    [Fact]
+    public async Task The_results_of_the_search_with_the_maker_stay_among_popular_ones()
+    {
+        var github = new StubGitHub
+        {
+            Search = q => q.EndsWith("readme", StringComparison.Ordinal) ? [Repo("other/kit", 40)]
+                : q.EndsWith("in:name", StringComparison.Ordinal) ? Enumerable.Range(1, 5).Select(i => Repo($"n/r{i}", 100 + i)).ToList()
+                : q.Contains("stars:", StringComparison.Ordinal) ? Enumerable.Range(1, 3).Select(i => Repo($"s/r{i}", 1000 + i)).ToList()
+                : [],
+        };
+
+        var candidates = (await FindAsync(github, Tool("Nap Timer", "Ada"))).Answers[0].Candidates;
+
+        Assert.Equal(["s/r3", "s/r2", "s/r1", "n/r5", "n/r4", "other/kit"], candidates.Select(c => c.Title));
+    }
+
     [Fact]
     public async Task A_renamed_repository_shows_its_old_name_from_the_readme_with_the_start_and_the_topics()
     {
