@@ -176,6 +176,26 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
     public Task A_silent_video_with_three_title_cards_gives_three_things_and_a_summary() => CheckThreeThingsAsync(ReelUrl, TitleCards, "Instagram reel by ann");
 
     [FfmpegFact]
+    public async Task A_short_caption_stays_in_the_title_the_text_and_the_caption_source()
+    {
+        var claude = new Claude(Titles);
+        using var host = Worker(new Download(Photo), claude);
+        var context = Context(PostUrl, NoCaption.Replace("&quot;&quot;", "&quot;My favourites&quot;", StringComparison.Ordinal));
+
+        var extract = await ExtractAsync(host, context);
+        Assert.Equal(StepStatus.Done, extract.Status);
+        Assert.Equal("ann: My favourites", context.Title);
+        Assert.Equal("Instagram post by ann\n\nMy favourites\n\nOn the screen:\n3 tools\nAlpha |  |  | \nBravo |  |  | \nCharlie |  |  | ", context.Text);
+
+        await GoOnAsync(host, context, claude);
+
+        var caption = claude.Texts[^1].Split("<<<CAPTION-")[1].Split("<<<")[0];
+        Assert.Contains("My favourites", caption);
+        Assert.DoesNotContain("On the screen", caption);
+        Assert.DoesNotContain("Alpha", caption);
+    }
+
+    [FfmpegFact]
     public async Task A_login_page_of_a_post_that_can_be_downloaded_is_read()
     {
         using var host = Worker(new Download(Photo), new Claude(Titles));
