@@ -48,7 +48,7 @@ async function visit(path = '/settings.html') {
 /** All rows have their state. */
 async function loaded() {
   const admin = mock.state.admin;
-  const ids = admin ? ROWS.filter((id) => id !== 'move') : ['logins', 'onedrive'];
+  const ids = admin ? ROWS : ['logins', 'onedrive'];
   await shows(`${JSON.stringify(ids)}.every((id) => document.querySelector('#' + id + ' .row-state').textContent !== '')`, 'the states');
 }
 
@@ -64,7 +64,7 @@ beforeEach(async () => {
     admin: true, auth: true, offline: false, requests: [], providers: ['github', 'aad'], loginsServed: true, loginOffer: null,
     logins: [{ provider: 'github', name: 'sample-user', addedAt: '2026-11-01T12:00:00.000Z', current: true }],
     users: [user('1', 'tester', { role: 'admin', isMe: true }), user('2', 'monalisa', { name: 'Mona Lisa' })],
-    settings: SETTINGS(), settingsServed: true, proxyChange: null, backfill: null, update: UPDATE(), exported: null, exportServed: true,
+    settings: SETTINGS(), settingsServed: true, proxyChange: null, backfill: null, update: UPDATE(), exported: null, exportServed: true, exportFailure: 0, awayUntil: 0,
   });
   Object.assign(mock.state.oneDrive, { available: true, connection: null, signIn: null, failure: null, failWith: null, failReads: 0 });
   await width(390);
@@ -87,7 +87,7 @@ test('at 390 px the closed page is at most 900 px high and every row says its st
   assert.deepEqual(names, [
     'Sign-in, GitHub', 'Obsidian, not connected', 'Version, 0.27.0', 'People, 2 people',
     `Claude, valid until ${nextYear.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}`,
-    'Address, squirrel.example.com', 'Audio and video, on', 'Backup and move',
+    'Address, squirrel.example.com', 'Audio and video, on', 'Backup and move, no file',
   ]);
   assert.deepEqual(await open(), []);
   assert.ok(await p.evaluate(`document.documentElement.scrollHeight`) <= 900);
@@ -169,6 +169,36 @@ test('a row that could not be read says so', async () => {
   mock.state.users = null;
   await visit();
   for (const [id, words] of [['claude', 'Claude'], ['address', 'Address'], ['media', 'Audio and video'], ['users', 'People']]) await named(id, `${words}, could not load`);
+});
+
+test('a state of the export that cannot be read is said, and read again', async () => {
+  for (const [away, failure] of [[0, 500], [60_000, 0]]) {
+    Object.assign(mock.state, { exportFailure: failure, awayUntil: Date.now() + away });
+    await visit();
+    await named('move', 'Backup and move, could not load');
+    assert.equal(await p.evaluate(`document.querySelector('#move .row-state').classList.contains('marked')`), true);
+    assert.equal(await p.evaluate(`document.getElementById('export-result').textContent`), 'Could not load the state of the file. Squirrel asks again.');
+    Object.assign(mock.state, { exportFailure: 0, awayUntil: 0 });
+    await named('move', 'Backup and move, no file');
+    assert.equal(await p.evaluate(`document.getElementById('export-result').textContent`), '');
+    assert.equal(await p.evaluate(`document.getElementById('export-form').hidden`), false);
+  }
+});
+
+test('without stored settings an admin gets no link to set up a provider', async () => {
+  const link = `document.querySelector('#login-add a')`;
+  mock.state.providers = ['github'];
+  await visit('/settings.html#logins');
+  await shows(`${link}?.checkVisibility()`, 'the link');
+  for (const prepare of [() => { mock.state.settings = null; }, () => { mock.state.settingsServed = false; }]) {
+    Object.assign(mock.state, { settings: SETTINGS(), settingsServed: true });
+    prepare();
+    await visit('/settings.html#logins');
+    await shows(`${link} !== null`, 'the logins');
+    await p.evaluate(`new Promise((resolve) => setTimeout(resolve, 500))`);
+    assert.equal(await p.evaluate(`${link}.checkVisibility()`), false);
+    assert.equal(await p.evaluate(`document.getElementById('signin-admin').checkVisibility()`), false);
+  }
 });
 
 test('a host without stored settings and logins shows an admin no empty row', async () => {
