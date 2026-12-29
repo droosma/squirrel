@@ -26,6 +26,7 @@ public sealed partial class PromptFile
         ("distil.resolve", [], []),
         ("things.recognise", [], ["kinds"]),
         ("things.choose", [], []),
+        ("things.screen", [], []),
         ("articles.choose", [], []),
         ("articles.check", [], []),
         ("learnings.extract",

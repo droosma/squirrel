@@ -170,6 +170,7 @@ Restart with `systemctl restart squirrel-worker`. A config re-run of `squirrel-i
 | Key | Meaning (default) |
 |---|---|
 | `Media:Enabled` | Turns media on (`false`) |
+| `Media:Screen` | With media on, reads the text that a video or photo post shows on the screen (`true`) |
 | `Media:MaxDurationMinutes`, `Media:MaxAudioMegabytes` | See "Limits" (90, 200) |
 | `Media:MetadataTimeout`, `Media:DownloadTimeout`, `Media:ConvertTimeout` | 60 s, 15 min, 10 min. Format `hh:mm:ss` |
 | `Media:TranscriptionTimeoutFactor` | The transcription timeout is this factor times the audio duration (2) |

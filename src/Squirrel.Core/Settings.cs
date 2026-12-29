@@ -41,6 +41,7 @@ public static class SettingsCatalogue
         new("github.clientSecret", "Auth:GitHub:ClientSecret", true, CheckSecret),
         new("claude.token", "CLAUDE_CODE_OAUTH_TOKEN", true, CheckClaudeToken),
         new("media.enabled", "Media:Enabled", false, CheckBoolean),
+        new("media.screen", "Media:Screen", false, CheckBoolean),
         new("speech.endpoint", "Media:AzureSpeech:Endpoint", false, CheckEndpoint),
         new("speech.key", "Media:AzureSpeech:Key", true, CheckSecret),
         new(InstanceOwner, "Auth:Owner", false, CheckOwner),

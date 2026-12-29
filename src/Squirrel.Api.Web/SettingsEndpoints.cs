@@ -16,12 +16,15 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     private const string PublicAddress = "publicAddress";
     private const string Accounts = "microsoft.accounts";
     private const string MediaEnabled = "media.enabled";
+    private const string MediaScreen = "media.screen";
     private const string ClaudeToken = "claude.token";
     private const string SpeechEndpoint = "speech.endpoint";
     private const string SpeechKey = "speech.key";
 
     /// <summary>Settings that the server files of the worker give, which the web host cannot read; the worker says whether they are set.</summary>
-    private static readonly string[] WorkerSettings = [ClaudeToken, MediaEnabled, SpeechEndpoint, SpeechKey];
+    private static readonly string[] WorkerSettings = [ClaudeToken, MediaEnabled, MediaScreen, SpeechEndpoint, SpeechKey];
+
+    private static readonly string[] Booleans = [MediaEnabled, MediaScreen];
 
     private static readonly (string Provider, string Entry, string Id, string Secret)[] Logins =
     [
@@ -369,12 +372,13 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
                 ClaudeToken => worker?.ClaudeToken,
                 MediaEnabled => worker?.MediaEnabled,
                 SpeechEndpoint => worker?.SpeechEndpoint,
-                _ => worker?.SpeechKey,
+                SpeechKey => worker?.SpeechKey,
+                _ => null,
             } : !string.IsNullOrEmpty(value),
         };
         if (!secret && !string.IsNullOrEmpty(value))
         {
-            view["value"] = name == MediaEnabled ? value == "true" : value;
+            view["value"] = Booleans.Contains(name) ? value == "true" : value;
         }
 
         if (isStored)
@@ -418,12 +422,12 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
                     continue;
                 }
 
-                var text = property.Name == MediaEnabled
+                var text = Booleans.Contains(property.Name)
                     ? element.ValueKind is JsonValueKind.True or JsonValueKind.False ? element.GetRawText() : null
                     : element.ValueKind == JsonValueKind.String ? element.GetString() : null;
                 if (text is null)
                 {
-                    return (null, InvalidSetting(property.Name, property.Name == MediaEnabled ? "Use true or false." : "Use a text."));
+                    return (null, InvalidSetting(property.Name, Booleans.Contains(property.Name) ? "Use true or false." : "Use a text."));
                 }
 
                 if (definition.Check(text) is { } reason)

@@ -8,7 +8,7 @@ Targets: the self-hosted host implements every endpoint. Azure is a capture-only
 
 ## What is new in v33
 
-v33 lets the Settings page set up a login provider in three steps: the field `oneDriveClientId` of `GET /api/settings`, and the field `wrongFields` of `POST /api/settings/check` and `POST /setup/check`, which says whether the client id or the client secret is wrong. It is additive: no field or route of v32 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47).
+v33 lets the Settings page set up a login provider in three steps: the field `oneDriveClientId` of `GET /api/settings`, and the field `wrongFields` of `POST /api/settings/check` and `POST /setup/check`, which says whether the client id or the client secret is wrong. It also adds the setting `media.screen` ("Setting names"): an admin can turn off that Squirrel reads what a video or photo post shows on the screen. It is additive: no field or route of v32 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47).
 
 ## What is new in v32
 
@@ -1658,6 +1658,7 @@ A setting has a **stored** value, which an admin saved in the app, or only the *
 | `github.clientSecret` | `Auth:GitHub:ClientSecret` | string | 1 to 500 characters, no white space or control character | yes |
 | `claude.token` | `CLAUDE_CODE_OAUTH_TOKEN` | string | Starts with `sk-ant-`, 20 to 500 characters, no white space or control character | yes |
 | `media.enabled` | `Media:Enabled` | boolean | `true` or `false` | no |
+| `media.screen` | `Media:Screen` | boolean | `true` or `false`. No value means `true`. It counts only with `media.enabled` | no |
 | `speech.endpoint` | `Media:AzureSpeech:Endpoint` | string | An absolute `https` URL, at most 500 characters | no |
 | `speech.key` | `Media:AzureSpeech:Key` | string | 1 to 500 characters, no white space or control character | yes |
 | `instanceOwner` (internal) | `Auth:Owner` and `Knowledge:Owner` | string | `provider:userId` (see "Allow-list") | no |
@@ -1722,8 +1723,8 @@ The answer holds every name of the table except `instanceOwner`, and `Cache-Cont
 | Field | Meaning |
 |---|---|
 | `source` | `stored`: a stored value counts. `server`: no stored value counts, so the server value does. |
-| `isSet` | Whether there is a value. With `server`, the web host cannot read the files of the worker, so for `claude.token`, `media.enabled`, `speech.endpoint` and `speech.key` it is what the worker reports with its heartbeat (docs/pipeline-contract.md "Worker heartbeat"): `true`, `false`, or `null` (unknown) when there is no heartbeat of at most 2 minutes old, or it does not say. |
-| `value` | Only for a name that is not secret, when `isSet` is true: a string, or a boolean for `media.enabled`. Absent when the worker reports `isSet`: it never sends a value. |
+| `isSet` | Whether there is a value. With `server`, the web host cannot read the files of the worker, so for `claude.token`, `media.enabled`, `media.screen`, `speech.endpoint` and `speech.key` it is what the worker reports with its heartbeat (docs/pipeline-contract.md "Worker heartbeat"): `true`, `false`, or `null` (unknown) when there is no heartbeat of at most 2 minutes old, or it does not say. |
+| `value` | Only for a name that is not secret, when `isSet` is true: a string, or a boolean for `media.enabled` and `media.screen`. Absent when the worker reports `isSet`: it never sends a value. |
 | `last4` | Only for a stored secret of at least 12 characters: its last 4 characters. |
 | `updatedAt` | Only with `stored`: when the value was saved, in the timestamp format of `capturedAt`. |
 
