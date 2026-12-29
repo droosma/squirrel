@@ -157,6 +157,7 @@ public sealed class BackfillBudget(KnowledgeOptions options, TimeProvider time) 
     private readonly Lock gate = new();
     private readonly Dictionary<string, BackfillRun> queued = [];
     private BackfillWait? wait;
+    private DateTimeOffset loginRetryAt;
     private int waits;
 
     /// <summary>How many times a wait began.</summary>
@@ -178,7 +179,8 @@ public sealed class BackfillBudget(KnowledgeOptions options, TimeProvider time) 
         {
             lock (gate)
             {
-                if (wait is { Until: { } until } && until <= time.GetUtcNow())
+                var ends = wait?.For == BackfillWait.Login ? loginRetryAt : wait?.Until;
+                if (ends <= time.GetUtcNow())
                 {
                     wait = null;
                 }
@@ -199,6 +201,7 @@ public sealed class BackfillBudget(KnowledgeOptions options, TimeProvider time) 
         lock (gate)
         {
             wait = next;
+            loginRetryAt = now.AddDays(1);
             waits++;
         }
     }

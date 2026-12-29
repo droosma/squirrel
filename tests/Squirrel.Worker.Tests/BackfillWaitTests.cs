@@ -158,7 +158,7 @@ public class BackfillWaitTests
 
         Assert.All(await StatusesAsync(), s => Assert.Equal(CaptureStatus.Summarised, s));
         Assert.Empty(queue.Messages);
-        time.Now += TimeSpan.FromDays(3);
+        time.Now += TimeSpan.FromHours(23);
         await job.RunAsync(Ct);
         Assert.Empty(queue.Messages);
         Assert.Equal(new BackfillWait(BackfillWait.Login), budget.Wait);
@@ -167,6 +167,41 @@ public class BackfillWaitTests
         await job.RunAsync(Ct);
 
         Assert.Equal(18, queue.Messages.Count);
+    }
+
+    [Fact]
+    public async Task A_day_after_a_login_failure_the_backfill_tries_again()
+    {
+        await AddAsync(1);
+        await starter.CheckAsync(Ct);
+        failure = () => Stop(StepStatus.BlockedAuth, "not logged in");
+        await DrainAsync();
+        time.Now += options.BackfillPause;
+        await DrainAsync();
+        Assert.Empty(queue.Messages);
+        time.Now += TimeSpan.FromDays(1);
+
+        await starter.CheckAsync(Ct);
+
+        Assert.Null(budget.Wait);
+        Assert.Equal([Message], queue.Messages);
+    }
+
+    [Fact]
+    public async Task A_waiting_backfill_takes_a_link_out_of_processing()
+    {
+        await AddAsync(1);
+        await job.RunAsync(Ct);
+        await store.UpdatePipelineAsync("i01", i => i with { Status = CaptureStatus.Processing, Progress = new RunProgress(PipelineSteps.Distil, 1, 1) }, Ct);
+        budget.Blocked(CaptureStatus.BlockedQuota, Limit);
+
+        await DrainAsync();
+
+        var item = (await store.GetAsync("i01", Ct))!;
+        Assert.Equal(CaptureStatus.Summarised, item.Status);
+        Assert.Null(item.Progress);
+        Assert.Empty(read);
+        Assert.Empty(queue.Messages);
     }
 
     [Fact]

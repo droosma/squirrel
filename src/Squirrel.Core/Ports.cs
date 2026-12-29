@@ -132,7 +132,7 @@ public interface IBackfillGate
     void Forget(string itemId);
 }
 
-/// <summary>Why the backfill waits: <see cref="Limit"/> until <paramref name="Until"/>, or <see cref="Login"/> until a Claude call succeeds.</summary>
+/// <summary>Why the backfill waits: <see cref="Limit"/> until <paramref name="Until"/>, or <see cref="Login"/> until a Claude call succeeds, at most one day.</summary>
 public sealed record BackfillWait(string For, DateTimeOffset? Until = null)
 {
     public const string Limit = "limit";
