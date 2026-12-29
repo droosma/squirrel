@@ -498,6 +498,6 @@ public class ThingsStepTests
     {
         var step = Step(new QueueClaude(), Offering(), Kind() with { Version = 3 });
 
-        Assert.Equal((PromptFile.Load("things.recognise").Version + PromptFile.Load("things.choose").Version + 3).ToString(), step.Version);
+        Assert.Equal((PromptFile.Load("things.recognise").Version + PromptFile.Load("things.choose").Version + PromptFile.Load("things.screen").Version + 3).ToString(), step.Version);
     }
 }

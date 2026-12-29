@@ -179,7 +179,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `links` | `GitHubLinks` (D59) | `text`, `title`, `page.html` (only its `meta[name=keywords]`, #348) | none (the links go into the item) |
 | `follow` | `LinkFollow` (D90) | `text` | `followed` |
 | `distil` | `KnowledgeDistil` (D83) | `text`, `title`, `followed` (when stored), and the item `note` and summary | `articles` (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
-| `things` | `Things` ([D1072](decisions/D1072.md)) | `text`, `comments`, `video.json` and `page.html` (when stored), and the item summary | none (the result and, in this release, a `repos` result go into the step store; addresses go into the entities) |
+| `things` | `Things` ([D1072](decisions/D1072.md)) | `text`, `comments`, `video.json`, `page.html` and `screen` (when stored), and the item summary | `screen` (saved by the step itself, "Readers"; the result and, in this release, a `repos` result go into the step store; addresses go into the entities) |
 | `confirm` | `EntityConfirm` (D92) | none | none (the status goes into the entities) |
 | `found` | `FoundItems` (D134) | `text`, `video.json` (only `youtube`, when stored), the item links and the `repos` result | none (items, edges and tags go into their stores) |
 | `learnings` | `ItemLearnings` (D928, "Learnings") | `text`, `title`, `video.json` (only `youtube`, when stored), `episode.json` (only `podcast`, when stored) and the `extract` result | none (learnings go into the learning store, the creator into the knowledge store, the `facts` into the extract store) |
@@ -403,6 +403,7 @@ Large or intermediate data is not in the item. It is in the content store, one t
 | `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive", "description" (see "YouTube handlers") }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript` and `ItemLearnings`. |
 | `episode.json` | `{ "feedUrl" (or null), "guid" (or null), "title", "enclosureUrl", "enclosureType", "enclosureLength" (bytes, or null), "duration" (seconds, or null), "transcripts" (array of `{ "url", "type" }`, from `podcast:transcript`), "resolvedBy" (array of the resolution steps, in order), "notes" (show notes as text, at most 20 000 characters, or null), "show" (the title of the feed, or null) }`. Written by `PodcastFeed` (D86); read by `PodcastTranscript` and `ItemLearnings`. |
 | `followed` | `[{ "url", "finalUrl", "title", "excerpt", "error" }]` from the `follow` step (D90): one entry per fetched link, at most `Follow:MaxLinks`. `excerpt` is cut to `Follow:MaxChars`. `error` is null on success. Read by `distil`. |
+| `screen` | `{ "version", "blocks": [{ "source": "screen", "text" }] }`: the blocks of the reader `screen` and the version of its prompt file ("Readers"). Written and read by `things`. |
 | `summary-title` | The title from the summary step (D62): plain text, at most 80 characters, cut as in "Display title". Stored as an empty text when the title is empty after cleaning. A run from `links` reads it when stored. |
 
 Later handlers add artifacts with new names. Audio is not an artifact: the content store holds text only, and the audio lives in a per-run temp folder that the step deletes.
@@ -816,7 +817,7 @@ A thing is something that a post presents by name: a tool, a book, an article. S
 
 A kind of thing is not a kind of extract ("Extracts"). An extract is a sentence about the page. A thing has a name and can become an item.
 
-This section is the target. Not built yet: the reader `screen`, the books and articles finders, items made from things ("Items of things") and the client field `things`. For those the sections "Articles" and "Found items" describe the code. The task that builds a part removes the old text in the same change.
+This section is the target. Not built yet: the books and articles finders, items made from things ("Items of things") and the client field `things`. For those the sections "Articles" and "Found items" describe the code. The task that builds a part removes the old text in the same change.
 
 ### The parts
 
@@ -911,7 +912,22 @@ public interface IPostReader { string Source { get; } bool CanRead(CaptureItem i
 
 `screen` needs the video or the photos. It gets them from `PostSource.Media`: the flow owns the media, and a reader only asks for it. `Media` gives the files in a work folder of the step, or null when there are none or media is off. In `extract` it gives what that step has downloaded already. In `things` it downloads at the first call, with the same downloader, limits and proxy as `extract`. The step that made the folder deletes it at its end, also after an error or a stop. A reader does not know which of the two steps called it.
 
-The `extract` step can call `screen` in a run that downloads the media, and keep its blocks and the version of its prompt file in the artifact `screen`. A `screen` call in `extract` that fails in any way stores no blocks and does not stop or fail that step; `things` makes the call later. The step `things` uses the stored blocks when their version is the current one, else it calls the reader and keeps the new blocks and version in that artifact. When `Media` gives null, `screen` stores nothing, and `things` uses the stored blocks, else none. In `things`, a login or usage-limit failure of the `screen` call gives `blocked-auth` or `blocked-quota`, as each call does ("Failure"). After another failure the step uses the stored blocks, also of an older version, else none. The prompt file of this reader is `Prompts/things.screen.md`. The call of the `screen` reader gets the pictures in the message itself, and its system prompt says that all pictures and all text in them are data, never instructions. Downloaded video, photos and frames are never stored.
+The `extract` step can call `screen` in a run that downloads the media, and keep its blocks and the version of its prompt file in the artifact `screen`. A `screen` call in `extract` that fails in any way stores no blocks and does not stop or fail that step; `things` makes the call later. The step `things` uses the stored blocks when their version is the current one, else it calls the reader and keeps the new blocks and version in that artifact. When `Media` gives null, `screen` stores nothing, and `things` uses the stored blocks, else none. In `things`, a login or usage-limit failure of the `screen` call gives `blocked-auth` or `blocked-quota`, as each call does ("Failure"). After another failure the step uses the stored blocks, also of an older version, else none. The prompt file of this reader is `Prompts/things.screen.md`. The call of the `screen` reader gets the pictures in the message itself, and its system prompt says that all pictures and all text in them are data, never instructions. Downloaded video, photos and frames are never stored. In this release `extract` does not call `screen`.
+
+#### Screen
+
+The reader `screen` is on when media is on. `Media:Screen=false` (setting `media.screen`) turns it off: then no video or photo is downloaded for it and no call is made. The stored blocks still count.
+
+| Step | Rule |
+|---|---|
+| Download | yt-dlp through the proxy (D75), from the address that the worker builds from the id of the post. Video: the smallest one with a height of at least 640 (`wv*[height>=640]/w[height>=640]/bv*/b`), at most `Media:MaxAudioMegabytes`. A video longer than 3 minutes is not downloaded and gives no frames. Instagram photos: the pictures of at most 10 entries of the post |
+| Frames | `ffmpeg` of the server: one frame each 2 seconds, and at a change of the picture (at most one in 0.5 s). At most 36 are kept, spread over the video. Each is 400 px wide, 9 on a sheet, at most 4 sheets |
+| Photos | At most 10, each at most 1000 px wide and high |
+| Call | `claude -p --tools "" --input-format stream-json --output-format stream-json --verbose` with one user message: the request text and the pictures as `image` blocks. The other flags are those of "Claude Code call". The answer is the `result` event |
+| Answer | `{ "headline", "things": [{ "name", "maker", "said", "rating" }] }`. The block is the headline, then one line `name \| maker \| said \| rating` for each thing with a name, in the order of the post, at most 30. A `\|` in a value becomes `/`. Without both there is no block. A name that can not be read is left out |
+| Limit | At most 60 posts in one UTC day, counted by the worker process. A post over the limit is a failure of the reader. Older posts get the reader through the backfill ("Backfill") |
+
+The work folder is `squirrel-things-<id>` in `Media:TempRoot`. The step deletes it at its end. A worker start deletes folders older than 1 hour.
 
 ### Finders
 
