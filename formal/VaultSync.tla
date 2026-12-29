@@ -5,17 +5,24 @@
 \*
 \* What the model leaves out, or makes simpler:
 \* - A hash is <<content, ext, gone mark>>. content is the content hash. ext is all that changes the part above
-\*   the line and not the content: the new name of a linked note. A new format version is not modelled.
+\*   the line and not the content: the new name of a linked note.
 \* - A request that is on its way arrives, is refused or is lost before its run gives up the lock. So no request
 \*   of a stopped worker arrives after the next run started.
 \* - The troubles (signed-out, full, busy and so on) are a lost request or a disconnect.
 \* - A run writes this note and at most one other note (to count the writes after a disconnect).
-\* - A merge of two users, and with it the rename of a file by Squirrel, is not modelled.
+\* - A merge of two users, with the rename of a file by Squirrel, and a new format version are not modelled (#1109).
 \*
-\* UserWaitsForConfirm = TRUE leaves out a fault of the contract (#1099): the user renames, deletes, moves out or
-\* takes the line from a note while a write of it is not confirmed, and a second note is made.
+\* Three constants leave out faults of the contract. FALSE, TRUE and TRUE is what the contract does today.
+\* - UserWaitsForConfirm = TRUE (#1099): while a write of a note is not confirmed, the user does not delete it or
+\*   move it out. While a new note has no OneDrive id yet, the user also does not rename it or remove its line.
+\*   The user does rename a note with an id, and removes its line, while a write of it is not confirmed.
+\* - UserNoteReturnsChanged = TRUE (#1107): no situation in which a note that the user took away left the list and
+\*   its node is there with the content that the user took away.
+\* - OwnNoteReturnsChanged = TRUE (#1108): no situation in which Squirrel deleted a note, the list still has it and
+\*   its node is there with the content of its last write.
 EXTENDS Naturals, FiniteSets
-CONSTANTS Accounts, Runs, MaxUser, MaxGraph, MaxConn, MaxFail, Fault, UserWaitsForConfirm
+CONSTANTS Accounts, Runs, MaxUser, MaxGraph, MaxConn, MaxFail, Fault, UserWaitsForConfirm,
+          UserNoteReturnsChanged, OwnNoteReturnsChanged
 
 Names == 1..3
 Slots == 1..4
@@ -310,8 +317,9 @@ LinkChanges == Graph /\ node.there /\ node' = [node EXCEPT !.content = @ + 1]
 LinkedRename == Graph /\ node.there /\ node' = [node EXCEPT !.ext = @ + 1]
 \* step: The link is deleted
 LinkDeleted == Graph /\ node.there /\ node' = [node EXCEPT !.there = FALSE]
-\* step: The node comes back
-NodeReturns == Graph /\ ~node.there /\ node' = [node EXCEPT !.there = TRUE, !.content = @ + 1]
+\* step: The node comes back, with the same content or a new one
+NodeReturns == /\ Graph /\ ~node.there
+               /\ \E c \in {node.content, node.content + 1} : node' = [node EXCEPT !.there = TRUE, !.content = c]
 
 Connection == used.conn < MaxConn /\ used' = [used EXCEPT !.conn = @ + 1] /\ UNCHANGED <<node, files, rows, run, lock, wrong>>
 \* rule: "`DELETE /api/settings/onedrive` and a new sign-in" (vault contract, "Accounts")
@@ -326,9 +334,20 @@ Events == \/ \E a \in Accounts, k \in Slots :
                  \/ Renames(a, k) \/ MovesOut(a, k) \/ MovesBack(a, k)
           \/ LinkChanges \/ LinkedRename \/ LinkDeleted \/ NodeReturns
           \/ Disconnects \/ \E a \in Accounts : SignsIn(a)
-Next == \/ \E r \in Runs : StartRun(r) \/ Work(r) \/ AnswerLost(r) \/ Stops(r)
-        \/ Events
-Spec == Init /\ [][Next]_vars /\ \A r \in Runs : WF_vars(StartRun(r)) /\ WF_vars(Work(r))
+\* The node is there with the content of a note that the user took away, and that note left the list.
+UserNoteReturned == node.there /\ \E a \in Accounts : /\ ~rows[L(a)].row
+                                                     /\ \E k \in Slots : files[a][k].took = node.content
+\* The node is there with the content of the last write of a note that Squirrel deleted and the list still has.
+OwnNoteReturned == node.there /\ \E a \in Accounts :
+                      LET row == rows[L(a)]
+                      IN row.id # NoId /\ row.id[1] = a /\ row.written = Hash /\ files[a][row.id[2]].live = "removed"
+Allowed == /\ UserNoteReturnsChanged => ~UserNoteReturned'
+           /\ OwnNoteReturnsChanged => ~OwnNoteReturned'
+
+Next == /\ \/ \E r \in Runs : StartRun(r) \/ Work(r) \/ AnswerLost(r) \/ Stops(r)
+           \/ Events
+        /\ Allowed
+Spec == Init /\ [][Next]_vars /\ \A r \in Runs : WF_vars(StartRun(r) /\ Allowed) /\ WF_vars(Work(r) /\ Allowed)
 
 \* rule: "A write keeps everything from the start of the line to the end of the file, byte for byte" and "When the
 \* node is gone, the note has the line and the user did not write in it, Squirrel deletes the note"
@@ -350,7 +369,7 @@ NotDueIsCurrent ==
     (conn # Off /\ lock = {} /\ node.there /\ rows[L(conn)].row /\ ~Due(rows[L(conn)])) =>
         LET id == rows[L(conn)].id
         IN /\ id # NoId /\ id[1] = conn
-           /\ files[conn][id[2]].touched \/ files[conn][id[2]].part = Hash
+           /\ files[conn][id[2]].touched \/ (files[conn][id[2]].live # "removed" /\ files[conn][id[2]].part = Hash)
 \* The model has room for each file.
 Room == \A a \in Accounts : \E k \in Slots : files[a][k].live = "none"
 
