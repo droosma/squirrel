@@ -16,6 +16,14 @@ public enum CaptureOutcome
 /// <summary>Result of a capture. Error is set when Outcome is Invalid or IdTaken. Response is set otherwise.</summary>
 public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Response, ErrorResponse? Error);
 
+public enum ThingAnswerOutcome
+{
+    Answered,
+    NotFound,
+
+    NoGuess,
+}
+
 /// <summary>
 /// The Capture port. Implements the "Order of writes" of the pipeline contract.
 /// <paramref name="steps"/> is the step history; the Azure host has none (D47), and then an item shows its stored steps.
@@ -29,6 +37,55 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     IReadingQueueStore? readingQueue = null, IContentStore? content = null, IKnowledgeStore? knowledge = null, ILearningStore? learnings = null,
     IExtractStore? extracts = null, ExtractKinds? kinds = null, ThingLabels? thingLabels = null)
 {
+    private readonly SemaphoreSlim answering = new(1, 1);
+
+    public async Task<ThingAnswerOutcome> AnswerThingAsync(OwnerScope scope, string id, ThingAnswerRequest request, CancellationToken cancellationToken)
+    {
+        if (steps is null || thingLabels is null || await store.GetAsync(scope, id, cancellationToken) is null)
+        {
+            return ThingAnswerOutcome.NotFound;
+        }
+
+        await answering.WaitAsync(cancellationToken);
+        try
+        {
+            var guess = StoredThing.Of(await LatestAsync(id, PipelineSteps.Things, cancellationToken), await LatestAsync(id, PipelineSteps.Repos, cancellationToken))
+                .FirstOrDefault(t => t.Status == ToolStatus.Guess && t.Url == request.Url && t.Is(request.Kind!, request.Name!, request.Maker));
+            if (guess is null || !thingLabels.ByKind.ContainsKey(guess.Kind))
+            {
+                return ThingAnswerOutcome.NoGuess;
+            }
+
+            var answer = new ThingAnswer(guess.Kind, guess.Name, guess.Maker, guess.Url!, guess.Title, request.Answer!);
+            List<ThingAnswer> all =
+            [
+                .. ThingAnswer.Of(await LatestAsync(id, PipelineSteps.Answers, cancellationToken))
+                    .Where(a => !(a.Url == answer.Url && guess.Is(a.Kind, a.Name, a.Maker))),
+                answer,
+            ];
+            var now = CaptureValidator.FormatTimestamp(time.GetUtcNow());
+            var result = JsonSerializer.SerializeToElement(new { answers = all }, SquirrelJson.Options);
+            if (!await steps.AddAsync(id, new CaptureStep(PipelineSteps.Answers, "User", "1", StepStatus.Done, now, now, result, null), cancellationToken))
+            {
+                return ThingAnswerOutcome.NotFound;
+            }
+        }
+        finally
+        {
+            answering.Release();
+        }
+
+        if (request.Answer == ThingAnswer.Yes)
+        {
+            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Reprocess, Kind: JobKinds.ThingAnswer, Lane: QueueLanes.Knowledge), cancellationToken);
+        }
+
+        return ThingAnswerOutcome.Answered;
+    }
+
+    private async Task<CaptureStep?> LatestAsync(string itemId, string step, CancellationToken cancellationToken) =>
+        (await steps!.LatestStepsAsync([itemId], step, cancellationToken)).GetValueOrDefault(itemId);
+
     /// <summary>
     /// Captures an item. <paramref name="owner"/> is the caller's (provider, userId): the server sets it on the item
     /// (contract v8, D97), and the id is the dedup key per owner (D100): a retry by the same owner answers
@@ -167,7 +224,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
     private sealed record PostFinds(IReadOnlyList<StoredThing> Things, IReadOnlyList<FoundThing> Found);
 
-    /// <summary>The things of each post and the items that they got, with one step-store call for each of the three steps.</summary>
+    /// <summary>The things of each post and the items that they got, with one step-store call for each of the four steps.</summary>
     private async Task<IReadOnlyDictionary<string, PostFinds>> PostFindsAsync(IReadOnlyCollection<string> postIds, CancellationToken cancellationToken)
     {
         if (steps is null || thingLabels is null || postIds.Count == 0)
@@ -178,8 +235,9 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var things = await steps.LatestStepsAsync(postIds, PipelineSteps.Things, cancellationToken);
         var repos = await steps.LatestStepsAsync(postIds, PipelineSteps.Repos, cancellationToken);
         var found = await steps.LatestStepsAsync(postIds, PipelineSteps.Found, cancellationToken);
+        var answers = await steps.LatestStepsAsync(postIds, PipelineSteps.Answers, cancellationToken);
         return postIds.ToDictionary(id => id,
-            id => new PostFinds(StoredThing.Of(things.GetValueOrDefault(id), repos.GetValueOrDefault(id)), FoundThing.Of(found.GetValueOrDefault(id))),
+            id => new PostFinds(StoredThing.Of(things.GetValueOrDefault(id), repos.GetValueOrDefault(id), answers.GetValueOrDefault(id)), FoundThing.Of(found.GetValueOrDefault(id))),
             StringComparer.Ordinal);
     }
 

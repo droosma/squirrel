@@ -1,4 +1,4 @@
-// Tools, "found via" and Related (#676, contract v17) in headless Chromium against the mock API.
+// "found via", Related and the links of an item (#676, contract v17) in headless Chromium against the mock API.
 // Run: cd web && npm run e2e. SHOT=<path prefix> also writes the 390 px and 1280 px screenshots.
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ let base;
 let browser;
 let p;
 
-const tool = (name, repo, status = 'confirmed') => ({ name, status, url: repo && `https://github.com/${repo}`, title: repo });
+const tool = (name, repo, status = 'confirmed') => ({ kind: 'tool', label: 'Tools', name, status, url: repo && `https://github.com/${repo}`, title: repo });
 const TOOLS = [
   tool('Google Workspace CLI', 'googleworkspace/cli'),
   tool('uv', 'astral-sh/uv'),
@@ -20,7 +20,7 @@ const TOOLS = [
 ];
 const REEL = {
   id: 'reel', url: 'https://www.instagram.com/reel/abc/', title: 'Four tools for agents', sourceType: 'instagram', status: 'summarised',
-  summary: 'A reel that shows four tools.', capturedAt: '2026-12-03T10:00:00.000Z', tools: TOOLS,
+  summary: 'A reel that shows four tools.', capturedAt: '2026-12-03T10:00:00.000Z', things: TOOLS,
   links: [{ url: 'https://github.com/astral-sh/uv', status: 'confirmed', title: 'astral-sh/uv' }],
   related: [
     { id: 'video', title: 'Agents in the terminal', url: 'https://www.youtube.com/watch?v=abc', sourceType: 'youtube', relation: 'mentions' },
@@ -37,8 +37,6 @@ const ITEMS = [
 const row = (id) => `document.querySelector('#server-list li.item[data-id="${id}"]')`;
 const width = (w) => browser.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
 const noSideScroll = () => p.evaluate(`document.documentElement.scrollWidth <= window.innerWidth`);
-const toolRows = (id) => p.evaluate(`[...${row(id)}.querySelectorAll('.tools li')].filter((li) => !li.hidden).map((li) => [li.textContent, li.querySelector('a')?.getAttribute('href') ?? null])`);
-
 async function open(search = '', id = 'reel') {
   await p.goto(`${base}/index.html${search}`);
   await p.waitFor(`${row(id)} !== null`, { what: `row ${id}` });
@@ -62,15 +60,9 @@ after(async () => {
   await mock?.close();
 });
 
-test('a row shows each tool with its repository or its name, as text', async () => {
+test('a row does not list the things of an item, and no link that a thing shows already', async () => {
   await open();
-  assert.deepEqual(await toolRows('reel'), [
-    ['Google Workspace CLI googleworkspace/cli', 'https://github.com/googleworkspace/cli'],
-    ['uv astral-sh/uv', 'https://github.com/astral-sh/uv'],
-    ['Excalidraw <b>MCP</b> excalidraw/excalidraw-mcp possible match', 'https://github.com/excalidraw/excalidraw-mcp'],
-    ['Some Tool', null],
-  ]);
-  assert.equal(await p.evaluate(`${row('reel')}.querySelectorAll('b, .show-all, .links, .related').length`), 0); // the one link is a tool
+  assert.equal(await p.evaluate(`${row('reel')}.querySelectorAll('.tools, .things, .links, .related').length`), 0);
   assert.equal(await noSideScroll(), true);
 });
 
@@ -82,23 +74,11 @@ test('a found item shows "found via" and opens its source', async () => {
   await p.waitFor(`location.search === '?item=reel' && ${row('reel')} !== null`, { what: 'source item' });
 });
 
-test('without tools and edges a row has no new part', async () => {
+test('without things and edges a row has no new part', async () => {
   mock.state.items.clear();
-  mock.seed([{ id: 'plain', url: 'https://example.com/a', title: 'Plain', status: 'summarised', tools: null, foundVia: null, related: null }]);
+  mock.seed([{ id: 'plain', url: 'https://example.com/a', title: 'Plain', status: 'summarised', things: null, foundVia: null, related: null }]);
   await open('', 'plain');
-  assert.equal(await p.evaluate(`${row('plain')}.querySelectorAll('.tools, .related, .found-via, .section-head, .links').length`), 0);
-});
-
-test('the list folds more than four tools; the item page shows all', async () => {
-  mock.state.items.get('reel').tools = [...TOOLS, tool('Fifth', 'o/fifth'), tool('a-very-long-name-'.repeat(6), `o/${'long'.repeat(20)}`)];
-  await open();
-  assert.equal((await toolRows('reel')).length, 4);
-  await p.evaluate(`${row('reel')}.querySelector('.show-all').click()`);
-  assert.equal((await toolRows('reel')).length, 6);
-  assert.equal(await p.evaluate(`${row('reel')}.querySelector('.show-all')`), null);
-  assert.equal(await noSideScroll(), true);
-  await open('?item=reel');
-  assert.equal((await toolRows('reel')).length, 6);
+  assert.equal(await p.evaluate(`${row('plain')}.querySelectorAll('.related, .found-via, .section-head, .links').length`), 0);
 });
 
 test('the item page lists Related, also after a change of the item', async () => {
@@ -115,32 +95,20 @@ test('the item page lists Related, also after a change of the item', async () =>
   assert.deepEqual(await related(), expected);
 });
 
-test('a poll adds the tools of a running item and keeps an opened list open', async () => {
-  Object.assign(mock.state.items.get('reel'), { status: 'processing', tools: null });
-  await open();
-  const five = [...TOOLS, tool('Fifth', 'o/fifth')];
-  mock.state.items.get('reel').tools = five;
-  await p.waitFor(`${row('reel')}.querySelector('.show-all') !== null`, { what: 'tools', timeout: 10000 });
-  await p.evaluate(`${row('reel')}.querySelector('.show-all').click()`);
-  mock.state.items.get('reel').tools = [...five, tool('Sixth', null, 'none')];
-  await p.waitFor(`${row('reel')}.querySelectorAll('.tools li').length === 6`, { what: 'sixth tool', timeout: 20000 });
-  assert.equal((await toolRows('reel')).length, 6);
-});
-
 test('parts that arrive in a later poll take the same order as after a reload, and the focus stays', async () => {
-  const other = { url: 'https://example.com/post', status: 'confirmed', title: 'A post' }; // no tool covers it
-  Object.assign(mock.state.items.get('reel'), { status: 'processing', tools: null, summary: null, links: [other], foundVia: { id: 'video', title: 'Agents in the terminal' } });
+  const other = { url: 'https://example.com/post', status: 'confirmed', title: 'A post' };
+  Object.assign(mock.state.items.get('reel'), { status: 'processing', things: null, summary: null, links: null, foundVia: { id: 'video', title: 'Agents in the terminal' } });
   await open('?item=reel');
-  const order = () => p.evaluate(`[...${row('reel')}.children].map((e) => e.className).filter((c) => ['summary', 'tools', 'links', 'related'].includes(c))`);
+  const order = () => p.evaluate(`[...${row('reel')}.children].map((e) => e.className).filter((c) => ['summary', 'links', 'related'].includes(c))`);
   await p.waitFor(`${row('reel')}.querySelector('.run-progress') !== null`, { what: 'running row' });
-  assert.deepEqual(await order(), ['links', 'related']);
+  assert.deepEqual(await order(), ['related']);
   await p.evaluate(`${row('reel')}.querySelector('.found-via').focus()`);
-  Object.assign(mock.state.items.get('reel'), { tools: TOOLS });
-  await p.waitFor(`${row('reel')}.querySelector('.tools') !== null`, { what: 'tools', timeout: 10000 });
-  assert.deepEqual(await order(), ['tools', 'links', 'related']);
+  mock.state.items.get('reel').links = [other];
+  await p.waitFor(`${row('reel')}.querySelector('.links') !== null`, { what: 'links', timeout: 10000 });
+  assert.deepEqual(await order(), ['links', 'related']);
   mock.state.items.get('reel').summary = REEL.summary;
   await p.waitFor(`${row('reel')}.querySelector('p.summary') !== null`, { what: 'summary', timeout: 20000 });
-  assert.deepEqual(await order(), ['summary', 'tools', 'links', 'related']);
+  assert.deepEqual(await order(), ['summary', 'links', 'related']);
   assert.equal(await p.evaluate(`document.activeElement === ${row('reel')}.querySelector('.found-via')`), true);
 });
 

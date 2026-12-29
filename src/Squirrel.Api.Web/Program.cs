@@ -221,6 +221,8 @@ api.MapDelete("/captures/{id}", async (HttpContext context, string id, CaptureEn
     ToResult(await endpoints.DeleteAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
 api.MapPost("/captures/{id}/reprocess", (HttpContext context, string id, CaptureEndpoints endpoints) =>
     WithBody(context, body => endpoints.ReprocessAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
+api.MapPost("/captures/{id}/things/answer", (HttpContext context, string id, CaptureEndpoints endpoints) =>
+    WithBody(context, body => endpoints.AnswerThingAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
 api.MapGet("/tags", async (HttpContext context, CaptureEndpoints endpoints) =>
     ToResult(await endpoints.ListTagsAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
 

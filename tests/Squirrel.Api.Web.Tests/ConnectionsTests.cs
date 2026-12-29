@@ -146,6 +146,114 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         Assert.Equal("""{"kind":"tool","label":"Tools","name":"CLI","maker":null,"details":{}}""", Raw(await Get(found), "thing"));
     }
 
+    private static PostThing Guess(string kind, string name, string url, string? maker = null) => new(kind, name, maker, null, null, ["screen"])
+    {
+        Status = ToolStatus.Guess,
+        Url = url,
+        Title = "octo/guess",
+        Search = kind == "book" ? "https://www.goodreads.com/search?q=" + Uri.EscapeDataString(name) : null,
+    };
+
+    private async Task<HttpStatusCode> Answer(string id, object body, string user = Me)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/captures/{id}/things/answer")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body, SquirrelJson.Options), Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add(WebHostFactory.TestUserHeader, user);
+        return (await client.SendAsync(request)).StatusCode;
+    }
+
+    private async Task<int> RunAnswerJobs()
+    {
+        var job = new ThingAnswerJob(Service<ICaptureStore>(), Service<IStepStore>(), Service<IContentStore>(),
+            new FoundItems(Service<ICaptureStore>(), Service<IStepStore>(), Service<IContentStore>(), Service<IProcessingQueue>(), Service<IKnowledgeStore>(),
+                Mine, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance, ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName])),
+            TimeProvider.System);
+        var runs = 0;
+        while (await Service<IProcessingQueue>().ClaimAsync(TimeSpan.FromMinutes(1), QueueLanes.Knowledge, default) is { } claimed)
+        {
+            await Service<IProcessingQueue>().CompleteAsync(claimed, default);
+            if (claimed.Message.Kind == job.Kind)
+            {
+                Assert.Equal(KindJobResult.Done, await job.RunAsync(claimed.Message, false, default));
+                runs++;
+            }
+        }
+
+        return runs;
+    }
+
+    [Fact]
+    public async Task A_yes_on_a_guess_confirms_it_and_makes_the_item_also_after_a_new_run()
+    {
+        var reel = await Reel("One guess");
+        var url = $"https://github.com/octo/{Guid.NewGuid():N}";
+        await Step(reel, PipelineSteps.Things, new { things = new[] { Guess("tool", "Stacker", url) } });
+        await MakeItems(reel);
+        await RunAnswerJobs();
+        Assert.Equal("null", Raw((await Get(reel)).GetProperty("things")[0], "itemId"));
+
+        Assert.Equal(HttpStatusCode.OK, await Answer(reel, new { kind = "tool", name = "Stacker", url, answer = "yes" }));
+        Assert.Equal(1, await RunAnswerJobs());
+
+        var thing = (await Get(reel)).GetProperty("things")[0];
+        Assert.Equal(("confirmed", url), (thing.GetProperty("status").GetString(), thing.GetProperty("url").GetString()));
+        var itemId = thing.GetProperty("itemId").GetString()!;
+        Assert.Equal(url, (await Get(itemId)).GetProperty("url").GetString());
+        Assert.Equal(reel, (await Get(itemId)).GetProperty("related")[0].GetProperty("id").GetString());
+
+        await Step(reel, PipelineSteps.Things, new { things = new[] { Guess("tool", "Stacker", url + "-other") } });
+        await MakeItems(reel);
+        thing = (await Get(reel)).GetProperty("things")[0];
+        Assert.Equal((url, itemId), (thing.GetProperty("url").GetString(), thing.GetProperty("itemId").GetString()));
+
+        await Step(reel, PipelineSteps.Things, new { things = new[] { Guess("tool", "Stacker", url) } });
+        Assert.Equal(HttpStatusCode.OK, await Answer(reel, new { kind = "tool", name = "Stacker", url, answer = "yes" }));
+        Assert.Equal(1, await RunAnswerJobs());
+    }
+
+    [Fact]
+    public async Task A_no_on_a_guess_keeps_it_away_after_a_new_run_and_keeps_the_other_answers()
+    {
+        var reel = await Reel("Two guesses");
+        var url = $"https://github.com/octo/{Guid.NewGuid():N}";
+        var other = $"https://www.goodreads.com/book/isbn/{Guid.NewGuid():N}";
+        var things = new { things = new[] { Guess("tool", "Stacker", url), Guess("book", "Dune", other) } };
+        await Step(reel, PipelineSteps.Things, things);
+
+        Assert.Equal(HttpStatusCode.OK, await Answer(reel, new { kind = "tool", name = "Stacker", url, answer = "no" }));
+        Assert.Equal(HttpStatusCode.OK, await Answer(reel, new { kind = "book", name = "Dune", url = other, answer = "no" }));
+        Assert.Equal(0, await RunAnswerJobs());
+        await Step(reel, PipelineSteps.Things, things);
+
+        Assert.Empty(await MakeItems(reel));
+        var after = (await Get(reel)).GetProperty("things");
+        Assert.Equal(("none", "null", "null"), (after[0].GetProperty("status").GetString(), Raw(after[0], "url"), Raw(after[0], "title")));
+        Assert.Equal(("none", "https://www.goodreads.com/search?q=Dune"), (after[1].GetProperty("status").GetString(), after[1].GetProperty("url").GetString()));
+        Assert.Equal(Raw(await Listed(reel), "things"), after.GetRawText());
+
+        await Step(reel, PipelineSteps.Things, new { things = new[] { Guess("tool", "Stacker", url + "-other") } });
+        Assert.Equal("guess", (await Get(reel)).GetProperty("things")[0].GetProperty("status").GetString());
+    }
+
+    [Theory]
+    [InlineData("maybe", "Stacker", HttpStatusCode.BadRequest)]
+    [InlineData("yes", "", HttpStatusCode.BadRequest)]
+    [InlineData("yes", "Another", HttpStatusCode.Conflict)]
+    public async Task An_answer_that_names_no_guess_changes_nothing(string answer, string name, HttpStatusCode expected)
+    {
+        var reel = await Reel();
+        var url = "https://github.com/octo/guess";
+        await Step(reel, PipelineSteps.Things, new { things = new[] { Guess("tool", "Stacker", url) } });
+
+        Assert.Equal(expected, await Answer(reel, new { kind = "tool", name, url, answer }));
+        Assert.Equal(HttpStatusCode.NotFound, await Answer(reel, new { kind = "tool", name = "Stacker", url, answer = "yes" }, "github:43"));
+
+        Assert.Equal(0, await RunAnswerJobs());
+        Assert.Equal("guess", (await Get(reel)).GetProperty("things")[0].GetProperty("status").GetString());
+    }
+
     private Task<JsonElement> Get(string id) => Send(HttpMethod.Get, "/api/captures/" + id);
 
     private async Task<JsonElement> Listed(string id) =>

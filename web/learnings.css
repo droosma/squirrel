@@ -22,6 +22,25 @@
 .pips .known-pip { background: linear-gradient(var(--fill2), var(--fill)); }
 .pips .fresh-pip { background: linear-gradient(var(--ok2), var(--ok)); }
 
+.link-page #link h3 { margin: 0; font-size: 1.0625rem; }
+.things { list-style: none; margin: 0; }
+.things li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; border-top: 1px solid var(--border); padding-top: 10px; }
+.things li[hidden] { display: none; }
+.things li:first-child { border: 0; padding-top: 0; }
+.thing-head { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+.thing-head .thing-name { flex: 1 1 0; min-width: 0; display: flex; align-items: center; min-height: 44px; font-weight: 600; }
+.thing-open { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 13px; text-decoration: none; }
+.maybe-badge { font-size: 0.8125rem; font-weight: 700; color: var(--leaf); }
+.things blockquote { margin: 0; padding-left: 0.75rem; border-left: 3px solid var(--border); font-style: italic; }
+.things button.key { border: 0; font: inherit; font-weight: 600; cursor: pointer; }
+.things button.key.quiet { border: 1px solid var(--border); }
+.thing-problem { color: var(--warn); }
+.thing-problem:empty { display: none; }
+#link .show-all { justify-self: start; min-height: 44px; font-weight: 600; }
+.thing-facts { display: grid; gap: 2px; }
+.said { font-style: italic; }
+.saw-in .link-cards li { display: block; }
+
 /* "Open it" and "More": links that look like the keys of app.css. */
 .pair { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .key { flex: 1 1 8rem; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0.5rem 1.05rem; border-radius: 13px; background: url("art/1/wood.webp"), linear-gradient(var(--wood1), var(--wood2)); color: var(--wood-fg); font-weight: 600; text-decoration: none; text-shadow: 0 1px 1px rgba(30, 12, 0, 0.65); box-shadow: inset 0 1.5px 0 rgba(255, 222, 170, 0.55), 0 3px 0 var(--wood-edge); }

@@ -92,6 +92,8 @@ public sealed record ProblemInfo(string Step, string Message)
     }
 }
 
+public sealed record ThingAnswerRequest(string? Kind, string? Name, string? Maker, string? Url, string? Answer);
+
 /// <summary>A tool that an item presents (capture contract "`tools` (v17)"). Status is a <see cref="ToolStatus"/>.</summary>
 public sealed record ToolInfo(string Name, string Status, string? Url, string? Title)
 {
@@ -471,6 +473,8 @@ public static class PipelineSteps
     public const string Learnings = "learnings";
     public const string Extracts = "extracts";
     public const string Pipeline = "pipeline";
+
+    public const string Answers = "answers";
 
     public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Follow, Distil, Things, Confirm, Articles, Found, Learnings, Extracts];
 

@@ -1,10 +1,38 @@
-# Capture contract v37
+# Capture contract v38
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v38
+
+v38 lets the user answer a guess of a thing: the route `POST /api/captures/{id}/things/answer` ("Answer a guess"). No field of a response changes, and the `schemaVersion` of capture bodies stays 2. A client of an earlier release does not call the route. Self-hosted host only: the Azure host has no such route (D47).
+
+### Answer a guess (v38)
+
+`POST /api/captures/{id}/things/answer`, with the request checks of the other routes of an item.
+
+```json
+{ "kind": "book", "name": "Project Hail Mary", "maker": "Andy Weir", "url": "https://www.goodreads.com/book/isbn/9780593135204", "answer": "yes" }
+```
+
+`kind`, `name`, `maker` and `url` are those of an entry of `things` with `status` `guess`. `answer` is `yes` or `no`.
+
+| Answer | What the item shows from then on |
+|---|---|
+| `yes` | The thing is `confirmed` at that address, also after a new run that is less sure or gives another address. The worker makes the item of the thing, as for each confirmed thing, without a call to Claude. `itemId` is there when that job has run |
+| `no` | The thing is `none`, with the search address of its kind or no address. A new run that gives the same address does not bring it back. Another address is a new guess. An item that the thing had before the answer stays |
+
+| Status | When |
+|---|---|
+| 200 | The answer is stored. The body is the item, as `GET /api/captures/{id}` gives it. The same answer again is 200 too: a client can repeat it after a failure |
+| 400 `invalid-body` | A value is missing, or `answer` is not `yes` or `no` |
+| 404 `not-found` | No item with this id of the caller |
+| 409 `no-guess` | The latest result of the post has no guess with this thing and address |
+
+`tools` (v17) does not change with an answer. A client of this release reads `things`, which the server also builds from an old `tools` result.
 
 ## What is new in v37
 
@@ -1091,7 +1119,7 @@ Every item stores its owner: the `(provider, userId)` of the user who captured i
 
 ### Every item route is scoped to the caller
 
-These routes list or read items, and each one shows only the caller's items: `GET /api/captures`, `GET /api/captures/counts`, `GET /api/tags`, `GET /api/captures/{id}`, `PATCH /api/captures/{id}`, `DELETE /api/captures/{id}`, `POST /api/captures/{id}/reprocess`, the `/api/live` socket and the MCP tools `search_items`, `get_item` and `list_tags`. On these routes an id that exists for another user answers 404 `not-found`, the same body as an unknown id: a caller cannot tell the two apart. `POST /api/captures` is the one exception: it answers 409 `id-taken` for another owner's id (next section), so a POST does show whether an id exists. That is acceptable: the id is a client-generated UUID, so it is hard to guess, and the 409 reveals nothing about the other user's item beyond the fact that the id is taken.
+These routes list or read items, and each one shows only the caller's items: `GET /api/captures`, `GET /api/captures/counts`, `GET /api/tags`, `GET /api/captures/{id}`, `PATCH /api/captures/{id}`, `DELETE /api/captures/{id}`, `POST /api/captures/{id}/reprocess`, **(v38)** `POST /api/captures/{id}/things/answer`, the `/api/live` socket and the MCP tools `search_items`, `get_item` and `list_tags`. On these routes an id that exists for another user answers 404 `not-found`, the same body as an unknown id: a caller cannot tell the two apart. `POST /api/captures` is the one exception: it answers 409 `id-taken` for another owner's id (next section), so a POST does show whether an id exists. That is acceptable: the id is a client-generated UUID, so it is hard to guess, and the 409 reveals nothing about the other user's item beyond the fact that the id is taken.
 
 The v7 knowledge routes (`GET /api/topics` and `GET /api/topics/{id}`) and the MCP tools `list_topics` and `get_topic` show only the knowledge graph of their caller, and another user's topic id answers 404. The graph of a user is built from that user's items only; an item with no owner belongs to the instance owner (`docs/pipeline-contract.md` "Knowledge owner").
 
@@ -2422,7 +2450,7 @@ Each entry in `steps`:
 
 | Field | Type | Notes |
 |---|---|---|
-| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, **(D1072)** `things`, `found`, `articles` (D910), **(v23)** `learnings`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
+| `step` | string | **(v38)** `answers` (what the user said about guesses; not a step of a run), `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, **(D1072)** `things`, `found`, `articles` (D910), **(v23)** `learnings`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
 | `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
 | `status` | string | `done`, `needs-extractor`, `blocked-auth`, **(v3)** `blocked-quota`, or `failed`. |
 | `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |

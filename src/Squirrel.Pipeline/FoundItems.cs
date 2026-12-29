@@ -323,7 +323,8 @@ public sealed class FoundItems(
         var things = await steps.LatestStepsAsync([itemId], PipelineSteps.Things, cancellationToken);
         var repos = await steps.LatestStepsAsync([itemId], PipelineSteps.Repos, cancellationToken);
         var wanted = new List<Wanted>();
-        foreach (var thing in StoredThing.Of(things.GetValueOrDefault(itemId), repos.GetValueOrDefault(itemId)))
+        var answers = await steps.LatestStepsAsync([itemId], PipelineSteps.Answers, cancellationToken);
+        foreach (var thing in StoredThing.Of(things.GetValueOrDefault(itemId), repos.GetValueOrDefault(itemId), answers.GetValueOrDefault(itemId)))
         {
             var kind = kinds.FirstOrDefault(k => k.Name == thing.Kind);
             var address = kind is null ? null

@@ -83,6 +83,8 @@ const SHELL_FILES = [
   '/lib/tokens.js',
   '/lib/topics.js',
   '/lib/tags.js',
+  '/lib/things.js',
+  '/lib/things-view.js',
   '/lib/update.js',
   '/lib/users.js',
   '/lib/watch.js',
