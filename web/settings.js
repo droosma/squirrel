@@ -3,7 +3,8 @@
 // Row "Version" (capture contract v20): the release that runs, and the update to a newer one, followed over the restart.
 // Row "People" (capture contract v14): requests on top, the list, add by GitHub name, role, block and
 // delete. After every change the list is read again, so it shows what the server has. Text is set with textContent (D21).
-// Row "Sign-in" (capture contract v29): for every user. Add, merge and remove a login.
+// Row "Sign-in" (capture contract v29, v33): for every user. Add, merge and remove a login. An admin also sets up and
+// changes the app of a provider there, in three steps (lib/app-panel.js).
 // Row "Obsidian" (capture contract v28): for every user. An admin also sees that the server has no OneDrive.
 // Row "Backup and move" (capture contract v21): one export of the whole server, followed until it is gone.
 import { getPrincipal, getProviders, logoutForm, renderAuthLink, showAuthProblem, signInButtons, startServiceWorker } from './lib/page.js';
@@ -13,7 +14,7 @@ import {
   openRequests, setRequestCount,
 } from './lib/users.js';
 import {
-  callbackUrls, changedSettings, checkSettings, fieldValue, readSettings, saveSettings, SECRETS, STATUS_COMMAND,
+  changedSettings, checkSettings, fieldValue, readSettings, saveSettings, SECRETS, STATUS_COMMAND,
   stateText, tokenWarning, waitForRestart, EXPORT_FILE_URL, passwordProblem, readExport, sentence, sizeText, startExport,
   followUpdate, readUpdate, startUpdate, versionView, followProxy,
   addressState, claudeState, exportState as exportRow, mediaState, obsidianState, peopleState, signInState, versionState,
@@ -23,9 +24,11 @@ import {
   spelled, troubleAdvice, writeNotes,
 } from './lib/onedrive.js';
 import {
-  acceptOffer, goOnText, keepWanted, leaveOffer, markUsed, mergeFailure, offerGoneText, offerText, PROVIDER_NAMES, readLogins, readOffer,
-  removeBlock, removeLogin, removeQuestion, returnText, startLogin, takeWanted,
+  acceptOffer, goOnText, keepAdding, keepWanted, leaveOffer, markUsed, mergeFailure, offerGoneText, offerText, PROVIDER_NAMES, readLogins,
+  readOffer, removeBlock, removeLogin, removeQuestion, returnText, startLogin, takeAdding, takeWanted,
 } from './lib/logins.js';
+import { createAppPanel } from './lib/app-panel.js';
+import { accountsNote, ADDRESS_HINT, appExists } from './lib/signin.js';
 
 const $ = (id) => document.getElementById(id);
 const PROVIDERS = { github: 'GitHub', aad: 'Microsoft' };
@@ -57,6 +60,13 @@ let logins = null; // the last answer of GET /api/logins
 let loginsRead; // its first read
 let loginsLoaded; // and what the return from a provider says after it
 let me = ''; // provider:userId of this session
+let oneDriveClientId = null;
+let header; // the account menu, which can add a note to the page
+let settingsDone;
+const settingsReady = new Promise((resolve) => { settingsDone = resolve; });
+const panels = new Map(); // provider -> its steps, made once so typed values stay
+const openPanels = new Set();
+const PROVIDER_ORDER = ['github', 'aad'];
 
 const el = (tag, className, value) => {
   const node = document.createElement(tag);
@@ -153,7 +163,7 @@ mountAir(document.querySelector('header'));
 start();
 
 async function start() {
-  const header = renderAuthLink($('auth-link'));
+  header = renderAuthLink($('auth-link'));
   const principal = await getPrincipal();
   if (!principal) return showAuthProblem($('banner'));
   admin = isAdmin(principal);
@@ -165,7 +175,10 @@ async function start() {
   setUpOneDrive();
   me = `${principal.identityProvider}:${principal.userId}`;
   setUpLogins();
-  if (!admin) return adminOnly();
+  if (!admin) {
+    settingsDone();
+    return adminOnly();
+  }
   await header; // its request count must not overwrite a newer one
   $('add-user').addEventListener('submit', add);
   setUpSettings();
@@ -180,7 +193,6 @@ async function start() {
 async function adminOnly() {
   admin = false;
   $('server').hidden = true;
-  $('signin-admin').hidden = true;
   if (hasLogins === false) showRow('logins', false);
   $('backfill').hidden = true;
   exportRun++;
@@ -331,6 +343,14 @@ function setUpSettings() {
 
 /** Reads the settings and shows them. Only the fields of `filled` get the server values, so other input stays. */
 async function loadSettings(filled = forms()) {
+  try {
+    return await showSettings(filled);
+  } finally {
+    settingsDone();
+  }
+}
+
+async function showSettings(filled) {
   const { status, body } = await readSettings();
   if (status === 401) return showAuthProblem($('banner'));
   if (status === 404) return showSettingsRows(false); // a host without stored settings (D47)
@@ -342,6 +362,7 @@ async function loadSettings(filled = forms()) {
   }
   settingsRead = true;
   settings = body.settings;
+  oneDriveClientId = body.oneDriveClientId ?? null;
   proxyChange = body.proxyChange ?? null;
   $('backfill').textContent = body.backfill ? `Older links get the new version: ${body.backfill.left} left` : '';
   $('backfill').hidden = !body.backfill;
@@ -350,21 +371,20 @@ async function loadSettings(filled = forms()) {
   const warning = tokenWarning(settings['claude.token']);
   $('token-warning').textContent = warning;
   $('token-warning').hidden = !warning;
-  renderCallbacks();
   for (const form of forms()) form.hidden = false;
-  $('signin-admin').hidden = !admin;
-  for (const line of document.querySelectorAll('[data-setup]')) line.hidden = false;
   showSettingsRows(true);
+  if (logins) renderLogins();
   setRow('claude', claudeState(settings['claude.token']));
   setRow('address', addressState(settings.publicAddress));
   setRow('media', mediaState(settings['media.enabled']));
   if (proxyChange?.state === 'pending' && !followsProxy) watchProxy(proxyChange.address);
+  return true;
 }
 
 function showSettingsRows(shown) {
   noSettings = !shown;
   for (const id of ['claude', 'address', 'media']) showRow(id, shown);
-  if (noSettings && hasLogins === false) showRow('logins', false);
+  if (noSettings && logins) renderLogins();
 }
 
 let followsProxy = false;
@@ -388,17 +408,6 @@ async function watchProxy(address, earlier) {
   if (outcome !== 'kept') setRow('address', { text: outcome === 'reverted' ? 'Old address is back' : 'No answer', marked: true });
 }
 
-function renderCallbacks() {
-  const urls = callbackUrls(settings.publicAddress?.value);
-  $('callbacks').hidden = urls.length === 0;
-  $('callback-list').replaceChildren(...urls.map(([provider, url]) => {
-    const li = el('li', 'callback');
-    const address = el('code', '', url);
-    li.append(el('span', 'callback-name', `${provider}: `), address, ...copyButton('Copy the address', address));
-    return li;
-  }));
-}
-
 const changesOf = (form) => changedSettings(settings, Object.fromEntries(inputs(form).map((i) => [i.dataset.setting, i.value])));
 
 function settingFailure(result) {
@@ -408,12 +417,12 @@ function settingFailure(result) {
 
 function busy(value, form) {
   // A save restarts the server: no other section may send meanwhile.
-  for (const button of document.querySelectorAll('form[data-section] .actions button')) button.disabled = value;
-  for (const input of inputs(form)) input.disabled = value;
+  for (const button of document.querySelectorAll('form[data-section] .actions button, form[data-app] button.action')) button.disabled = value;
+  for (const input of form.matches('[data-app]') ? form.querySelectorAll('input, select') : inputs(form)) input.disabled = value;
 }
 
-const CHECKED = { github: 'GitHub', microsoft: 'Microsoft', claude: 'Claude token' };
-const VERDICTS = { valid: 'works', wrong: 'is wrong', 'wrong-accounts': 'does not accept this app with this choice of accounts: check the client id, and choose the same as \u201cSupported account types\u201d', unreachable: 'could not be checked: the provider did not answer' };
+const CHECKED = { claude: 'Claude token' };
+const VERDICTS = { valid: 'works', wrong: 'is wrong', unreachable: 'could not be checked: the provider did not answer' };
 
 /** True when the save can go on. Else the form says why, and offers "Save anyway" when a service is out of reach. */
 async function checked(form, changes) {
@@ -751,7 +760,10 @@ function setUpLogins() {
   $('login-merge').addEventListener('click', merge);
   $('login-leave').addEventListener('click', leave);
   window.addEventListener('pageshow', (event) => {
-    if (event.persisted) for (const button of $('login-add').querySelectorAll('button')) button.disabled = false;
+    if (!event.persisted) return;
+    for (const button of $('login-list').querySelectorAll('button')) button.disabled = false;
+    const adding = takeAdding(me);
+    if (adding) backHalfway(adding);
   });
   loginsRead = loadLogins();
   loginsLoaded = loginsRead.then(afterReturn);
@@ -762,7 +774,7 @@ async function loadLogins() {
   if (status === 401) return void showAuthProblem($('banner'));
   if (status === 403 || status === 404) { // no access, or a host without logins (D47)
     hasLogins = false;
-    return showRow('logins', admin && !noSettings);
+    return showRow('logins', false);
   }
   hasLogins = true;
   showRow('logins', true);
@@ -777,18 +789,119 @@ async function loadLogins() {
   return true;
 }
 
-function loginRow(login) {
-  const provider = PROVIDER_NAMES[login.provider] ?? login.provider;
-  const li = el('li', 'item');
-  li.dataset.provider = login.provider;
-  li.append(el('h3', '', provider));
-  const facts = [login.name, login.current ? 'this session' : null].filter(Boolean);
-  if (facts.length) li.append(el('p', 'meta', facts.join(' \u00b7 ')));
+/** Whether this user can set up and change the apps of the providers. */
+const manages = () => admin && settingsRead && !noSettings;
+
+const hasLogin = (provider) => logins?.logins.some((l) => l.provider === provider) ?? false;
+
+function panelOf(provider) {
+  if (!panels.has(provider)) {
+    panels.set(provider, createAppPanel(provider, {
+      settings: () => settings,
+      oneDriveClientId: () => oneDriveClientId,
+      read: () => loadSettings([]),
+      reloadLogins: loadLogins,
+      hasLogin,
+      addLogin,
+      busy: (value) => busy(value, panels.get(provider).element),
+      confirmTurnOff,
+      off: (words) => {
+        openPanels.delete(provider);
+        renderLogins();
+        say('logins-result', words);
+        $('logins-heading').focus();
+      },
+      copyButton,
+    }));
+  }
+  return panels.get(provider);
+}
+
+function confirmTurnOff(provider) {
+  const dialog = $('turn-off-dialog');
+  $('turn-off-question').textContent = `Turn off ${provider}? Nobody can sign in with it until the app is set up again.`;
+  return new Promise((resolve) => {
+    dialog.querySelector('form').onsubmit = (event) => resolve(event.submitter.value === 'off');
+    dialog.oncancel = () => resolve(false);
+    dialog.showModal();
+  });
+}
+
+function openPanel(provider) {
+  openPanels.add(provider);
+  panelOf(provider).fill();
+  renderLogins();
+  panels.get(provider).element.focus();
+}
+
+function closePanel(provider) {
+  openPanels.delete(provider);
+  renderLogins();
+}
+
+function changeButton(provider) {
+  const button = el('button', 'link change-app', 'Change app');
+  button.type = 'button';
+  button.setAttribute('aria-label', `Change app of ${PROVIDER_NAMES[provider]}`);
+  button.setAttribute('aria-expanded', String(openPanels.has(provider)));
+  button.addEventListener('click', () => {
+    if (!openPanels.has(provider)) return openPanel(provider);
+    closePanel(provider);
+    $('login-list').querySelector(`li[data-provider="${provider}"] .change-app`)?.focus();
+  });
+  return button;
+}
+
+function addButton(provider, on) {
+  const add = el('button', '', 'Add');
+  add.type = 'button';
+  add.dataset.add = provider;
+  add.setAttribute('aria-label', `Add ${PROVIDER_NAMES[provider]}`);
+  if (!on) add.setAttribute('aria-expanded', 'false');
+  add.addEventListener('click', () => (on ? addLogin(provider, { button: add }) : openPanel(provider)));
+  return add;
+}
+
+/** One row per provider: the account, or Add. A user who is no admin sees only the providers that are on, and the own logins. */
+function providerRow(provider) {
+  const login = logins.logins.find((l) => l.provider === provider);
+  const on = logins.available.includes(provider);
+  if (!login && !on && !manages()) return null;
+  const name = PROVIDER_NAMES[provider] ?? provider;
+  const exists = manages() && (on || Boolean(login) || appExists(settings, provider));
+  const open = manages() && openPanels.has(provider);
+  const li = el('li', login ? 'item login' : 'item');
+  li.dataset.provider = provider;
+  const head = el('div', 'provider-head');
+  const who = el('div');
+  who.append(el('h3', '', name));
+  if (login) {
+    const facts = [login.name, login.current ? 'this session' : null].filter(Boolean);
+    if (facts.length) who.append(el('p', 'meta', facts.join(' \u00b7 ')));
+  }
+  const side = el('div', 'provider-side');
+  if (!login) {
+    if (on) side.append(addButton(provider, true));
+    else if (open && !exists) side.append(el('span', 'meta', 'Set up once'));
+    else side.append(addButton(provider, false));
+  }
+  if (exists) side.append(changeButton(provider));
+  head.append(who, side);
+  li.append(head);
+  if (login) removal(li, login, name);
+  if (open) {
+    panelOf(provider).sync();
+    li.append(panels.get(provider).element);
+  }
+  return li;
+}
+
+function removal(li, login, provider) {
   const reason = removeBlock(login, logins.logins);
   if (reason) {
     // With one login there is nothing to remove, so nobody looks for it.
     if (logins.logins.length > 1) li.append(el('p', 'meta reason', reason));
-    return li;
+    return;
   }
   const actions = el('div', 'actions');
   const remove = el('button', 'secondary danger', 'Remove');
@@ -797,35 +910,54 @@ function loginRow(login) {
   remove.addEventListener('click', () => confirmRemove(login));
   actions.append(remove);
   li.append(actions);
-  return li;
-}
-
-/** A button to add each provider that is on and missing. An admin also sees the providers that have no app yet. */
-function addControls() {
-  const have = new Set(logins.logins.map((l) => l.provider));
-  return Object.entries(PROVIDER_NAMES).filter(([id]) => !have.has(id)).map(([id, provider]) => {
-    if (logins.available.includes(id)) {
-      const add = el('button', '', `Add ${provider}`);
-      add.type = 'button';
-      add.dataset.provider = id;
-      add.addEventListener('click', () => addLogin(id, add));
-      return add;
-    }
-    if (!admin) return null;
-    const line = el('p');
-    line.dataset.setup = '';
-    line.hidden = !settingsRead;
-    const link = el('a', '', `Set up ${provider}`);
-    link.href = `#f-${id === 'aad' ? 'microsoft' : id}-clientId`;
-    line.append(link);
-    return line;
-  }).filter(Boolean);
 }
 
 function renderLogins() {
-  $('login-list').replaceChildren(...logins.logins.map(loginRow));
-  $('login-add').replaceChildren(...addControls());
+  const list = $('login-list');
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  const providers = [...PROVIDER_ORDER, ...logins.logins.map((l) => l.provider).filter((p) => !PROVIDER_ORDER.includes(p))];
+  list.replaceChildren(...providers.map(providerRow).filter(Boolean));
+  // The buttons are made again, for example when the settings arrive: the focus goes to the same one.
+  const again = focused?.isConnected ? focused : focused?.ariaLabel && list.querySelector(`[aria-label="${focused.ariaLabel}"]`);
+  again?.focus({ preventScroll: true });
   setRow('logins', signInState(logins.logins));
+}
+
+/** The browser came back from the provider without an answer, for example from an error page of the provider. */
+async function backHalfway({ provider }) {
+  await settingsReady;
+  if (hasLogin(provider)) return;
+  const name = PROVIDER_NAMES[provider] ?? provider;
+  $('logins').open = true;
+  const words = `You are back without signing in with ${name}. Nothing was added.`;
+  if (!manages()) {
+    say('logins-result', words);
+    return $('logins-heading').focus();
+  }
+  openPanel(provider);
+  say('logins-result', `${words} ${ADDRESS_HINT}`);
+}
+
+/** The app is for the other kind of accounts: sets that, says it, and goes to Microsoft once more. */
+async function changeAccounts(value) {
+  await Promise.all([settingsReady, header]);
+  if (!manages()) return false;
+  $('signin-refusal')?.remove();
+  forgetReturn();
+  const note = accountsNote(value);
+  say('logins-result', `${note} Restarting\u2026 this takes up to a minute.`);
+  $('logins-heading').focus();
+  const result = await saveSettings({ 'microsoft.accounts': value });
+  if (result.status !== 202) {
+    say('logins-result', failureText(result));
+  } else if (!await waitForRestart()) {
+    say('logins-result', `Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.`);
+  } else {
+    await loadSettings([]);
+    await loadLogins();
+    await addLogin('aad', { note, flipped: true });
+  }
+  return true;
 }
 
 /** The return from the provider (`?login=`): says what happened, or asks about the merge. */
@@ -833,16 +965,34 @@ async function afterReturn(loaded) {
   const query = new URLSearchParams(location.search);
   if (loaded && query.has('again')) return goOn();
   const result = query.get('login');
-  if (!loaded || !result) return;
+  if (!loaded) return;
+  const adding = takeAdding(me);
+  if (!result) {
+    if (adding) await backHalfway(adding);
+    return;
+  }
   if (result === 'offer') return showOffer();
+  const refusal = result === 'failed' && query.get('signin');
+  const accounts = { 'microsoft-personal': 'personal', 'microsoft-all': 'all' }[refusal];
+  if (accounts && adding?.provider === 'aad' && !adding.flipped && await changeAccounts(accounts)) return;
   const added = logins.logins.find((l) => !l.current);
   if (result === 'added' && added) {
     markUsed(added);
     renderLogins();
   }
   forgetReturn();
-  say('logins-result', returnText(result, added) ?? '');
+  const words = [returnText(result, added), result === 'added' ? adding?.note : null].filter(Boolean).join(' ');
+  say('logins-result', words);
   $('logins-heading').focus();
+  if (result === 'failed' && adding) await explainFailure(adding, accounts, words);
+}
+
+async function explainFailure({ provider }, accounts, words) {
+  await settingsReady;
+  if (!manages() || hasLogin(provider)) return;
+  openPanel(provider);
+  if (accounts) panels.get(provider).failAt(2, 'Microsoft still does not take this app. Check the client ID, or choose the kind of accounts.');
+  else say('logins-result', `${words} ${ADDRESS_HINT}`);
 }
 
 /** The return from a new sign-in: points at what the user wanted, and does nothing by itself. */
@@ -859,8 +1009,8 @@ async function goOn() {
     return;
   }
   const button = wanted.action === 'add'
-    ? $('login-add').querySelector(`button[data-provider="${wanted.provider}"]`)
-    : $('login-list').querySelector(`li[data-provider="${wanted.provider}"] button`);
+    ? $('login-list').querySelector(`button[data-add="${wanted.provider}"]`)
+    : $('login-list').querySelector(`li[data-provider="${wanted.provider}"] button.danger`);
   say('logins-result', button ? goOnText(wanted) : 'You are signed in again.');
   (button ?? $('logins-heading')).focus();
 }
@@ -971,14 +1121,22 @@ async function leave() {
   offerBusy(false);
 }
 
-async function addLogin(provider, button) {
+/** Goes to the provider to add its account. `note` is said again after the return. */
+async function addLogin(provider, { button, note = '', flipped = false } = {}) {
   dropAskAgain();
-  button.disabled = true;
+  if (button) button.disabled = true;
   say('logins-result', '');
   const response = await startLogin(provider);
-  if (response.status === 200 && response.body?.url) return location.assign(response.body.url);
-  button.disabled = false;
-  if (response.body?.error === 'sign-in-again') return askAgain('add', provider);
+  if (response.status === 200 && response.body?.url) {
+    keepAdding({ user: me, provider, flipped, note });
+    return location.assign(response.body.url);
+  }
+  if (button) button.disabled = false;
+  if (response.body?.error === 'sign-in-again') {
+    await askAgain('add', provider);
+    say('logins-result', note);
+    return;
+  }
   say('logins-result', failureText(response));
   if (response.body?.error === 'has-provider') await loadLogins();
   $('logins-heading').focus();

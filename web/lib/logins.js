@@ -31,6 +31,25 @@ export function takeWanted(user, storage) {
   }
 }
 
+const ADDING = 'squirrel.adding-login';
+
+/** Keeps over the visit to the provider what was started: `{ user, provider, flipped, note }`. */
+export function keepAdding(adding, storage) {
+  try { (storage ?? globalThis.sessionStorage).setItem(ADDING, JSON.stringify(adding)); } catch { /* no storage: the return says less */ }
+}
+
+/** The login that `user` went to add, once. */
+export function takeAdding(user, storage) {
+  try {
+    const store = storage ?? globalThis.sessionStorage;
+    const adding = JSON.parse(store.getItem(ADDING));
+    store.removeItem(ADDING);
+    return adding?.user === user ? adding : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What to say after the user signed in again. */
 export function goOnText({ action, provider }) {
   const button = { add: `Add ${name(provider)}`, merge: 'Bring together', remove: `Remove ${name(provider)}` }[action];

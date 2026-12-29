@@ -50,51 +50,6 @@
               </div>
             </div>
             <ul id="login-list" class="items" aria-label="Your logins"></ul>
-            <div id="login-add" class="actions"></div>
-            <div id="signin-admin" hidden>
-              <h3>Apps of the login providers</h3>
-              <form data-section="signin" novalidate hidden>
-                <div id="callbacks">
-                  <p>Register these callback addresses with the login providers:</p>
-                  <ul class="links" id="callback-list"></ul>
-                </div>
-                <div class="field">
-                  <label for="f-microsoft-clientId">Microsoft client ID</label>
-                  <input type="text" id="f-microsoft-clientId" data-setting="microsoft.clientId" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientId-state">
-                  <p class="meta" id="f-microsoft-clientId-state" data-state="microsoft.clientId"></p>
-                </div>
-                <div class="field">
-                  <label for="f-microsoft-accounts">Accounts that sign in with Microsoft</label>
-                  <select id="f-microsoft-accounts" data-setting="microsoft.accounts" aria-describedby="f-microsoft-accounts-help f-microsoft-accounts-state">
-                    <option value="all">Personal and work accounts</option>
-                    <option value="personal">Only personal accounts</option>
-                  </select>
-                  <p class="meta" id="f-microsoft-accounts-help">It must be the same as “Supported account types” at Microsoft.</p>
-                  <p class="meta" id="f-microsoft-accounts-state" data-state="microsoft.accounts"></p>
-                </div>
-                <div class="field">
-                  <label for="f-microsoft-clientSecret">Microsoft client secret</label>
-                  <input type="password" id="f-microsoft-clientSecret" data-setting="microsoft.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-microsoft-clientSecret-state">
-                  <p class="meta" id="f-microsoft-clientSecret-state" data-state="microsoft.clientSecret"></p>
-                </div>
-                <div class="field">
-                  <label for="f-github-clientId">GitHub client ID</label>
-                  <input type="text" id="f-github-clientId" data-setting="github.clientId" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientId-state">
-                  <p class="meta" id="f-github-clientId-state" data-state="github.clientId"></p>
-                </div>
-                <div class="field">
-                  <label for="f-github-clientSecret">GitHub client secret</label>
-                  <input type="password" id="f-github-clientSecret" data-setting="github.clientSecret" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="f-github-clientSecret-state">
-                  <p class="meta" id="f-github-clientSecret-state" data-state="github.clientSecret"></p>
-                </div>
-                <div class="actions">
-                  <button type="submit">Save</button>
-                  <button type="button" class="secondary" data-check>Check</button>
-                  <button type="button" class="secondary" data-anyway hidden>Save anyway</button>
-                </div>
-                <p class="status" role="status" data-result></p>
-              </form>
-            </div>
           </div>
         </details>
         <details class="row" name="settings" id="onedrive">
@@ -298,6 +253,13 @@
       <form method="dialog" class="actions">
         <button value="cancel" class="secondary" autofocus>Cancel</button>
         <button value="remove">Remove</button>
+      </form>
+    </dialog>
+    <dialog id="turn-off-dialog" class="token-dialog" aria-labelledby="turn-off-question">
+      <p id="turn-off-question"></p>
+      <form method="dialog" class="actions">
+        <button value="cancel" class="secondary" autofocus>Cancel</button>
+        <button value="off">Turn off</button>
       </form>
     </dialog>
     <dialog id="delete-dialog" class="token-dialog" aria-labelledby="delete-question">

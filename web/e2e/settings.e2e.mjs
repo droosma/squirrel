@@ -327,12 +327,8 @@ test('one line says how many older links still get the new version, and only the
 test('the rows show where each value comes from and no secret', async () => {
   await openConfig();
   assert.equal(await text('f-claude-token-state'), 'set, ends in 9f3a, changed on 23 December 2026');
-  assert.equal(await text('f-github-clientSecret-state'), 'from the server');
-  assert.equal(await text('f-microsoft-clientId-state'), '');
   assert.equal(await value('f-claude-token'), '');
   assert.equal(await value('f-publicAddress'), 'https://squirrel.example.com');
-  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#callback-list code')].map((c) => c.textContent)`),
-    ['https://squirrel.example.com/signin-oidc', 'https://squirrel.example.com/signin-github']);
   assert.ok((await p.evaluate(`${form('claude')}.textContent`)).includes('claude setup-token'));
   assert.equal(await p.evaluate(`/not set/i.test(document.querySelector('main').textContent)`), false);
 });
@@ -343,7 +339,7 @@ test('Save sends only the changed names, waits for the restart and shows the new
   assert.equal(await result('claude'), 'Nothing changed.'); // an empty secret field sends nothing
   assert.deepEqual(writes(), []);
 
-  await type('#f-github-clientId', 'x'); // typed in another section: the save must not take or lose it
+  await type('#f-speech-endpoint', 'x'); // typed in another section: the save must not take or lose it
   await type('#f-claude-token', TOKEN);
   await save('claude');
   await says('claude', 'Restarting');
@@ -351,7 +347,7 @@ test('Save sends only the changed names, waits for the restart and shows the new
   await says('claude', 'Saved and restarted', { timeout: 20000 });
   assert.deepEqual(writes(), [['POST', '/api/settings/check', { settings: { 'claude.token': TOKEN } }], ['PUT', '/api/settings', { settings: { 'claude.token': TOKEN } }]]);
   assert.ok((await text('f-claude-token-state')).includes('ends in oken'));
-  assert.match(await value('f-github-clientId'), /x/);
+  assert.match(await value('f-speech-endpoint'), /x/);
   assert.equal((await everything()).includes(TOKEN), false);
 });
 
@@ -367,7 +363,6 @@ test('Check tests the values and stores nothing', async () => {
   assert.deepEqual(writes(), []);
   for (const [section, field, words] of [
     ['address', '#f-publicAddress', 'The format is right.'],
-    ['signin', '#f-github-clientSecret', 'GitHub works.'],
     ['claude', '#f-claude-token', 'The Claude token has the right format. It is not tried.'],
     ['media', '#f-speech-key', 'The format is right.'],
   ]) {
@@ -378,73 +373,63 @@ test('Check tests the values and stores nothing', async () => {
     assert.deepEqual(writes().map(([method, path]) => [method, path]), [['POST', '/api/settings/check']], section);
   }
   mock.state.checkStatus = 400;
-  await check('signin');
-  await says('signin', 'Test failure.');
-  assert.equal(await p.evaluate(`${form('signin')}.querySelector('[type="submit"]').disabled`), false);
+  await check('claude');
+  await says('claude', 'Test failure.');
+  assert.equal(await p.evaluate(`${form('claude')}.querySelector('[type="submit"]').disabled`), false);
 });
 
 test('Save checks first: a wrong value saves nothing', async () => {
   await openConfig();
-  mock.state.checks = { github: 'wrong' };
-  await type('#f-github-clientSecret', 'wrong-secret');
-  await save('signin');
-  await says('signin', 'GitHub is wrong. Nothing was saved.');
-  assert.equal(await offered('signin'), false);
+  mock.state.checks = { claude: 'wrong' };
+  await type('#f-claude-token', TOKEN);
+  await save('claude');
+  await says('claude', 'Claude token is wrong. Nothing was saved.');
+  assert.equal(await offered('claude'), false);
   assert.deepEqual(writes().map(([method]) => method), ['POST']);
-  assert.equal(await value('f-github-clientSecret'), 'wrong-secret');
+  assert.equal(await value('f-claude-token'), TOKEN);
 });
 
 test('a value that the check refuses says why and saves nothing', async () => {
   await openConfig();
   mock.state.checkStatus = 400;
-  await type('#f-github-clientSecret', 'new-secret');
-  await save('signin');
-  await says('signin', 'Test failure.');
-  assert.equal(await offered('signin'), false);
+  await type('#f-claude-token', TOKEN);
+  await save('claude');
+  await says('claude', 'Test failure.');
+  assert.equal(await offered('claude'), false);
   assert.deepEqual(writes().map(([method]) => method), ['POST']);
 });
 
 test('a service out of reach is said, and Save anyway saves without another check', async () => {
   for (const [checks, status, words] of [
-    [{ github: 'unreachable' }, 0, 'GitHub could not be checked: the provider did not answer. Nothing was saved.'],
+    [{ claude: 'unreachable' }, 0, 'Claude token could not be checked: the provider did not answer. Nothing was saved.'],
     [null, 504, 'The server could not check the values. Nothing was saved.'],
   ]) {
     mock.state.settings = SETTINGS();
     mock.state.requests.length = 0;
     Object.assign(mock.state, { checks, checkStatus: status, downFrom: 0, downUntil: 0 });
     await openConfig();
-    await type('#f-github-clientSecret', 'new-secret');
-    await save('signin');
-    await says('signin', words);
-    assert.equal(await offered('signin'), true);
-    await type('#f-github-clientSecret', 'x');
-    assert.equal(await offered('signin'), false, 'another value needs another check');
-    await save('signin');
-    await says('signin', words);
-    await p.evaluate(`${anyway('signin')}.click()`);
-    await says('signin', 'Saved and restarted', { timeout: 20000 });
+    await type('#f-claude-token', TOKEN);
+    await save('claude');
+    await says('claude', words);
+    assert.equal(await offered('claude'), true);
+    await type('#f-claude-token', 'x');
+    assert.equal(await offered('claude'), false, 'another value needs another check');
+    await save('claude');
+    await says('claude', words);
+    await p.evaluate(`${anyway('claude')}.click()`);
+    await says('claude', 'Saved and restarted', { timeout: 20000 });
     assert.deepEqual(writes().map(([method]) => method), ['POST', 'POST', 'PUT']);
   }
-});
-
-test('the Microsoft accounts are one choice under the client id and a change is saved', async () => {
-  await openConfig();
-  assert.equal(await value('f-microsoft-accounts'), 'all');
-  await p.evaluate(`document.getElementById('f-microsoft-accounts').value = 'personal'`);
-  await save('signin');
-  await says('signin', 'Saved and restarted', { timeout: 20000 });
-  assert.deepEqual(writes().filter(([method]) => method === 'PUT'), [['PUT', '/api/settings', { settings: { 'microsoft.accounts': 'personal' } }]]);
-  assert.equal(await value('f-microsoft-accounts'), 'personal');
 });
 
 test('409 no-login-left shows the reason and keeps the input', async () => {
   await openConfig();
   mock.state.settingsFailure = [409, { error: 'no-login-left', message: 'No login would work after this change.' }];
-  await type('#f-microsoft-clientSecret', 'new-secret');
-  await save('signin');
-  await says('signin', 'No login would work after this change.');
-  assert.equal(await value('f-microsoft-clientSecret'), 'new-secret');
-  assert.equal(await p.evaluate(`${form('signin')}.querySelector('[type="submit"]').disabled`), false);
+  await type('#f-claude-token', TOKEN);
+  await save('claude');
+  await says('claude', 'No login would work after this change.');
+  assert.equal(await value('f-claude-token'), TOKEN);
+  assert.equal(await p.evaluate(`${form('claude')}.querySelector('[type="submit"]').disabled`), false);
 });
 
 test('a restart that takes longer than 60 seconds names the status command', async () => {
@@ -517,20 +502,3 @@ test('proof shots of the nginx card, by day and by night', async () => {
   await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);
 });
 
-test('proof shots of the sign-in section, by day and by night; nothing scrolls sideways', async () => {
-  for (const w of [390, 1280]) {
-    await width(w);
-    await openConfig();
-    await openRow('#f-github-clientId');
-    assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= ${w}`), true, `${w}`);
-    for (const scheme of ['light', 'dark']) {
-      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
-      if (!process.env.SHOT) continue;
-      const clip = await p.evaluate(`(() => { const r = document.getElementById('logins').getBoundingClientRect();
-        return { x: r.x, y: r.y + scrollY, width: r.width, height: r.height, scale: 1 }; })()`);
-      const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip }, p.sessionId);
-      await writeFile(`${process.env.SHOT}-signin-${scheme}-${w}.png`, Buffer.from(data, 'base64'));
-    }
-  }
-  await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);
-});

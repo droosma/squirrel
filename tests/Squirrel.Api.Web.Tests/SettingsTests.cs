@@ -447,6 +447,45 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData(CheckOutcome.WrongClientId, "clientId")]
+    [InlineData(CheckOutcome.WrongSecret, "clientSecret")]
+    public async Task A_check_says_which_value_is_wrong(CheckOutcome outcome, string field)
+    {
+        var (_, client) = Start();
+        loginApps.Outcome = outcome;
+
+        var (status, body) = await Send(client, "POST", "/api/settings/check", Admin, """{"settings":{"github.clientSecret":"wrong-secret"}}""");
+
+        Assert.Equal((HttpStatusCode.OK, $$$"""{"checks":{"github":"wrong"},"wrongFields":{"github":"{{{field}}}"}}"""), (status, body));
+    }
+
+    [Theory]
+    [InlineData(CheckOutcome.WrongClientId)]
+    [InlineData(CheckOutcome.WrongSecret)]
+    public async Task A_wrong_client_id_or_secret_for_the_only_login_is_not_stored(CheckOutcome outcome)
+    {
+        var (host, client) = Start();
+        loginApps.Outcome = outcome;
+
+        var (status, body) = await Put(client, """{"settings":{"github.clientSecret":"wrong-secret"}}""");
+
+        Assert.Equal((HttpStatusCode.Conflict, "no-login-left"), (status, Json(body).GetProperty("error").GetString()));
+        Assert.Empty(await Stored(host));
+    }
+
+    [Theory]
+    [InlineData("11111111-1111-1111-1111-111111111111", "11111111-1111-1111-1111-111111111111")]
+    [InlineData("", null)]
+    public async Task The_settings_name_the_app_of_OneDrive(string configured, string? shown)
+    {
+        var (_, client) = Start(("OneDrive:ClientId", configured));
+
+        var (status, body) = await Send(client, "GET", "/api/settings", Admin);
+
+        Assert.Equal((HttpStatusCode.OK, shown), (status, Json(body).GetProperty("oneDriveClientId").GetString()));
+    }
+
+    [Theory]
     [InlineData(false, "common", """{"error":"invalid_request","error_description":"AADSTS9002346: for Microsoft Account users only."}""", CheckOutcome.WrongAccounts)]
     [InlineData(true, "consumers", """{"error":"invalid_request","error_description":"AADSTS9002332: for Azure Active Directory users only."}""", CheckOutcome.WrongAccounts)]
     [InlineData(true, "consumers", """{"error":"unauthorized_client","error_description":"The client is not enabled for consumers."}""", CheckOutcome.WrongAccounts)]
@@ -512,15 +551,17 @@ public sealed class SettingsTests : IDisposable
 
     [Theory]
     [InlineData("github", 200, """{"error":"bad_verification_code"}""", CheckOutcome.Valid)]
-    [InlineData("github", 200, """{"error":"incorrect_client_credentials"}""", CheckOutcome.Wrong)]
-    [InlineData("github", 404, """{"error":"Not Found"}""", CheckOutcome.Wrong)]
+    [InlineData("github", 200, """{"error":"incorrect_client_credentials"}""", CheckOutcome.WrongSecret)]
+    [InlineData("github", 404, """{"error":"Not Found"}""", CheckOutcome.WrongClientId)]
     [InlineData("github", 503, "down", CheckOutcome.Unreachable)]
     [InlineData("github", 200, """{"error":"slow_down"}""", CheckOutcome.Unreachable)]
     [InlineData("github", 200, "[]", CheckOutcome.Unreachable)]
     [InlineData("aad", 400, """{"error":"invalid_grant","error_codes":[70000]}""", CheckOutcome.Valid)]
     [InlineData("aad", 400, """{"error":"invalid_grant","error_codes":[9002313]}""", CheckOutcome.Unreachable)]
-    [InlineData("aad", 401, """{"error":"invalid_client","error_codes":[7000215]}""", CheckOutcome.Wrong)]
-    [InlineData("aad", 400, """{"error":"unauthorized_client","error_codes":[700016]}""", CheckOutcome.Wrong)]
+    [InlineData("aad", 401, """{"error":"invalid_client","error_codes":[7000215]}""", CheckOutcome.WrongSecret)]
+    [InlineData("aad", 401, """{"error":"invalid_client","error_codes":[7000222]}""", CheckOutcome.WrongSecret)]
+    [InlineData("aad", 401, """{"error":"invalid_client","error_codes":[7000218]}""", CheckOutcome.Wrong)]
+    [InlineData("aad", 400, """{"error":"unauthorized_client","error_codes":[700016]}""", CheckOutcome.WrongClientId)]
     [InlineData("aad", 500, """{"error":"server_error"}""", CheckOutcome.Unreachable)]
     public async Task The_answer_of_the_provider_gives_the_outcome(string provider, int status, string answer, CheckOutcome expected)
     {

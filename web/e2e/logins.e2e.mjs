@@ -35,7 +35,7 @@ const answer = async (value) => {
   await shows(`!document.getElementById('remove-login-dialog')?.open`, 'closed');
 };
 const calls = () => mock.state.requests.filter((r) => r.path.startsWith('/api/logins') && r.method !== 'GET').map((r) => `${r.method} ${r.path.slice('/api/logins'.length)}`);
-const rows = () => p.evaluate(`[...document.querySelectorAll('#login-list li')].map((li) => li.querySelector('h3').textContent + (li.querySelector('button') ? '' : ' (off)'))`);
+const rows = () => p.evaluate(`[...document.querySelectorAll('#login-list li.login')].map((li) => li.querySelector('h3').textContent + (li.querySelector('button.danger') ? '' : ' (off)'))`);
 const reason = (provider) => p.evaluate(`document.querySelector('#login-list li[data-provider="${provider}"] .reason')?.textContent ?? null`);
 const fits = () => p.evaluate(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`);
 
@@ -98,7 +98,7 @@ test('after a refusal the user signs in again and adds the login, by keyboard', 
 
   await signIn('github');
   await says('logins-result', 'You are signed in again. Choose Add Microsoft to go on.');
-  assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Add Microsoft');
+  assert.equal(await p.evaluate(`document.activeElement.getAttribute('aria-label')`), 'Add Microsoft');
   assert.equal(await p.evaluate(`location.search + location.hash`), '#logins');
   assert.equal(await visible('login-again'), false);
   assert.deepEqual(calls(), ['POST /aad'], 'nothing happens by itself');
@@ -249,19 +249,16 @@ test('the last login has no Remove; a login that never signed in here does not f
   assert.match(await reason('github'), /no other login of yours can take its place/);
 });
 
-test('a provider without an app: an admin gets the way to Sign-in, another user nothing', async () => {
+test('a provider without an app: an admin gets the steps behind Add, another user nothing', async () => {
   mock.state.providers = ['github'];
   await open();
-  assert.equal(await p.evaluate(`document.getElementById('login-add').textContent`), '');
+  assert.equal(await p.evaluate(`document.querySelector('[aria-label="Add Microsoft"]')`), null);
 
   mock.state.admin = true;
   await open();
-  assert.equal(await p.evaluate(`document.getElementById('login-add').textContent`), 'Set up Microsoft');
-  await shows(`!document.querySelector('form[data-section="signin"]').hidden`, 'settings');
-  await p.evaluate(`document.querySelector('#login-add a').focus()`);
-  await p.press('Enter');
-  assert.equal(await p.evaluate(`location.hash`), '#f-microsoft-clientId');
-  await shows(`document.activeElement.id === 'f-microsoft-clientId'`, 'the field has the focus');
+  await shows(`document.querySelector('[aria-label="Add Microsoft"]') !== null`, 'Add');
+  await enter('Add Microsoft');
+  await shows(`document.getElementById('f-microsoft-clientId') !== null`, 'the steps');
 });
 
 test('each other return from the provider says what happened and takes the focus', async () => {
@@ -366,9 +363,9 @@ test('a failed read of the offer keeps it for a reload', async () => {
 
 test('an Add button works again when Back restores the page', async () => {
   await open();
-  await p.evaluate(`document.querySelector('#login-add button').disabled = true`);
+  await p.evaluate(`document.querySelector('[data-add="aad"]').disabled = true`);
   await p.evaluate(`window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))`);
-  assert.equal(await p.evaluate(`document.querySelector('#login-add button').disabled`), false);
+  assert.equal(await p.evaluate(`document.querySelector('[data-add="aad"]').disabled`), false);
 });
 
 test('a refused add and remove say why', async () => {
@@ -418,7 +415,7 @@ test('a login of this provider that came meanwhile is shown', async () => {
   mock.state.logins.push(login('aad', 'sample@example.com'));
   await enter('Add Microsoft');
   await says('logins-result', 'You have a login of this provider.');
-  await shows(`document.querySelectorAll('#login-list li').length === 2`, 'read again');
+  await shows(`document.querySelectorAll('#login-list li.login').length === 2`, 'read again');
 });
 
 test('a host without logins has no section', async () => {

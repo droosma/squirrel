@@ -36,7 +36,13 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     private readonly SemaphoreSlim gate = new(1, 1);
 
     public async Task<EndpointResult> GetAsync(CancellationToken ct) =>
-        new(200, new { settings = await ViewAllAsync(ct), proxyChange = ProxyTrial.Read(config, logger), backfill = await BackfillAsync(ct) });
+        new(200, new
+        {
+            settings = await ViewAllAsync(ct),
+            proxyChange = ProxyTrial.Read(config, logger),
+            backfill = await BackfillAsync(ct),
+            oneDriveClientId = config["OneDrive:ClientId"] is { Length: > 0 } oneDrive ? oneDrive : null,
+        });
 
     /// <summary>The older items that wait for a new version of a step, from a fresh worker beat; null when none do.</summary>
     private async Task<object?> BackfillAsync(CancellationToken ct)
@@ -185,6 +191,7 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
 
         var stored = await ReadStoredAsync(ct);
         var checks = new Dictionary<string, string>();
+        var wrongFields = new Dictionary<string, string>();
         foreach (var login in Logins)
         {
             if ((changes.ContainsKey(login.Id) || changes.ContainsKey(login.Secret)
@@ -192,7 +199,16 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
                 && Value(login.Id, stored, changes) is { Length: > 0 } id && Value(login.Secret, stored, changes) is { Length: > 0 } secret)
             {
                 var outcome = await loginApps.CheckAsync(login.Provider, id, secret, PersonalOnly(stored, changes), ct);
-                checks[login.Entry] = outcome == CheckOutcome.WrongAccounts ? "wrong-accounts" : outcome.ToString().ToLowerInvariant();
+                checks[login.Entry] = outcome switch
+                {
+                    CheckOutcome.WrongAccounts => "wrong-accounts",
+                    CheckOutcome.WrongClientId or CheckOutcome.WrongSecret => "wrong",
+                    _ => outcome.ToString().ToLowerInvariant(),
+                };
+                if (outcome is CheckOutcome.WrongClientId or CheckOutcome.WrongSecret)
+                {
+                    wrongFields[login.Entry] = outcome == CheckOutcome.WrongClientId ? "clientId" : "clientSecret";
+                }
             }
         }
 
@@ -202,7 +218,7 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
             checks["claude"] = "valid";
         }
 
-        return new EndpointResult(200, new { checks });
+        return new EndpointResult(200, wrongFields.Count == 0 ? new { checks } : new { checks, wrongFields });
     }
 
     /// <summary>
@@ -223,7 +239,7 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
                 : null;
 
         async Task<bool> Wrong(string provider, (string Id, string Secret, bool Personal) pair) =>
-            await loginApps.CheckAsync(provider, pair.Id, pair.Secret, pair.Personal, ct) is CheckOutcome.Wrong or CheckOutcome.WrongAccounts;
+            await loginApps.CheckAsync(provider, pair.Id, pair.Secret, pair.Personal, ct) is CheckOutcome.Wrong or CheckOutcome.WrongClientId or CheckOutcome.WrongSecret or CheckOutcome.WrongAccounts;
 
         var before = new HashSet<string>();
         var after = new HashSet<string>();
