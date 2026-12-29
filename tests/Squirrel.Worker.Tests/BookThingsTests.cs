@@ -80,6 +80,57 @@ public class BookThingsTests
         Assert.NotNull(later.Text);
     }
 
+    [Theory]
+    [InlineData("503")]
+    [InlineData("timeout")]
+    public async Task A_refusal_of_the_editions_after_a_good_run_keeps_the_ISBN_address(string refusal)
+    {
+        const string url = "https://www.goodreads.com/book/isbn/9780441478026";
+        var item = await SaveAsync("a");
+        var recognised = Recognised("The Left Hand of Darkness", "Ursula K. Le Guin");
+        StubHttp Down() => new(r => r.RequestUri!.AbsolutePath.EndsWith("/editions.json", StringComparison.Ordinal)
+            ? Catalogue.Refusal(refusal)
+            : Catalogue.OpenLibrary(r));
+
+        await RunAsync(item, new StubHttp(Catalogue.OpenLibrary), recognised);
+        var again = await RunAsync(item, Down(), recognised);
+        await RunAsync(await SaveAsync("b"), Down(), recognised);
+
+        Assert.Equal((ToolStatus.Confirmed, url), (again.Status, again.Url));
+        var entity = await LinkedAsync("a");
+        Assert.Equal((url, EntityStatus.Confirmed), (entity.Url, entity.Status));
+        Assert.Equal(url, Assert.Single(await knowledge.FindEntityCandidatesAsync(Me, "The Left Hand of Darkness", 10, Ct), e => e.Url is not null).Url);
+    }
+
+    [Theory]
+    [InlineData("Pride & Prejudice", "Pride and Prejudice")]
+    [InlineData("Pride and Prejudice", "Pride & Prejudice")]
+    public async Task Two_spellings_of_and_in_two_posts_are_one_entity(string first, string second)
+    {
+        var http = Catalogue.Made([new("OL1W", "Pride and Prejudice", ["Jane Austen"])]);
+
+        var one = await RunAsync(await SaveAsync("a"), http, Recognised(first, "Jane Austen"));
+        var two = await RunAsync(await SaveAsync("b"), http, Recognised(second, "Jane Austen"));
+
+        Assert.Equal(one.Url, two.Url);
+        Assert.Equal((await LinkedAsync("a")).Id, (await LinkedAsync("b")).Id);
+    }
+
+    [Theory]
+    [InlineData("Pride & Prejudice", "Pride and Prejudice", "Jane Austen")]
+    [InlineData("Pride and Prejudice by Jane Austen", "Pride & Prejudice", "Jane Austen")]
+    [InlineData("The Handmaid\u2019s Tale", "The Handmaid's Tale", "Margaret Atwood")]
+    public async Task The_book_that_distil_spelled_in_another_way_is_the_same_entity(string distilled, string posted, string author)
+    {
+        var item = await SaveAsync("a");
+        await DistilledAsync("a", "book", distilled);
+        var title = posted.Replace("&", "and", StringComparison.Ordinal);
+
+        await RunAsync(item, Catalogue.Made([new("OL1W", title, [author])]), Recognised(posted, author));
+
+        Assert.Equal(distilled, (await LinkedAsync("a")).Name);
+    }
+
     private async Task<KnowledgeEntity> LinkedAsync(string itemId)
     {
         var link = Assert.Single(await knowledge.NeighboursAsync(Me, KnowledgeModel.Item, itemId, 1, Ct));

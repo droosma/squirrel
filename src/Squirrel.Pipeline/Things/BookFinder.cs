@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -232,7 +233,7 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
                 .Select(e => Isbn13([.. Strings(e, "isbn_13"), .. Strings(e, "isbn_10")]))
                 .FirstOrDefault(isbn => isbn is not null);
         }
-        catch (Exception ex) when (Refused(ex, ct))
+        catch (CatalogueUnavailableException ex) when (ex.Status == HttpStatusCode.NotFound)
         {
             run.Error = ex.Message;
             return null;
@@ -401,11 +402,26 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
 
     private static string Squash(string text) => new(Fold(text).Where(char.IsLetterOrDigit).ToArray());
 
+    /// <summary>One spelling of <c>&amp;</c> and of the apostrophe, which phones write curly.</summary>
+    private static string Plain(string text) => text.Replace("&", " and ", StringComparison.Ordinal).Replace('\u2018', '\'').Replace('\u2019', '\'');
+
+    /// <summary>The form of an entity name in which two spellings of one title are equal.</summary>
+    internal static string TitleKey(string title) => Space().Replace(Plain(KnowledgeModel.Key(title)), " ").Trim();
+
+    /// <summary>The spellings of a title to ask the store for: it finds names only as they are written.</summary>
+    internal static IEnumerable<string> Spellings(string title)
+    {
+        var and = TitleKey(title);
+        var sign = and.Replace(" and ", " & ", StringComparison.Ordinal);
+        string[] forms = [and, sign, and.Replace('\'', '\u2019'), sign.Replace('\'', '\u2019')];
+        return forms.Prepend(KnowledgeModel.Key(title)).Distinct(StringComparer.Ordinal);
+    }
+
     /// <summary>Lower case without accents, so "Garcia" is "García" and "Nesbo" is "Nesbø".</summary>
     private static string Fold(string text)
     {
         var folded = new StringBuilder(text.Length);
-        foreach (var c in text.ToLowerInvariant().Normalize(NormalizationForm.FormD))
+        foreach (var c in Plain(text).ToLowerInvariant().Normalize(NormalizationForm.FormD))
         {
             if (c is >= '\u0300' and <= '\u036f')
             {
@@ -432,7 +448,7 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
 
     /// <summary>Lower case, so a word cannot be the search operator AND, OR or NOT.</summary>
     private static string Words(string? text) => string.Join(' ',
-        string.Concat((text ?? "").ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) || c == '\'' ? c : ' '))
+        string.Concat(Plain(text ?? "").ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) || c == '\'' ? c : ' '))
             .Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     private static string? Isbn13(IReadOnlyList<string> isbns)
