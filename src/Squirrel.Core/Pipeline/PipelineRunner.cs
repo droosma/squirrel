@@ -123,6 +123,11 @@ public sealed class PipelineRunner(
                 return Gone;
             }
 
+            if (step == PipelineSteps.Summarise && statusWhenBlocked is not null)
+            {
+                statusWhenBlocked = CaptureStatus.Summarised;
+            }
+
             // Store the summary now, so a later failing step does not lose it.
             if (step == PipelineSteps.Summarise && context.Summary is { } summary
                 && await store.UpdatePipelineAsync(item.Id, i => i with { Summary = summary }, cancellationToken) is null)

@@ -53,6 +53,12 @@ public sealed class ReaderStoppedException(string status, string error) : Except
     public string Status => status;
 }
 
+public sealed record ScreenBlocks(int Version, IReadOnlyList<PostBlock> Blocks)
+{
+    public static async Task<ScreenBlocks?> ReadAsync(IContentStore content, string itemId, CancellationToken ct) =>
+        await content.ReadAsync(itemId, Artifacts.Screen, ct) is { } json ? JsonSerializer.Deserialize<ScreenBlocks>(json, SquirrelJson.Options) : null;
+}
+
 /// <summary>The reader <c>screen</c> (docs/pipeline-contract.md "Screen"): the frames of a video and the photos of a post, read by Claude.</summary>
 public sealed class ScreenReader(IClaudeCli cli, PictureFrames frames, ScreenBudget budget, ClaudeOptions options) : IPostReader
 {
@@ -123,7 +129,12 @@ public sealed class ScreenReader(IClaudeCli cli, PictureFrames frames, ScreenBud
         };
     }
 
-    private static InvalidOperationException LimitReached() => new($"the limit of {ScreenBudget.PostsPerDay} posts in a day is reached.");
+    private const string DayLimit = "screen-day-limit";
+
+    public static bool IsDayLimit(Exception exception) => exception.Data.Contains(DayLimit);
+
+    private static InvalidOperationException LimitReached() =>
+        new($"the limit of {ScreenBudget.PostsPerDay} posts in a day is reached.") { Data = { [DayLimit] = true } };
 
     private IReadOnlyList<PostBlock> Blocks(JsonElement root)
     {

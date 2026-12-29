@@ -235,14 +235,10 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         }
     }
 
-    private sealed record ScreenBlocks(int Version, IReadOnlyList<PostBlock> Blocks);
-
     /// <summary>The stored blocks of <c>screen</c> when their prompt version is the current one, else a new call that is stored (docs/pipeline-contract.md "Readers").</summary>
     private async Task<IReadOnlyList<PostBlock>> ScreenAsync(PostSource source, Func<bool> hasMedia, Run run, CancellationToken ct)
     {
-        var stored = await content.ReadAsync(source.Item.Id, Artifacts.Screen, ct) is { } json
-            ? JsonSerializer.Deserialize<ScreenBlocks>(json, SquirrelJson.Options)
-            : null;
+        var stored = await ScreenBlocks.ReadAsync(content, source.Item.Id, ct);
         var version = ScreenReader.Prompt.Version;
         if (stored?.Version == version || readers.FirstOrDefault(r => r.Source == PostSources.Screen && r.CanRead(source.Item)) is not { } reader
             || await TryReadAsync(reader, source, run, ct) is not { } blocks || !hasMedia())
