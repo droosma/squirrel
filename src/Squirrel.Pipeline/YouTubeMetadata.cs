@@ -11,6 +11,9 @@ public sealed class MediaOptions
     /// <summary>Register the media handlers (D71 note). Off until #296 turns it on.</summary>
     public bool Enabled { get; set; }
 
+    /// <summary>With media on: also read what a video or photo post shows on the screen.</summary>
+    public bool Screen { get; set; } = true;
+
     /// <summary>The yt-dlp binary (D74).</summary>
     public string YtDlpPath { get; set; } = "yt-dlp";
 

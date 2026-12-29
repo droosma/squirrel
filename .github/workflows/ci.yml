@@ -88,6 +88,9 @@ jobs:
           global-json-file: global.json
       - name: Build
         run: dotnet build Squirrel.slnx -c Release
+      # The tests of the screen reader make a video with ffmpeg; the server has it from apt.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       # Includes the shared adapter suite for InMemory and Postgres. Testcontainers starts Postgres in Docker.
       - name: Test
         run: dotnet test Squirrel.slnx -c Release --no-build --filter "Backend!=AzureEmulators" --logger "console;verbosity=normal"

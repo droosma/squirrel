@@ -21,6 +21,7 @@ public class SettingsCatalogueTests
                 "github.clientSecret Auth:GitHub:ClientSecret True",
                 "claude.token CLAUDE_CODE_OAUTH_TOKEN True",
                 "media.enabled Media:Enabled False",
+                "media.screen Media:Screen False",
                 "speech.endpoint Media:AzureSpeech:Endpoint False",
                 "speech.key Media:AzureSpeech:Key True",
                 "instanceOwner Auth:Owner False",
@@ -43,6 +44,7 @@ public class SettingsCatalogueTests
     [InlineData("claude.token", "sk-ant-0123456789abc")]
     [InlineData("media.enabled", "true")]
     [InlineData("media.enabled", "false")]
+    [InlineData("media.screen", "false")]
     [InlineData("speech.endpoint", "https://a.example/speech?v=1")]
     [InlineData("speech.key", "0123abc")]
     [InlineData("instanceOwner", "github:12345678")]
@@ -81,6 +83,7 @@ public class SettingsCatalogueTests
     [InlineData("claude.token", "sk-ant-012345678")]
     [InlineData("claude.token", "sk-xyz-0123456789abc")]
     [InlineData("media.enabled", "True")]
+    [InlineData("media.screen", "off")]
     [InlineData("speech.endpoint", "http://a.example")]
     [InlineData("speech.endpoint", "https://")]
     [InlineData("speech.key", "a\0b")]

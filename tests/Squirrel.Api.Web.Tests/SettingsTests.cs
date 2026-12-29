@@ -147,7 +147,7 @@ public sealed class SettingsTests : IDisposable
 
         var settings = Json(body).GetProperty("settings");
         Assert.Equal(
-            ["claude.token", "github.clientId", "github.clientSecret", "media.enabled", "microsoft.accounts", "microsoft.clientId",
+            ["claude.token", "github.clientId", "github.clientSecret", "media.enabled", "media.screen", "microsoft.accounts", "microsoft.clientId",
                 "microsoft.clientSecret",
                 "proxyAddress", "publicAddress", "speech.endpoint", "speech.key"],
             settings.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
@@ -185,6 +185,8 @@ public sealed class SettingsTests : IDisposable
             Assert.Equal($$"""{"source":"server","isSet":{{isSet}}}""", settings.GetProperty(name).GetRawText());
         }
 
+        Assert.Equal("""{"source":"server","isSet":null}""", settings.GetProperty("media.screen").GetRawText());
+
         Assert.DoesNotContain("sk-ant-server-token-value-0000", body);
         Assert.DoesNotContain("server-speech", body);
     }
@@ -207,6 +209,18 @@ public sealed class SettingsTests : IDisposable
         Assert.Equal([false, true, false, true], await IsSet());
         Assert.Equal(HttpStatusCode.Accepted, (await Put(client, $$$"""{"settings":{"claude.token":"{{{Token}}}"}}""")).Status);
         Assert.Equal([true, true, false, true], await IsSet());
+    }
+
+    [Fact]
+    public async Task A_stored_screen_setting_is_a_boolean()
+    {
+        var (_, client) = Start();
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(client, """{"settings":{"media.screen":"false"}}""")).Status);
+        Assert.Equal(HttpStatusCode.Accepted, (await Put(client, """{"settings":{"media.screen":false}}""")).Status);
+
+        var screen = Json((await Send(client, "GET", "/api/settings", Admin)).Body).GetProperty("settings").GetProperty("media.screen");
+        Assert.Equal(("stored", false), (screen.GetProperty("source").GetString()!, screen.GetProperty("value").GetBoolean()));
     }
 
     [Theory]

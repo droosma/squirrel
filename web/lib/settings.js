@@ -103,7 +103,7 @@ export function changedSettings(settings, fields) {
     if (!text) {
       if (settings[name]?.source === 'stored') changes[name] = null;
     } else {
-      changes[name] = name === 'media.enabled' ? text === 'true' : text;
+      changes[name] = name === 'media.enabled' || name === 'media.screen' ? text === 'true' : text;
     }
   }
   // The speech endpoint and key are stored both or neither.

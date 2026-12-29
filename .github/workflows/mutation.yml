@@ -71,6 +71,10 @@ jobs:
           global-json-file: global.json
       - name: Restore tools
         run: dotnet tool restore
+      # Without it the tests of the screen reader are skipped and its mutants survive.
+      - name: Install ffmpeg
+        if: endsWith(matrix.tests, 'Squirrel.Worker.Tests')
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Stryker (${{ matrix.name }})
         working-directory: ${{ matrix.tests }}
         # PR: only files changed against the base branch; manual run: everything.

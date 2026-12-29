@@ -22,10 +22,15 @@ internal static class InstagramReel
     }
 
     /// <summary>The shortcode of a reel URL, or null when it is not 5 to 20 characters of <c>A-Za-z0-9_-</c>. Only this value goes to yt-dlp (D75).</summary>
-    public static string? Shortcode(Uri url)
+    public static string? Shortcode(Uri url) => CodeAfter(url, "reel", "reels");
+
+    /// <summary>As <see cref="Shortcode"/>, also for the <c>/p/</c> link of a post.</summary>
+    public static string? PostCode(Uri url) => CodeAfter(url, "reel", "reels", "p");
+
+    private static string? CodeAfter(Uri url, params string[] segments)
     {
         var parts = url.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        var i = Array.FindIndex(parts, p => p is "reel" or "reels");
+        var i = Array.FindIndex(parts, segments.Contains);
         return i >= 0 && i + 1 < parts.Length && parts[i + 1].Length is >= 5 and <= 20 && parts[i + 1].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? parts[i + 1] : null;
     }
 
