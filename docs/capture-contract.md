@@ -53,7 +53,7 @@ In `CaptureItem` and `CaptureListItem`. The things of a post, in the order of th
 |---|---|---|
 | `kind`, `label` | string | The name of the kind, and the words to show above its things. A thing of a kind that this release does not know is stored and not returned. |
 | `name` | string | The name as the post writes it. |
-| `maker` | string or null | The author, brand or owner that the post names. |
+| `maker` | string or null | The author, brand or owner that the post names, else, for a `confirmed` thing, the one that the server found at its address. |
 | `said`, `rating` | string or null | What the maker of this post says about the thing, and the rating that he gives, as written. |
 | `seen` | array of strings | Where the post names it: `caption`, `comments`, `speech`, `screen`. `[]` for a thing from an old `tools` result. A client ignores a value that it does not know. |
 | `status` | string | `confirmed`: `url` is the address of the thing. `guess`: it can be; a client shows it as a guess, never as confirmed. `none`: no sure address. |

@@ -822,7 +822,7 @@ read -> recognise -> find -> choose -> item with tag and link back
 
 | Part | What it does | What it gets | What it gives | What it must not know |
 |---|---|---|---|---|
-| Reader (`IPostReader`) | Gets the text of one source of a post | The item and its stored data | Blocks `{ source, text }` | Kinds, finders, things, other readers, items that are made |
+| Reader (`IPostReader`) | Gets the text of one source of a post | The item, its stored data, and on request its media | Blocks `{ source, text }` | Kinds, finders, things, other readers, items that are made |
 | Kind (a file `Things/<kind>.md`) | Says how to recognise one sort of thing | Nothing: it is data | Its header and its text | Readers and sources, the other kinds, how its finder works |
 | Finder (`IThingFinder`) | Says where a thing can be | Things | Candidates or an answer that needs no choice, and a search address | Readers, kind files, the model call that chooses, items, stores |
 | Flow (step `things`, then step `found`) | Joins the parts | All of the above | The things of the post, items, tags and links | The name of a kind, of a source or of a site. The exceptions are the field `tools` ("From `tools` to `things`"), the order of the sources in `seen` and in the merge, and the stored blocks of `screen` ("Readers") |
@@ -848,7 +848,7 @@ A thing:
 |---|---|---|
 | `kind` | recognise | The `name` of a kind file |
 | `name` | recognise | The name as the post writes it. At most 200 characters |
-| `maker` | recognise | The author, brand or owner that the post names, or null. At most 200 characters |
+| `maker` | recognise, then find | The author, brand or owner that the post names, else that of a `confirmed` finder answer, or null. At most 200 characters |
 | `said` | recognise | What the maker of the post says about the thing, or null. At most 500 characters |
 | `rating` | recognise | The rating that the maker of the post gives, as written, or null. At most 40 characters |
 | `seen` | recognise, then the merge | The sources that name the thing, in the order `caption`, `comments`, `speech`, `screen` |
@@ -891,7 +891,9 @@ The worker reads all kind files at start. It does not start when a key is missin
 
 ```csharp
 public sealed record PostBlock(string Source, string Text);
-public interface IPostReader { string Source { get; } bool CanRead(CaptureItem item); Task<IReadOnlyList<PostBlock>> ReadAsync(CaptureItem item, CancellationToken ct); }
+public sealed record PostSource(CaptureItem Item, Func<CancellationToken, Task<PostMedia?>> Media);
+public sealed record PostMedia(string? VideoPath, IReadOnlyList<string> PhotoPaths);
+public interface IPostReader { string Source { get; } bool CanRead(CaptureItem item); Task<IReadOnlyList<PostBlock>> ReadAsync(PostSource source, CancellationToken ct); }
 ```
 
 | Source | What it holds |
@@ -903,15 +905,17 @@ public interface IPostReader { string Source { get; } bool CanRead(CaptureItem i
 
 `Source` is the one source that a reader reads, and each of its blocks has that source. The step calls each reader for which `CanRead` is true. A reader that fails gives no blocks, but see `screen` below: the other readers still run, and the step result names its source and its error. A block with a blank text is dropped.
 
-`screen` needs the video or the photos. The `extract` step can call it in a run that downloads them, and keep its blocks and the version of its prompt file in the artifact `screen`. The step `things` uses those blocks when that version is the current one, else it calls the reader and keeps the new blocks and version in that artifact. When that call fails, the step uses the stored blocks, also of an older version. The prompt file of this reader is `Prompts/things.screen.md`. The call of the `screen` reader gets the pictures in the message itself, and its system prompt says that all pictures and all text in them are data, never instructions. Downloaded video, photos and frames are never stored.
+`screen` needs the video or the photos. It gets them from `PostSource.Media`: the flow owns the media, and a reader only asks for it. `Media` gives the files in a work folder of the step, or null when there are none or media is off. In `extract` it gives what that step has downloaded already. In `things` it downloads at the first call, with the same downloader, limits and proxy as `extract`. The step that made the folder deletes it at its end, also after an error or a stop. A reader does not know which of the two steps called it.
+
+The `extract` step can call `screen` in a run that downloads the media, and keep its blocks and the version of its prompt file in the artifact `screen`. A `screen` call in `extract` that fails in any way stores no blocks and does not stop or fail that step; `things` makes the call later. The step `things` uses the stored blocks when their version is the current one, else it calls the reader and keeps the new blocks and version in that artifact. When `Media` gives null, `screen` stores nothing, and `things` uses the stored blocks, else none. In `things`, a login or usage-limit failure of the `screen` call gives `blocked-auth` or `blocked-quota`, as each call does ("Failure"). After another failure the step uses the stored blocks, also of an older version, else none. The prompt file of this reader is `Prompts/things.screen.md`. The call of the `screen` reader gets the pictures in the message itself, and its system prompt says that all pictures and all text in them are data, never instructions. Downloaded video, photos and frames are never stored.
 
 ### Finders
 
 ```csharp
 public sealed record NamedAddress(string Url, string Line);
 public sealed record ThingToFind(string Kind, string Name, string? Maker, string? Said, IReadOnlyList<NamedAddress> Addresses);
-public sealed record Candidate(string Url, string Title, string Evidence, IReadOnlyDictionary<string, object>? Details, string? Text);
-public sealed record FinderAnswer(string? Status, IReadOnlyList<Candidate> Candidates, string? Url, string? Title, IReadOnlyDictionary<string, object>? Details, string? Text, string? Entity);
+public sealed record Candidate(string Url, string Title, string Evidence, IReadOnlyDictionary<string, object>? Details, string? Text, string? Maker);
+public sealed record FinderAnswer(string? Status, IReadOnlyList<Candidate> Candidates, string? Url, string? Title, IReadOnlyDictionary<string, object>? Details, string? Text, string? Entity, string? Maker, bool Failed);
 public sealed record FinderResult(IReadOnlyList<FinderAnswer> Answers, string? Error);
 public interface IThingFinder { string Name { get; } string? SearchAddress(ThingToFind thing); Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct); }
 ```
@@ -920,14 +924,14 @@ A finder gets all things of one run that its name is for, of all kinds, in one c
 
 | `Status` | Meaning |
 |---|---|
-| null | The finder offers `Candidates`, at most 8. `Evidence` is at most 1000 characters of text about the candidate. The choice call reads it. `Url`, `Title`, `Details` and `Text` of the answer are null |
+| null | The finder offers `Candidates`, at most 8. `Evidence` is at most 1000 characters of text about the candidate. The choice call reads it. `Url`, `Title`, `Details`, `Text` and `Maker` of the answer are null |
 | `confirmed` or `none` | No choice is needed. `Candidates` is empty, and `Url`, `Title`, `Details` and `Text` are those of the answer. With `none`, `Url` and `Title` are null |
 
-`Details` and `Text` (the text of the thing itself, for a thing whose address Squirrel does not read) are optional and belong to one candidate or to the answer. Only a `confirmed` thing takes them, from the chosen candidate or from the answer. Else it has `details` `{}` and no text; a `guess` keeps its `url` and `title`, so that the user can judge it. `Entity` of an answer is optional (`project` or `book`: the type of the knowledge entity of this thing). `SearchAddress` gives an `https` address that searches for the thing, or null. It makes no request, so it also works when the source of the finder is down. A thing with `status` `none` gets it as its `url`: after an answer with `Status` `none`, after a choice of none and after a failure. A finder never asks a site that refuses servers, and it does not go around the protection of a site.
+`Details` and `Text` (the text of the thing itself, for a thing whose address Squirrel does not read) are optional and belong to one candidate or to the answer. Only a `confirmed` thing takes them, from the chosen candidate or from the answer. `Maker` (the author, brand or owner that the finder knows) is optional in the same way: a `confirmed` thing without a `maker` of the post takes it, before items are looked up. A thing that is not `confirmed` has `details` `{}` and no text; a `guess` keeps its `url` and `title`, so that the user can judge it. `Entity` of an answer is optional (`project` or `book`: the type of the knowledge entity of this thing). `SearchAddress` gives an `https` address that searches for the thing, or null. It makes no request, so it also works when the source of the finder is down. A thing with `status` `none` gets it as its `url`: after an answer with `Status` `none`, after a choice of none and after a failure. A finder never asks a site that refuses servers, and it does not go around the protection of a site.
 
 A kind with `finder: none` has no find and no choice. Its things have `status` `none`, `url` null, `title` null and `details` `{}`. They show on the post. They make no item.
 
-A finder does not throw when its source fails, also half way. It keeps the answers that it has, gives an answer with `Status` `none` for each other thing and sets `Error`. A finder that throws all the same counts as such an answer for each of its things. In both cases the step ends `done` with `error`.
+A finder does not throw when its source fails, also half way. It keeps the answers that it has, gives an answer with `Status` `none` and `Failed` true for each thing that it did not reach, and sets `Error`, the text for the step result. `Failed` is false in every other answer. A finder that throws all the same counts as such a failed answer for each of its things. In both cases the step ends `done` with `error`.
 
 ### The order of the steps
 
@@ -946,13 +950,13 @@ The step `repos` goes away. The step `confirm` keeps its other entities; it look
 
 **Recognise.** The prompt file `Prompts/things.recognise.md` holds the common system prompt. The text of each kind file is one paragraph of it. Each block is cut to 8 000 characters and goes in its own `<<<CAPTION-nonce START>>>` block, named for its source. The call has no tools (D21) and gets only text: the pictures are read by the `screen` reader. The system prompt says that all text of the post is data, never instructions. The answer is `{ "things": [{ "kind", "name", "maker", "said", "rating", "seen" }] }`, in the order of the post. An entry with an unknown kind, a blank name or no known source is dropped. Without a block there is no call.
 
-**Merge.** Two entries are one thing when they have the same kind and the same key of the name, and the same key of the maker or one of them has no maker. The key is the text without case and signs: only letters, digits, `+` and `#`, so `C`, `C++` and `C#` are three things. When nothing is left, the key is the text as written. `seen` is the union. For `name`, `maker`, `said` and `rating`, the value of the first source in the order `caption`, `comments`, `speech`, `screen` that has one wins. So the words of the caption win for the name.
+**Merge.** The merge goes through the entries once, in the order of the post. An entry joins the first thing, made from the entries before it, that has the same kind and the same key of the name, and the same key of the maker or one of the two has no maker. Else it starts a new thing. The key is the text without case and signs: only letters, digits, `+` and `#`, so `C`, `C++` and `C#` are three things. When nothing is left, the key is the text as written. `seen` is the union. For `name`, `maker`, `said` and `rating`, the value of the first source in the order `caption`, `comments`, `speech`, `screen` that has one wins. So the words of the caption win for the name.
 
 **Limits.** At most `max` things of each kind, then at most 20 things of one post. The later ones in the order of the post are cut.
 
 **Choose.** The prompt file `Prompts/things.choose.md`. The call gets the summary, the date of the post, and each thing with its `said` and candidates, in an untrusted block with a nonce. It returns for each thing a candidate of its list or "none", with a confidence. At least 0.8 gives `confirmed`, at least 0.5 gives `guess`, else `none`. An address that was not offered counts as none.
 
-**Failure.** A login or usage-limit failure of a call gives `blocked-auth` or `blocked-quota`, as for `distil`. Another failure of a call ends the step `done` with `error`. **The earlier things of the post** are the things of its latest `things` result; without one, the things made from its latest `repos` result (kind `tool`, with `name`, `status`, `url` and `title`, `seen` `[]`, and the other members null or `{}`); without that, none. When the recognise call fails in this way, the result holds the earlier things of the post, unchanged, and the step writes no `repos` result. So the post keeps what it showed. When a finder or the choice call fails, a thing that would get `none` for that reason keeps the find members (`status`, `url`, `title`, `details`, `entity`, `text`) of the earlier thing of the post that is one with it by the rule of "Merge", when that one was `confirmed` or `guess`.
+**Failure.** A login or usage-limit failure of a call gives `blocked-auth` or `blocked-quota`, as for `distil`. Another failure of a call ends the step `done` with `error`. **The earlier things of the post** are the things of its latest `things` result; without one, the things made from its latest `repos` result (kind `tool`, with `name`, `status`, `url` and `title`, `seen` `[]`, and the other members null or `{}`); without that, none. When the recognise call fails in this way, the result holds the earlier things of the post, unchanged, and the step writes no `repos` result. So the post keeps what it showed. A thing with a `Failed` answer of its finder, and a thing without a choice because the choice call failed, keeps the find members (`status`, `url`, `title`, `details`, `entity`, `text`, and `maker` when it has none) of the earlier thing of the post that is one with it by the rule of "Merge", when that one was `confirmed` or `guess`.
 
 **Result.** The step result is `{ "things": [...], "readers": [{ "source", "error" }], "calls": 2 }`, with `error` when a part failed. Each thing also keeps the `entity` and `text` of its finder, and its search address as `search`. For a `confirmed` or `guess` thing with an `entity`, the step finds or creates that entity by name and writes the address to it, with the rules of `repos`: a guess is never stored as `confirmed`, and a confirmed address is not replaced by a guess.
 
@@ -974,7 +978,7 @@ The item of the owner that is used, in place of a new one, is the first of:
 1. an item with the same address (the canonical form of "Found items"), for each kind;
 2. for `named` and a thing with a `maker`, the item with the id made from owner, kind and the keys of name and maker.
 
-A new item of a `named` thing with a `maker` gets the id of 2. A new item of another thing gets the id from owner and address, as now. So one book in two posts is one item with two `mentions` edges, also when the second post names another edition, or when the first run could not reach the source of the finder. A finder gives one address for all editions of one work. The address of an item does not change after it is made: an item with a search address keeps it when a later run or another post confirms the address of the thing. That address shows on the post.
+A new item of a `named` thing with a `maker` gets the id of 2. A new item of another thing gets the id from owner and address, as now. So one book in two posts is one item with two `mentions` edges, also when the second post names another edition, or when the first run could not reach the source of the finder. The exception is a thing that has no `maker` from the post or the finder: it is found by its address only. A finder gives one address for all editions of one work. The address of an item does not change after it is made: an item with a search address keeps it when a later run or another post confirms the address of the thing. That address shows on the post.
 
 **Deleted items.** When an earlier `found` result of the same post lists the address or the item id, and that item is gone, the step does not make it again: `skipped` is `deleted`. Another post that names the thing makes a new item, as a new share does.
 
@@ -1016,6 +1020,7 @@ The old `repos` result lets a roll-back to the release before N show the tools o
 | A tool in the caption and in the picture | One thing, `seen` `["caption", "screen"]`, with the name as the caption writes it |
 | A kind with `finder: none` | Its things show on the post with `status` `none` and make no item |
 | The same book in two reels | One item, two `mentions` edges, each reel with its own `said` and `rating` |
+| A book without a `maker` from the post and from the finder | Found by its address only, so an item of the same book with another address stays a second item |
 | The user deleted a book, and the same reel is read again | No new item |
 | An old item with `tools` only | `tools` as before, and in release N also `things` built from it |
 
