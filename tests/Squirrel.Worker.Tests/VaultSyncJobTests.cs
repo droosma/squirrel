@@ -635,6 +635,19 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         Assert.Equal((2, 9, (string?)null, (DateTimeOffset?)null), (progress.Done, progress.Total, progress.Current, progress.At));
     }
 
+    [Fact]
+    public async Task An_error_before_the_first_report_of_a_next_run_ends_the_progress()
+    {
+        var w = await LinksAsync(VaultSyncJob.MaxWrites + 10);
+        await w.RunAsync();
+        w.Cloud.Lost = _ => throw new InvalidOperationException("stop");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => w.RunAsync());
+
+        var progress = (await w.Vault.GetConnectionAsync(Me, Ct))!.Progress!;
+        Assert.Equal((VaultSyncJob.MaxWrites, 211, (DateTimeOffset?)null), (progress.Done, progress.Total, progress.At));
+    }
+
     private static void FailUploads(World w, params string[] names) =>
         w.Cloud.Instead = call => call.Method == HttpMethod.Put
             && names.Any(n => Uri.UnescapeDataString(call.Address.AbsolutePath).Contains($"/{n}.md", StringComparison.Ordinal))
