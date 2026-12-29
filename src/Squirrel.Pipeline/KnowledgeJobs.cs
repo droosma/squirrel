@@ -149,27 +149,84 @@ public sealed class TopicDigestJob(IKnowledgeStore knowledge, IClaudeCli claude,
 }
 
 /// <summary>
-/// The items that the backfill queued. <see cref="KnowledgeOptions.BackfillPerDay"/> is one limit per UTC day for all steps together.
-/// Shortcut: the list is in memory, so a worker restart resets it and can queue a day's quota twice; move it to the knowledge store if that matters.
+/// The items that the backfill queued, and its wait for Claude. <see cref="KnowledgeOptions.BackfillPerDay"/> is one limit per UTC day for all steps together.
+/// Shortcut: the list and the wait are in memory, so a worker restart resets them and can queue a day's quota twice; move it to the knowledge store if that matters.
 /// </summary>
-public sealed class BackfillBudget(KnowledgeOptions options, TimeProvider time)
+public sealed class BackfillBudget(KnowledgeOptions options, TimeProvider time) : IBackfillGate
 {
     private readonly Lock gate = new();
     private readonly Dictionary<string, BackfillRun> queued = [];
-    private DateOnly? stopped;
+    private BackfillWait? wait;
+    private int waits;
+
+    /// <summary>How many times a wait began.</summary>
+    public int WaitsBegun
+    {
+        get
+        {
+            lock (gate)
+            {
+                return waits;
+            }
+        }
+    }
+
+    /// <summary>The wait that holds now, or null.</summary>
+    public BackfillWait? Wait
+    {
+        get
+        {
+            lock (gate)
+            {
+                if (wait is { Until: { } until } && until <= time.GetUtcNow())
+                {
+                    wait = null;
+                }
+
+                return wait;
+            }
+        }
+    }
+
+    public bool Waits() => Wait is not null;
+
+    public void Blocked(string status, string? error)
+    {
+        var now = time.GetUtcNow();
+        var next = status == CaptureStatus.BlockedAuth
+            ? new BackfillWait(BackfillWait.Login)
+            : new BackfillWait(BackfillWait.Limit, ClaudeLimit.ResetsAt(error, now) ?? new DateTimeOffset(now.UtcDateTime.Date.AddDays(1), TimeSpan.Zero));
+        lock (gate)
+        {
+            wait = next;
+            waits++;
+        }
+    }
+
+    /// <summary>A Claude call succeeded, so the login works.</summary>
+    public void CallSucceeded()
+    {
+        lock (gate)
+        {
+            if (wait?.For == BackfillWait.Login)
+            {
+                wait = null;
+            }
+        }
+    }
 
     /// <summary>
     /// The items that were queued today, those of earlier days that are not <see cref="Forget"/>ten, and the number of items that the next
-    /// batch can queue. <c>Stopped</c>: <see cref="Stop"/> was called today.
+    /// batch can queue.
     /// </summary>
-    public (HashSet<string> Queued, Dictionary<string, BackfillRun> All, int Room, bool Stopped) Today()
+    public (HashSet<string> Queued, Dictionary<string, BackfillRun> All, int Room) Today()
     {
         lock (gate)
         {
             var today = Day();
             var mine = queued.Where(q => q.Value.Day == today).Select(q => q.Key).ToHashSet(StringComparer.Ordinal);
-            var room = stopped == today ? 0 : Math.Max(0, Math.Min(options.BackfillBatch, options.BackfillPerDay - mine.Count));
-            return (mine, new Dictionary<string, BackfillRun>(queued, StringComparer.Ordinal), room, stopped == today);
+            var room = Math.Max(0, Math.Min(options.BackfillBatch, options.BackfillPerDay - mine.Count));
+            return (mine, new Dictionary<string, BackfillRun>(queued, StringComparer.Ordinal), room);
         }
     }
 
@@ -187,15 +244,6 @@ public sealed class BackfillBudget(KnowledgeOptions options, TimeProvider time)
         lock (gate)
         {
             queued.Remove(itemId);
-        }
-    }
-
-    /// <summary>Queues nothing more until the next UTC day.</summary>
-    public void Stop()
-    {
-        lock (gate)
-        {
-            stopped = Day();
         }
     }
 
@@ -229,7 +277,7 @@ internal sealed class OlderWindow(OlderItems older, KnowledgeOwner? instanceOwne
 /// <summary>
 /// The backfill of every step (docs/pipeline-contract.md "Backfill"). Queues, newest first, a run from the first step of an older item whose
 /// latest result is older than its prompt files. It waits while the lanes default and media have jobs. It completes at the daily limit of
-/// <see cref="BackfillBudget"/>, after a login or limit failure, or when no item is left: the worker queues the next one.
+/// <see cref="BackfillBudget"/>, while it waits after a login or limit failure, or when no item is left: the worker queues the next one.
 /// </summary>
 public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowledgeStore knowledge, IProcessingQueue queue, HandlerRegistry registry,
     PipelineRunner runner, IReadOnlyDictionary<string, PromptFile> prompts, FallbackOwner instanceOwner, KnowledgeOptions options, BackfillBudget budget,
@@ -250,24 +298,16 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
             return KindJobResult.Later(options.BackfillPause);
         }
 
-        var (queuedToday, all, _, _) = budget.Today();
-        var skip = new HashSet<string>(queuedToday, StringComparer.Ordinal);
-        var waiting = false;
-        foreach (var (id, run) in all)
+        if (budget.Waits())
         {
-            var results = (await steps.ListAsync(id, cancellationToken)).Where(s => s.Step == run.Step).ToList();
-            var status = (await captures.GetAsync(id, cancellationToken))?.Status;
-            var quota = status == CaptureStatus.BlockedQuota || results.LastOrDefault()?.Status == StepStatus.BlockedQuota;
-            var login = status == CaptureStatus.BlockedAuth || results.LastOrDefault()?.Status == StepStatus.BlockedAuth;
-            waiting |= quota;
-            if (queuedToday.Contains(id))
-            {
-                if (quota || login)
-                {
-                    budget.Stop();
-                }
-            }
-            else if (quota || results.Count == run.Runs)
+            return KindJobResult.Done;
+        }
+
+        var (queuedToday, all, _) = budget.Today();
+        var skip = new HashSet<string>(queuedToday, StringComparer.Ordinal);
+        foreach (var (id, run) in all.Where(q => !queuedToday.Contains(q.Key)))
+        {
+            if ((await steps.ListAsync(id, cancellationToken)).Count(s => s.Step == run.Step) == run.Runs)
             {
                 skip.Add(id);
             }
@@ -279,22 +319,13 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
 
         var found = await FindAsync(cancellationToken);
         progress.Left = options.BackfillPerDay > 0 ? found.Count : 0;
-        var (_, _, room, stopped) = budget.Today();
-        if (stopped)
-        {
-            return KindJobResult.Done;
-        }
-
-        if (waiting)
-        {
-            return KindJobResult.Later(options.BackfillPause);
-        }
+        var (_, _, room) = budget.Today();
 
         var chosen = await ArticlesFirstAsync([.. found.Where(f => !skip.Contains(f.Item.Id)).Take(room)], cancellationToken);
         foreach (var (item, step) in chosen)
         {
             var runs = (await steps.ListAsync(item.Id, cancellationToken)).Count(s => s.Step == step);
-            await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Reprocess, step, Lane: QueueLanes.Knowledge), cancellationToken);
+            await queue.EnqueueAsync(new ProcessingMessage(item.Id, ProcessingReason.Backfill, step, Lane: QueueLanes.Knowledge), cancellationToken);
             budget.Add(item.Id, step, runs);
         }
 

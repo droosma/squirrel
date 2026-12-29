@@ -32,11 +32,11 @@ public sealed class PipelineRunner(
     private static readonly PipelineResult Gone = new(RunOutcome.ItemGone);
 
     /// <summary>
-    /// Runs the plan for the item. <paramref name="fromStep"/> starts at that step when the content store holds what it needs.
+    /// Runs the plan for the item. With <paramref name="statusWhenBlocked"/>, a limit or a login failure gives the item that status and not the blocked one. <paramref name="fromStep"/> starts at that step when the content store holds what it needs.
     /// The steps <see cref="PipelineSteps.Follow"/>, <see cref="PipelineSteps.Distil"/>, <see cref="PipelineSteps.Things"/>, <see cref="PipelineSteps.Confirm"/>, <see cref="PipelineSteps.Articles"/>, <see cref="PipelineSteps.Found"/>, <see cref="PipelineSteps.Learnings"/> and <see cref="PipelineSteps.Extracts"/> run only in a job of lane <see cref="QueueLanes.Knowledge"/>: any other run stops before it and returns it as the follow-up step (D83).
     /// </summary>
     public async Task<PipelineResult> RunAsync(CaptureItem item, string? fromStep, CancellationToken cancellationToken, string? lane = null,
-        Func<CancellationToken, Task>? confirmLease = null)
+        Func<CancellationToken, Task>? confirmLease = null, string? statusWhenBlocked = null)
     {
         confirmLease ??= _ => Task.CompletedTask;
         await confirmLease(cancellationToken);
@@ -99,6 +99,13 @@ public sealed class PipelineRunner(
             var record = Record(runId, step, handler, outcome.Status, startedAt, outcome.Result, outcome.Error);
             if (outcome.Status != StepStatus.Done)
             {
+                if (statusWhenBlocked is not null && outcome.Status is StepStatus.BlockedQuota or StepStatus.BlockedAuth)
+                {
+                    return await SaveAsync(item.Id, record, statusWhenBlocked, cancellationToken)
+                        ? new PipelineResult(RunOutcome.Finished, outcome.Status, record.Error)
+                        : Gone;
+                }
+
                 return await FinishAsync(item.Id, record, outcome.Status, cancellationToken);
             }
 

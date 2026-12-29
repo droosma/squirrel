@@ -1,0 +1,1 @@
+- Older links no longer show as blocked when Claude has no room left to read them again. They keep their summary and go on by themselves later, and Settings says until when they wait. Links that were blocked in this way get their status back. (#1124)

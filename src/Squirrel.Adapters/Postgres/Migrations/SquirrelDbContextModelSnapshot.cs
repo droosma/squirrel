@@ -1438,6 +1438,14 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("backfill_left");
 
+                    b.Property<string>("BackfillWait")
+                        .HasColumnType("text")
+                        .HasColumnName("backfill_wait");
+
+                    b.Property<DateTimeOffset?>("BackfillWaitUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("backfill_wait_until");
+
                     b.Property<DateTimeOffset>("BeatAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("beat_at");

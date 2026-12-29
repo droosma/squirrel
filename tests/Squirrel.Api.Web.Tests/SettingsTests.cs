@@ -210,6 +210,22 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData(BackfillWait.Limit, "2027-01-01T02:00:00Z", "2027-01-01T02:00:00.000Z")]
+    [InlineData(BackfillWait.Login, null, null)]
+    public async Task The_backfill_says_why_and_until_when_it_waits(string wait, string? until, string? shown)
+    {
+        var (host, client) = Start();
+        await host.Services.GetRequiredService<IHeartbeatStore>().BeatAsync(WorkerHeartbeat.Pipeline,
+            new Heartbeat(DateTimeOffset.UtcNow, BackfillLeft: 3,
+                BackfillWait: new BackfillWait(wait, until is null ? null : DateTimeOffset.Parse(until, System.Globalization.CultureInfo.InvariantCulture))),
+            CancellationToken.None);
+
+        var answered = Json((await Send(client, "GET", "/api/settings", Admin)).Body).GetProperty("backfill").GetProperty("wait");
+
+        Assert.Equal((wait, shown), (answered.GetProperty("for").GetString(), answered.GetProperty("until").GetString()));
+    }
+
+    [Theory]
     [InlineData(0, 120, 120)]
     [InlineData(0, 0, null)]
     [InlineData(0, null, null)]

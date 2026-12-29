@@ -86,7 +86,7 @@ public class BackfillTests
         await NewJob().RunAsync(Ct);
 
         Assert.Equal(["theirs", "older-version", "twice", "new", "paper"], Pending);
-        Assert.All(queue.Messages, m => Assert.Equal((ProcessingReason.Reprocess, PipelineSteps.Learnings, QueueLanes.Knowledge), (m.Reason, m.FromStep, m.Lane)));
+        Assert.All(queue.Messages, m => Assert.Equal((ProcessingReason.Backfill, PipelineSteps.Learnings, QueueLanes.Knowledge), (m.Reason, m.FromStep, m.Lane)));
     }
 
     [Fact]
@@ -203,73 +203,6 @@ public class BackfillTests
 
         Assert.Equal((KindJobStatus.Later, options.BackfillPause), (result.Status, result.Delay));
         Assert.Single(queue.Messages);
-    }
-
-    [Theory]
-    [InlineData(StepStatus.BlockedQuota, false)]
-    [InlineData(StepStatus.BlockedAuth, false)]
-    [InlineData(StepStatus.BlockedQuota, true)]
-    [InlineData(StepStatus.BlockedAuth, true)]
-    public async Task A_login_or_limit_failure_stops_it_for_the_day(string status, bool ofALaterStep)
-    {
-        foreach (var n in Enumerable.Range(1, 3))
-        {
-            await AddAsync($"i{n}", n);
-        }
-
-        var job = NewJob();
-        await job.RunAsync(Ct);
-        if (ofALaterStep)
-        {
-            await store.UpdatePipelineAsync("i3", i => i with { Status = status }, Ct);
-        }
-        else
-        {
-            await RanAsync("i3", status);
-        }
-
-        Assert.Equal(KindJobStatus.Done, (await job.RunAsync(Ct)).Status);
-        await RanAsync("i3");
-        await store.UpdatePipelineAsync("i3", i => i with { Status = CaptureStatus.Summarised }, Ct);
-        Assert.Equal(KindJobStatus.Done, (await job.RunAsync(Ct)).Status);
-        Assert.Equal(["i3", "i2"], Pending);
-
-        time.Now += TimeSpan.FromDays(1);
-        await job.RunAsync(Ct);
-
-        Assert.Equal(["i3", "i2", "i1"], Pending);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_usage_limit_still_stops_it_after_midnight_and_an_item_that_waits_is_not_queued_again(bool failedBefore)
-    {
-        foreach (var n in Enumerable.Range(1, 3))
-        {
-            await AddAsync($"i{n}", n);
-        }
-
-        if (failedBefore)
-        {
-            await RanAsync("i2", error: "no");
-        }
-
-        var job = NewJob();
-        await job.RunAsync(Ct);
-        await RanAsync("i3", StepStatus.BlockedQuota);
-        time.Now += TimeSpan.FromDays(1);
-
-        var blocked = await job.RunAsync(Ct);
-
-        Assert.Equal((KindJobStatus.Later, options.BackfillPause), (blocked.Status, blocked.Delay));
-        Assert.Equal(["i3", "i2"], Pending);
-
-        await RanAsync("i3");
-        await job.RunAsync(Ct);
-        await job.RunAsync(Ct);
-
-        Assert.Equal(["i3", "i2", "i1"], Pending);
     }
 
     [Fact]
@@ -453,7 +386,7 @@ public class BackfillTests
         Assert.Equal(KindJobStatus.Later, first.Status);
         Assert.Equal(["old", "d4"], Pending);
         var queued = queue.Messages.Where(m => m.Kind is null).ToList();
-        Assert.All(queued, m => Assert.Equal((ProcessingReason.Reprocess, PipelineSteps.Distil, QueueLanes.Knowledge), (m.Reason, m.FromStep, m.Lane)));
+        Assert.All(queued, m => Assert.Equal((ProcessingReason.Backfill, PipelineSteps.Distil, QueueLanes.Knowledge), (m.Reason, m.FromStep, m.Lane)));
 
         // The queued items are not queued again by the next batch (the cap of 3 leaves room for one).
         var second = await job.RunAsync(Ct);

@@ -1,10 +1,14 @@
-# Capture contract v33
+# Capture contract v34
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v34
+
+v34 adds the field `wait` to `backfill` in `GET /api/settings`: why the older links wait for Claude ("GET /api/settings"). It is additive: no field or route of v33 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47).
 
 ## What is new in v33
 
@@ -1742,6 +1746,8 @@ The answer holds every name of the table except `instanceOwner`, and `Cache-Cont
 `state` is `pending`, `kept` or `reverted`.
 
 **(v31)** The answer also has `backfill`: `{ "left": 120 }` while older items wait for a new version of a step (docs/pipeline-contract.md "Backfill"), with `left` the number of these items of all users. It is `null` when none wait, when there is no heartbeat of at most 2 minutes old, or when the worker did not count them. The settings page then shows no line; else it shows "Older links get the new version: 120 left".
+
+**(v34)** `backfill` also has `wait`: `null`, or `{ "for": "limit", "until": "2027-01-01T02:00:00.000Z" }` while the backfill waits for the usage limit of Claude, or `{ "for": "login", "until": null }` while it waits for a login that works (docs/pipeline-contract.md "Backfill"). With a wait, the page shows one of these lines instead, with the time in the time zone of the browser: "Older links wait for Claude until 1 January, 3:00" or "Older links wait for Claude to log in again".
 
 **(v33)** The answer also has `oneDriveClientId`: the client id of the Microsoft app for OneDrive (`OneDrive:ClientId`), or `null` when the server has none. It is not a secret. The Settings page uses it: the app of OneDrive takes personal accounts only, so a sign-in with that client id gets `microsoft.accounts` `personal`, without a question.
 

@@ -319,6 +319,11 @@ test('one line says how many older links still get the new version, and only the
   assert.equal(await p.evaluate(`document.getElementById('backfill').hidden`), false);
   assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true);
   await shot('backfill', 390);
+  mock.state.backfill = { left: 120, wait: { for: 'limit', until: new Date(2027, 0, 1, 3, 0).toISOString() } };
+  await openConfig();
+  assert.equal(await text('backfill'), 'Older links wait for Claude until 1 January, 3:00');
+  assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= 390`), true);
+  await shot('backfill-wait', 390);
   mock.state.backfill = null;
   await openConfig();
   assert.equal(await p.evaluate(`document.getElementById('backfill').hidden`), true);

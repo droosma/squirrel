@@ -111,6 +111,16 @@ export function changedSettings(settings, fields) {
   return changes;
 }
 
+export function backfillText({ left, wait }) {
+  if (wait?.for === 'login') return 'Older links wait for Claude to log in again';
+  if (wait?.for === 'limit' && wait.until) {
+    const until = new Date(wait.until);
+    const day = until.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+    return `Older links wait for Claude until ${day}, ${until.getHours()}:${String(until.getMinutes()).padStart(2, '0')}`;
+  }
+  return `Older links get the new version: ${left} left`;
+}
+
 const formatDate = (date) => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
 /** The line under a field: where its value comes from. */

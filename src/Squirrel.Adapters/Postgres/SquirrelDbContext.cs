@@ -454,6 +454,10 @@ public sealed class WorkerHeartbeatRow
     public bool? SpeechKeySet { get; set; }
 
     public int? BackfillLeft { get; set; }
+
+    public string? BackfillWait { get; set; }
+
+    public DateTimeOffset? BackfillWaitUntil { get; set; }
 }
 
 /// <summary>The connection of a user to OneDrive (VaultStore).</summary>

@@ -50,7 +50,7 @@ public sealed class WorkerOptions
 /// (docs/pipeline-contract.md, "Worker rules").
 /// </summary>
 public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IStepStore steps, PipelineRunner runner, WorkerOptions options, TimeProvider time, ILogger<JobProcessor> logger, IEnumerable<IKindJob>? kindJobs = null,
-    IContentStore? content = null, IReadingQueueStore? readingQueue = null)
+    IContentStore? content = null, IReadingQueueStore? readingQueue = null, IBackfillGate? backfill = null)
 {
     private static readonly HashSet<string> FinalStatuses =
         [CaptureStatus.Summarised, CaptureStatus.Processed, CaptureStatus.NeedsExtractor, CaptureStatus.Failed, CaptureStatus.BlockedAuth];
@@ -108,7 +108,16 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
             return;
         }
 
-        if (message.Reason != ProcessingReason.Reprocess && FinalStatuses.Contains(item.Status))
+        var backfilled = message.Reason == ProcessingReason.Backfill;
+        if (backfilled && backfill?.Waits() == true)
+        {
+            logger.LogInformation("{ItemId}: the backfill waits for Claude; job {JobId} completed without a run.", item.Id, job.Id);
+            backfill.Forget(item.Id);
+            await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
+            return;
+        }
+
+        if (!backfilled && message.Reason != ProcessingReason.Reprocess && FinalStatuses.Contains(item.Status))
         {
             logger.LogInformation("{ItemId}: status is {Status}; {Reason} job {JobId} skipped.", item.Id, item.Status, message.Reason, job.Id);
             await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
@@ -127,7 +136,8 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         PipelineResult result;
         try
         {
-            result = await runner.RunAsync(item, message.FromStep, run.Token, message.Lane, lease.ConfirmAsync);
+            var statusWhenBlocked = !backfilled ? null : item.Status == CaptureStatus.Processing ? CaptureStatus.Summarised : item.Status;
+            result = await runner.RunAsync(item, message.FromStep, run.Token, message.Lane, lease.ConfirmAsync, statusWhenBlocked);
         }
         catch (OperationCanceledException) when (run.IsCancellationRequested)
         {
@@ -157,6 +167,13 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         if (lease.Lost)
         {
             logger.LogWarning("{ItemId}: the lease of job {JobId} was lost during the run; the new claimer has the job.", item.Id, job.Id);
+        }
+        else if (backfilled && result.Status is CaptureStatus.BlockedQuota or CaptureStatus.BlockedAuth)
+        {
+            logger.LogWarning("{ItemId}: the backfill waits for Claude; job {JobId} completed, the item keeps its status ({Error})", item.Id, job.Id, result.Error);
+            backfill?.Blocked(result.Status, result.Error);
+            backfill?.Forget(item.Id);
+            await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
         }
         else if (result.Status == CaptureStatus.BlockedQuota)
         {

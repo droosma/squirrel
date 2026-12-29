@@ -48,7 +48,15 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     private async Task<object?> BackfillAsync(CancellationToken ct)
     {
         var beat = await heartbeats.LastBeatAsync(WorkerHeartbeat.Pipeline, ct);
-        return beat is { BackfillLeft: > 0 } && time.GetUtcNow() - beat.At <= WorkerHeartbeat.MaxAge ? new { left = beat.BackfillLeft } : null;
+        if (beat is not { BackfillLeft: > 0 } || time.GetUtcNow() - beat.At > WorkerHeartbeat.MaxAge)
+        {
+            return null;
+        }
+
+        var wait = beat.BackfillWait is { } w
+            ? new Dictionary<string, string?> { ["for"] = w.For, ["until"] = w.Until is { } until ? CaptureValidator.FormatTimestamp(until) : null }
+            : null;
+        return new { left = beat.BackfillLeft, wait };
     }
 
     /// <summary>Every setting as <c>GET /api/settings</c> shows it, so no secret.</summary>

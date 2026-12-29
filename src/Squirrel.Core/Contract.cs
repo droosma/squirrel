@@ -487,6 +487,7 @@ public static class ProcessingReason
 {
     public const string Captured = "captured";
     public const string Reprocess = "reprocess";
+    public const string Backfill = "backfill";
     public const string Sweep = "sweep";
     public const string Ask = "ask";
     public const string ResearchRun = "research-run";
