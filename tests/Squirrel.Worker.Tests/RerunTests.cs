@@ -228,11 +228,7 @@ public partial class RerunTests : IAsyncLifetime
             ServiceDescriptor.Singleton<IHandler>(sp => sp.GetRequiredService<InstagramCaptionExtract>()),
             Fake(PipelineSteps.Links, _ => StepOutcome.Done([])),
             Fake(PipelineSteps.Follow, _ => StepOutcome.Done([])),
-            Fake(PipelineSteps.Repos, c => StepOutcome.Done(new JsonObject
-            {
-                ["tools"] = new JsonArray([.. (c.Item.SourceType == SourceTypes.Instagram ? claude.Tools : [])
-                    .Select(t => new JsonObject { ["name"] = t, ["status"] = ToolStatus.Confirmed, ["url"] = Repository(t) })]),
-            })),
+            ServiceDescriptor.Singleton<IHandler>(sp => new FakeThings(sp.GetRequiredService<IStepStore>(), claude)),
             Fake(PipelineSteps.Confirm, _ => StepOutcome.Done([])),
             Fake(PipelineSteps.Articles, c => StepOutcome.Done(new JsonObject
             {
@@ -251,6 +247,29 @@ public partial class RerunTests : IAsyncLifetime
 
         static ServiceDescriptor Fake(string step, Func<PipelineContext, StepOutcome> run) =>
             ServiceDescriptor.Singleton<IHandler>(new FakeHandler(step, "Fake" + step, run));
+    }
+
+    private sealed class FakeThings(IStepStore steps, FakeClaude claude) : IHandler
+    {
+        public string Step => PipelineSteps.Things;
+
+        public string Name => "FakeThings";
+
+        public string Version => "1";
+
+        public bool CanHandle(CaptureItem item) => true;
+
+        public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
+        {
+            var result = new JsonObject
+            {
+                ["tools"] = new JsonArray([.. (context.Item.SourceType == SourceTypes.Instagram ? claude.Tools : [])
+                    .Select(t => new JsonObject { ["name"] = t, ["status"] = ToolStatus.Confirmed, ["url"] = Repository(t) })]),
+            };
+            await steps.AddAsync(context.Item.Id,
+                new CaptureStep(PipelineSteps.Repos, Name, Version, StepStatus.Done, null, null, JsonSerializer.SerializeToElement(result), null), cancellationToken);
+            return StepOutcome.Done([]);
+        }
     }
 
     private async Task<(HttpStatusCode Status, JsonElement Body)> SendAsync(HttpMethod method, string path, object? body = null)

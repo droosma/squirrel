@@ -1,0 +1,370 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Squirrel.Adapters;
+using Squirrel.Core;
+using Squirrel.Pipeline;
+
+namespace Squirrel.Tests;
+
+public class ThingsStepTests
+{
+    private static readonly KnowledgeOwner Me = new("github", "1");
+    private static readonly CancellationToken Ct = CancellationToken.None;
+
+    private readonly InMemoryCaptureStore items = new();
+    private readonly InMemoryKnowledgeStore knowledge;
+
+    public ThingsStepTests() => knowledge = new InMemoryKnowledgeStore(items);
+
+    private sealed class StubFinder(Func<IReadOnlyList<ThingToFind>, FinderResult> answer) : IThingFinder
+    {
+        public List<IReadOnlyList<ThingToFind>> Asked { get; } = [];
+
+        public string Name => "stub";
+
+        public string? SearchAddress(ThingToFind thing) => $"https://search.example/?q={thing.Name}";
+
+        public Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct)
+        {
+            Asked.Add(things);
+            return Task.FromResult(answer(things));
+        }
+    }
+
+    private static ThingKind Kind(string name = "tool", int max = 8, string? finder = "stub") =>
+        new(name, name, null, 1, max, finder, MakesItem.Confirmed, $"A {name} that the post presents.");
+
+    private static StubFinder Offering(params string[] urls) =>
+        new(things => new FinderResult(things.Select(t => new FinderAnswer(null,
+            urls.Select(u => new Candidate(u, u.Split('/')[^1], $"evidence of {u}", new Dictionary<string, object> { ["stars"] = 3 }, "the text", "acme")).ToList(),
+            Entity: "project")).ToList(), null));
+
+    private static object Entry(string name, string kind = "tool", string maker = "", string said = "", string rating = "", params string[] seen) =>
+        new { kind, name, maker, said, rating, seen = seen.Length == 0 ? ["caption"] : seen };
+
+    private static Func<ClaudeCliResult> Recognised(params object[] things) => () => QueueClaude.Structured(new { things });
+
+    private static Func<ClaudeCliResult> Chosen(params (int Id, string Url, double Confidence)[] choices) =>
+        () => QueueClaude.Structured(new { choices = choices.Select(c => new { id = c.Id, candidate = c.Url, confidence = c.Confidence }) });
+
+    private async Task<CaptureItem> SaveAsync(string text = "A reel.", string url = "https://www.instagram.com/reel/abc/")
+    {
+        var item = Items.New("a", url: url) with { Summary = "Some tools." };
+        await items.CreateIfAbsentAsync(item, Ct);
+        await items.SaveAsync(item.Id, Artifacts.Text, text, Ct);
+        return item;
+    }
+
+    private ThingsStep Step(IClaudeCli cli, IThingFinder finder, params ThingKind[] kinds) =>
+        new(cli, [new CaptionReader(items), new CommentsReader(items), new SpeechReader(items)], kinds.Length == 0 ? [Kind()] : kinds, [finder],
+            knowledge, items, items, Me, new ClaudeOptions(), TimeProvider.System);
+
+    private static List<PostThing> Things(StepOutcome outcome) => outcome.Result!["things"].Deserialize<List<PostThing>>(SquirrelJson.Options)!;
+
+    private async Task<CaptureStep?> LatestAsync(string step) => (await ((IStepStore)items).ListAsync("a", Ct)).LastOrDefault(s => s.Step == step);
+
+    private async Task<KnowledgeEntity> EntityAsync(string name) => Assert.Single(await knowledge.FindEntityCandidatesAsync(Me, name, 5, Ct));
+
+    private static string Block(string stdin, string source)
+    {
+        var lines = stdin.Split('\n').ToList();
+        var start = lines.FindIndex(l => l.StartsWith($"<<<{source}-", StringComparison.Ordinal) && l.EndsWith("START>>>", StringComparison.Ordinal));
+        var end = lines.FindIndex(start + 1, l => l.StartsWith($"<<<{source}-", StringComparison.Ordinal));
+        return string.Join('\n', lines[(start + 1)..end]);
+    }
+
+    [Fact]
+    public async Task A_confirmed_choice_is_in_both_results_and_on_the_entity()
+    {
+        var item = await SaveAsync();
+        var cli = new QueueClaude(Recognised(Entry("alpha", said: "does things")), Chosen((0, "https://github.com/acme/alpha", 0.9)));
+
+        var outcome = await Step(cli, Offering("https://github.com/acme/alpha")).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        var thing = Assert.Single(Things(outcome));
+        Assert.Equal(("confirmed", "https://github.com/acme/alpha", "alpha", "acme", "project", "the text"),
+            (thing.Status, thing.Url, thing.Title, thing.Maker, thing.Entity, thing.Text));
+        Assert.Equal("3", thing.Details["stars"].ToString());
+        Assert.Equal("https://search.example/?q=alpha", thing.Search);
+        Assert.Equal(2, (int)outcome.Result!["calls"]!);
+        var repos = ToolInfo.FromResult((await LatestAsync(PipelineSteps.Repos))!.Result)!;
+        Assert.Equal([new ToolInfo("alpha", "confirmed", "https://github.com/acme/alpha", "alpha")], repos);
+        var entity = await EntityAsync("alpha");
+        Assert.Equal(("confirmed", "https://github.com/acme/alpha"), (entity.Status, entity.Url));
+        Assert.Contains((await knowledge.NeighboursAsync(Me, KnowledgeModel.Item, "a", 1, Ct)).Select(n => n.Id), id => id == entity.Id);
+    }
+
+    [Theory]
+    [InlineData(0.8, "confirmed")]
+    [InlineData(0.79, "guess")]
+    [InlineData(0.5, "guess")]
+    [InlineData(0.49, "none")]
+    public async Task The_confidence_decides_and_only_a_sure_thing_has_details(double confidence, string status)
+    {
+        var item = await SaveAsync();
+        var cli = new QueueClaude(Recognised(Entry("alpha")), Chosen((0, "https://github.com/acme/alpha", confidence)));
+
+        var thing = Assert.Single(Things(await Step(cli, Offering("https://github.com/acme/alpha")).RunAsync(new PipelineContext(item), Ct)));
+
+        Assert.Equal(status, thing.Status);
+        Assert.Equal(status == "none" ? "https://search.example/?q=alpha" : "https://github.com/acme/alpha", thing.Url);
+        Assert.Equal(status == "confirmed" ? (1, "acme") : (0, null), (thing.Details.Count, thing.Maker));
+        var candidates = await knowledge.FindEntityCandidatesAsync(Me, "alpha", 5, Ct);
+        Assert.Equal(status == "none" ? [] : [status == "confirmed" ? "confirmed" : "unconfirmed"], candidates.Select(e => e.Status));
+    }
+
+    [Fact]
+    public async Task A_guess_does_not_replace_a_confirmed_address_of_a_shared_entity()
+    {
+        var item = await SaveAsync();
+        var entity = await knowledge.UpsertEntityAsync(Me, "skill", "Alpha", [], Ct);
+        await knowledge.SetEntityCheckAsync(Me, entity.Id, "https://github.com/acme/alpha", EntityStatus.Confirmed, Ct);
+        var cli = new QueueClaude(Recognised(Entry("alpha")), Chosen((0, "https://github.com/other/alpha", 0.6)));
+
+        await Step(cli, Offering("https://github.com/other/alpha")).RunAsync(new PipelineContext(item), Ct);
+
+        var stored = await EntityAsync("alpha");
+        Assert.Equal((entity.Id, "https://github.com/acme/alpha"), (stored.Id, stored.Url));
+    }
+
+    [Theory]
+    [InlineData("https://github.com/evil/repo")]
+    [InlineData("none")]
+    public async Task An_address_that_was_not_offered_counts_as_none(string url)
+    {
+        var item = await SaveAsync();
+        var cli = new QueueClaude(Recognised(Entry("alpha")), Chosen((0, url, 1), (7, "https://github.com/acme/alpha", 1)));
+
+        var thing = Assert.Single(Things(await Step(cli, Offering("https://github.com/acme/alpha")).RunAsync(new PipelineContext(item), Ct)));
+
+        Assert.Equal(("none", "https://search.example/?q=alpha", (string?)null), (thing.Status, thing.Url, thing.Title));
+    }
+
+    [Fact]
+    public async Task The_blocks_name_their_source_and_the_choice_gets_the_evidence_in_a_data_block()
+    {
+        var item = await SaveAsync("Instagram reel by sam\n\nThe caption.\n\nTranscript:\nThe speech.\n\nAuthor comments:\n- The comment.");
+        await items.SaveAsync("a", Artifacts.Comments, JsonSerializer.Serialize(new[] { new CommentRead("The comment.", true, false) }, SquirrelJson.Options), Ct);
+        await items.SaveAsync("a", Artifacts.Html, "<meta property=\"og:description\" content=\"3 likes - sam on January 5, 2026: x\">", Ct);
+        var cli = new QueueClaude(Recognised(Entry("alpha", said: "it flies")), Chosen());
+
+        await Step(cli, Offering("https://github.com/acme/alpha")).RunAsync(new PipelineContext(item), Ct);
+
+        var recognise = cli.Calls[0];
+        Assert.Equal("The caption.", Block(recognise.Stdin, "CAPTION"));
+        Assert.Equal("The comment.", Block(recognise.Stdin, "COMMENTS"));
+        Assert.Equal("The speech.", Block(recognise.Stdin, "SPEECH"));
+        Assert.Contains("Kind \"tool\" (at most 8):\nA tool that the post presents.", recognise.Arguments[recognise.Arguments.ToList().IndexOf("--system-prompt") + 1]);
+        Assert.Equal("", recognise.Arguments[recognise.Arguments.ToList().IndexOf("--tools") + 1]);
+        var data = JsonNode.Parse(Block(cli.Calls[1].Stdin, "THINGS"))!;
+        Assert.Equal(("Some tools.", "The caption.", "2026-01-05"), ((string)data["summary"]!, (string)data["post"]!, (string)data["postDate"]!));
+        var thing = data["things"]![0]!;
+        Assert.Equal(("alpha", "it flies", "evidence of https://github.com/acme/alpha"),
+            ((string)thing["name"]!, (string)thing["said"]!, (string)thing["candidates"]![0]!["evidence"]!));
+    }
+
+    [Fact]
+    public async Task A_YouTube_post_gives_its_title_and_description_as_caption_and_the_rest_as_speech()
+    {
+        var item = await SaveAsync("Description:\nThe description.\n\nThe transcript.", "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        await items.SaveAsync("a", Artifacts.VideoJson, """{"title":"The title","description":"The description."}""", Ct);
+        var cli = new QueueClaude(Recognised());
+
+        await Step(cli, Offering()).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal("The title\n\nThe description.", Block(cli.Calls[0].Stdin, "CAPTION"));
+        Assert.Equal("The transcript.", Block(cli.Calls[0].Stdin, "SPEECH"));
+    }
+
+    [Fact]
+    public async Task A_reader_that_fails_is_named_and_the_others_still_run()
+    {
+        var item = await SaveAsync();
+        await items.SaveAsync("a", Artifacts.Comments, "not json", Ct);
+        var cli = new QueueClaude(Recognised());
+
+        var outcome = await Step(cli, Offering()).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal("comments", (string)outcome.Result!["readers"]![0]!["source"]!);
+        Assert.StartsWith("comments: ", (string)outcome.Result["error"]!);
+        Assert.Single(cli.Calls);
+    }
+
+    [Fact]
+    public async Task Without_a_block_there_is_no_call()
+    {
+        var item = await SaveAsync("");
+        var cli = new QueueClaude();
+
+        var outcome = await Step(cli, Offering()).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Empty(Things(outcome));
+        Assert.Empty(cli.Calls);
+    }
+
+    [Fact]
+    public async Task An_unknown_kind_a_blank_name_and_an_unknown_source_are_dropped()
+    {
+        var item = await SaveAsync();
+        var cli = new QueueClaude(Recognised(Entry("Dune", kind: "film"), Entry("  "), Entry("beta", seen: ["elsewhere"]), Entry("alpha")), Chosen());
+
+        var outcome = await Step(cli, Offering("https://github.com/acme/alpha")).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal(["alpha"], Things(outcome).Select(t => t.Name));
+    }
+
+    [Fact]
+    public async Task The_same_thing_of_two_sources_is_one_and_the_caption_wins()
+    {
+        var item = await SaveAsync();
+        var cli = new QueueClaude(Recognised(
+            Entry("Nap-Timer", said: "heard", rating: "9", seen: ["speech"]),
+            Entry("nap timer", maker: "Ada", said: "written", seen: ["caption"]),
+            Entry("NapTimer", maker: "Bob", seen: ["caption"]),
+            Entry("C++"), Entry("C#")), Chosen());
+
+        var things = Things(await Step(cli, Offering("https://github.com/acme/alpha")).RunAsync(new PipelineContext(item), Ct));
+
+        Assert.Equal(["nap timer", "NapTimer", "C++", "C#"], things.Select(t => t.Name));
+        Assert.Equal(("Ada", "written", "9"), (things[0].Maker, things[0].Said, things[0].Rating));
+        Assert.Equal(["caption", "speech"], things[0].Seen);
+    }
+
+    [Fact]
+    public async Task At_most_max_things_of_a_kind_and_20_of_a_post_are_kept()
+    {
+        var item = await SaveAsync();
+        var cli = new QueueClaude(Recognised(
+        [
+            .. Enumerable.Range(1, 5).Select(i => Entry($"a{i}")),
+            .. Enumerable.Range(1, 25).Select(i => Entry($"b{i}", kind: "book")),
+        ]));
+
+        var things = Things(await Step(cli, Offering(), Kind(max: 3, finder: null), Kind("book", 20, null)).RunAsync(new PipelineContext(item), Ct));
+
+        Assert.Equal(["a1", "a2", "a3", "b1"], things.Take(4).Select(t => t.Name));
+        Assert.Equal(ThingsStep.MaxThings, things.Count);
+    }
+
+    [Fact]
+    public async Task A_kind_without_a_finder_has_no_address_and_no_choice()
+    {
+        var item = await SaveAsync();
+        var finder = Offering("https://github.com/acme/alpha");
+        var cli = new QueueClaude(Recognised(Entry("alpha")));
+
+        var thing = Assert.Single(Things(await Step(cli, finder, Kind(finder: null)).RunAsync(new PipelineContext(item), Ct)));
+
+        Assert.Equal(("none", (string?)null), (thing.Status, thing.Url));
+        Assert.Empty(finder.Asked);
+    }
+
+    [Fact]
+    public async Task The_finder_gets_the_addresses_of_the_text_with_their_lines_and_its_sure_answer_needs_no_choice()
+    {
+        var item = await SaveAsync("alpha: https://example.org/alpha\nbeta is at github.com/acme/beta, try it");
+        var finder = new StubFinder(things => new FinderResult(
+            things.Select(_ => new FinderAnswer("confirmed", [], "https://example.org/alpha", "Alpha", Entity: "project")).ToList(), null));
+        var cli = new QueueClaude(Recognised(Entry("alpha")));
+
+        var thing = Assert.Single(Things(await Step(cli, finder).RunAsync(new PipelineContext(item), Ct)));
+
+        Assert.Equal(("confirmed", "https://example.org/alpha", "Alpha"), (thing.Status, thing.Url, thing.Title));
+        Assert.Equal(
+        [
+            new NamedAddress("https://example.org/alpha", "alpha: https://example.org/alpha"),
+            new NamedAddress("https://github.com/acme/beta,", "beta is at github.com/acme/beta, try it"),
+        ], Assert.Single(finder.Asked)[0].Addresses);
+    }
+
+    private async Task StoreAsync(string step, object result) =>
+        await items.AddAsync("a", new CaptureStep(step, step, "1", StepStatus.Done, null, null, JsonSerializer.SerializeToElement(result, SquirrelJson.Options), null), Ct);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_thing_the_finder_did_not_reach_keeps_what_the_post_showed(bool throws)
+    {
+        var item = await SaveAsync();
+        await StoreAsync(PipelineSteps.Things, new
+        {
+            things = new[] { new PostThing("tool", "alpha", null, null, null, []) { Status = "confirmed", Url = "https://github.com/acme/alpha", Title = "acme/alpha" } },
+        });
+        var finder = new StubFinder(things => throws
+            ? throw new InvalidOperationException("refused")
+            : new FinderResult(things.Select(_ => new FinderAnswer("none", [], Failed: true)).ToList(), "refused"));
+        var cli = new QueueClaude(Recognised(Entry("Alpha"), Entry("beta")));
+
+        var outcome = await Step(cli, finder).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal("refused", (string)outcome.Result!["error"]!);
+        Assert.Equal([("confirmed", "https://github.com/acme/alpha"), ("none", "https://search.example/?q=beta")], Things(outcome).Select(t => (t.Status, t.Url!)));
+    }
+
+    [Fact]
+    public async Task A_failed_choice_keeps_what_the_repos_result_showed()
+    {
+        var item = await SaveAsync();
+        await StoreAsync(PipelineSteps.Repos, new { tools = new[] { new { name = "alpha", status = "guess", url = "https://github.com/acme/alpha" } } });
+        var cli = new QueueClaude(Recognised(Entry("alpha")), () => new ClaudeCliResult(1, "", "overloaded"));
+
+        var outcome = await Step(cli, Offering("https://github.com/other/alpha")).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal(("guess", "https://github.com/acme/alpha"), (Things(outcome)[0].Status, Things(outcome)[0].Url));
+        Assert.NotNull((string?)outcome.Result!["error"]);
+    }
+
+    [Fact]
+    public async Task A_failed_recognise_call_keeps_the_earlier_things_and_writes_no_repos_result()
+    {
+        var item = await SaveAsync();
+        await StoreAsync(PipelineSteps.Repos, new { tools = new[] { new { name = "alpha", status = "none" } } });
+        var cli = new QueueClaude(() => throw new TimeoutException("too slow"));
+
+        var outcome = await Step(cli, Offering()).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal((StepStatus.Done, "too slow"), (outcome.Status, (string)outcome.Result!["error"]!));
+        Assert.Equal(["alpha"], Things(outcome).Select(t => t.Name));
+        Assert.Single(await ((IStepStore)items).ListAsync("a", Ct));
+    }
+
+    [Theory]
+    [InlineData(401, "authentication_error", StepStatus.BlockedAuth, 0)]
+    [InlineData(429, "rate_limit_error", StepStatus.BlockedQuota, 0)]
+    [InlineData(401, "authentication_error", StepStatus.BlockedAuth, 1)]
+    [InlineData(429, "rate_limit_error", StepStatus.BlockedQuota, 1)]
+    public async Task A_login_or_usage_failure_of_a_call_stops_the_step_before_any_write(int code, string errorType, string status, int call)
+    {
+        var item = await SaveAsync();
+        ClaudeCliResult Refused() => new(1, JsonSerializer.Serialize(new { type = "result", is_error = true, api_error_status = code, api_error_type = errorType, result = "no" }), "");
+        var cli = call == 0 ? new QueueClaude(Refused) : new QueueClaude(Recognised(Entry("alpha")), Refused);
+
+        var outcome = await Step(cli, Offering("https://github.com/acme/alpha")).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal(status, outcome.Status);
+        Assert.Empty(await ((IStepStore)items).ListAsync("a", Ct));
+        Assert.Empty(await knowledge.FindEntityCandidatesAsync(Me, "alpha", 5, Ct));
+    }
+
+    [Theory]
+    [InlineData("https://www.instagram.com/reel/abc/", true)]
+    [InlineData("https://www.youtube.com/watch?v=dQw4w9WgXcQ", true)]
+    [InlineData("https://example.com/a", false)]
+    public void Only_instagram_and_youtube_items_have_things(string url, bool planned)
+    {
+        var step = Step(new QueueClaude(), Offering());
+
+        Assert.Equal(planned, new HandlerRegistry([step]).Plan(Items.New("a", url: url)).Any(p => p.Step == PipelineSteps.Things));
+        Assert.Equal([PipelineSteps.Distil, PipelineSteps.Things, PipelineSteps.Confirm], PipelineSteps.InOrder.SkipWhile(s => s != PipelineSteps.Distil).Take(3));
+        Assert.True(PipelineSteps.IsKnowledge(PipelineSteps.Things));
+    }
+
+    [Fact]
+    public void The_version_is_the_sum_of_the_prompt_files_and_the_kinds()
+    {
+        var step = Step(new QueueClaude(), Offering(), Kind() with { Version = 3 });
+
+        Assert.Equal((PromptFile.Load("things.recognise").Version + PromptFile.Load("things.choose").Version + 3).ToString(), step.Version);
+    }
+}

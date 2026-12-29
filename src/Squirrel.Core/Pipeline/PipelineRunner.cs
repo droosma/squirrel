@@ -33,7 +33,7 @@ public sealed class PipelineRunner(
 
     /// <summary>
     /// Runs the plan for the item. <paramref name="fromStep"/> starts at that step when the content store holds what it needs.
-    /// The steps <see cref="PipelineSteps.Follow"/>, <see cref="PipelineSteps.Distil"/>, <see cref="PipelineSteps.Repos"/>, <see cref="PipelineSteps.Confirm"/>, <see cref="PipelineSteps.Articles"/>, <see cref="PipelineSteps.Found"/>, <see cref="PipelineSteps.Learnings"/> and <see cref="PipelineSteps.Extracts"/> run only in a job of lane <see cref="QueueLanes.Knowledge"/>: any other run stops before it and returns it as the follow-up step (D83).
+    /// The steps <see cref="PipelineSteps.Follow"/>, <see cref="PipelineSteps.Distil"/>, <see cref="PipelineSteps.Things"/>, <see cref="PipelineSteps.Confirm"/>, <see cref="PipelineSteps.Articles"/>, <see cref="PipelineSteps.Found"/>, <see cref="PipelineSteps.Learnings"/> and <see cref="PipelineSteps.Extracts"/> run only in a job of lane <see cref="QueueLanes.Knowledge"/>: any other run stops before it and returns it as the follow-up step (D83).
     /// </summary>
     public async Task<PipelineResult> RunAsync(CaptureItem item, string? fromStep, CancellationToken cancellationToken, string? lane = null)
     {
@@ -163,7 +163,7 @@ public sealed class PipelineRunner(
     /// </summary>
     private async Task<int> ResumeIndexAsync(CaptureItem item, IReadOnlyList<PlannedStep> plan, string? fromStep, PipelineContext context, CancellationToken cancellationToken)
     {
-        var index = plan.Select(p => p.Step).ToList().IndexOf(fromStep ?? "");
+        var index = plan.Select(p => p.Step).ToList().IndexOf(fromStep == PipelineSteps.Repos ? PipelineSteps.Things : fromStep ?? "");
         if (index <= 0)
         {
             return 0;

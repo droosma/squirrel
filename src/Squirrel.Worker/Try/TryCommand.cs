@@ -20,6 +20,8 @@ public sealed record TryEnvironment(ClaudeOptions Claude, FetchOptions Fetch, Ow
 
     public CaseSettings? Cases { get; init; }
 
+    public GitHubOptions GitHub { get; init; } = new();
+
     public IReadOnlyDictionary<string, PromptFile> Prompts { get; init; } = PromptFile.LoadAll();
 }
 
@@ -30,7 +32,7 @@ public static class TryCommand
     public const string Usage = """
         usage: squirrel-try <step> (--item <id or address> | --items newest:<n> | --items topic:<name>)
                [--runs <n>] [--prompt <file>] [--against stored] [--owner <provider:userId>] [--json <file>] [--yes]
-        steps: summarise, distil, articles, learnings, and extracts.<name> for a kind with a prompt file
+        steps: summarise, distil, things, articles, learnings, and extracts.<name> for a kind with a prompt file
            or: squirrel-try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes]
         """;
 
@@ -67,6 +69,7 @@ public static class TryCommand
                 (config.GetSection("Worker").Get<WorkerOptions>() ?? new WorkerOptions()).Lanes, new ProcessClaudeCli(claude.Path), Console.In, Console.Out)
             {
                 Cases = new CaseSettings(config, builder.Environment),
+                GitHub = config.GetSection("GitHub").Get<GitHubOptions>() ?? new GitHubOptions(),
             };
             return await RunAsync(args, provider, environment, cancel.Token);
         }

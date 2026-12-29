@@ -107,16 +107,26 @@ public sealed class CaseRunnerTests : IDisposable
                 return LearningCli.Success(new { learnings = texts.Select(text => new { text, why = "rules", how = "", quote = "" }), facts = Array.Empty<object>() });
             }
 
+            if (schema.Contains("\"things\"", StringComparison.Ordinal))
+            {
+                string[] tools = stdin.Contains("FOURTOOLS", StringComparison.Ordinal)
+                    ? ["Elephant Goldfish Model", "Stitch Skills", "Google Workspace CLI", "Agent Skills"]
+                    : stdin.Contains("FIVE new tools", StringComparison.Ordinal) ? ["Antialgorithm", "AI Studio", "Visualize", "Shorts Studio", "Sprite Stacking"]
+                    : [];
+                return LearningCli.Success(new
+                {
+                    things = tools.Select(name => new { kind = "tool", name, maker = "", said = "", rating = "", seen = new[] { "caption" } }),
+                });
+            }
+
             if (schema.Contains("\"topics\"", StringComparison.Ordinal))
             {
-                var tools = new[] { "Elephant Goldfish Model", "Stitch Skills", "Google Workspace CLI", "Agent Skills" };
                 return LearningCli.Success(new
                 {
                     topics = Array.Empty<object>(),
                     entities = Array.Empty<object>(),
                     claims = Array.Empty<object>(),
                     questions = Array.Empty<string>(),
-                    tools = stdin.Contains("FOURTOOLS", StringComparison.Ordinal) ? tools.Select(name => new { name, hint = "" }) : [],
                     articles = stdin.Contains("REEL", StringComparison.Ordinal)
                         ? new[] { new { about = "the article", publisher = "Anthropic", sites = Array.Empty<string>(), searches = new[] { "claude" }, facts = new[] { "14% of commands", "89% caught" } } }
                         : [],
@@ -221,10 +231,11 @@ public sealed class CaseRunnerTests : IDisposable
             .Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(2).Take(5));
 
     [Fact]
-    public async Task The_four_shipped_cases_give_a_score_for_each_step()
+    public async Task The_shipped_cases_give_a_score_for_each_step()
     {
         captions["https://www.instagram.com/p/DhQYMHcvjAz/"] = "FOURTOOLS: https://github.com/google/elephant-goldfish-model https://github.com/google-labs-code/stitch-skills https://github.com/googleworkspace/cli https://github.com/addyosmani/agent-skills";
         captions["https://www.instagram.com/p/DhJdxBWBgH4/"] = "The code is at https://github.com/RinDig/icm-architect";
+        captions["https://www.instagram.com/reels/Dhcq5cjBxFq/"] = "FIVE new tools: https://github.com/mankidev/antialgorithm https://github.com/scrolltide/ai-studio-skill https://github.com/Aaryan1524/Visualize https://github.com/fahniazz/shorts-studio-skills https://github.com/danielwh2/ply2d";
         claude.LearningsOf["github.com"] = ["Try new tools"];
 
         var (exit, output) = await RunAsync(cases: Path.Combine(AppContext.BaseDirectory, "cases"));
@@ -232,6 +243,7 @@ public sealed class CaseRunnerTests : IDisposable
         Assert.True(exit == 0, output);
         Assert.Equal("4 of 4 0 0", Row(output, "1-reel-four-tools", "tools")[..10]);
         Assert.StartsWith("4 of 4 0 0", Row(output, "1-reel-four-tools", "repositories"), StringComparison.Ordinal);
+        Assert.StartsWith("5 of 5 0 0", Row(output, "5-reel-five-tools", "repositories"), StringComparison.Ordinal);
         Assert.StartsWith("1 of 1 0 0", Row(output, "2-reel-video-and-repository", "repositories"), StringComparison.Ordinal);
         foreach (var (step, found) in new[] { ("articles", "1 of 1"), ("tools", "0 of 0"), ("repositories", "0 of 0"), ("learnings", "2 of 2"), ("together", "1 of 1"), ("apart", "1 of 1") })
         {
@@ -240,7 +252,32 @@ public sealed class CaseRunnerTests : IDisposable
 
         Assert.StartsWith("2 of 2 0 0", Row(output, "4-article-claude-code-best-practices", "learnings"), StringComparison.Ordinal);
         Assert.Contains("There is no earlier score", output, StringComparison.Ordinal);
-        Assert.Contains($"row for docs/extraction-scores.md: | dev | 1 | 17 | 17 | 0 | {claude.Calls} |", output, StringComparison.Ordinal);
+        Assert.Contains($"row for docs/extraction-scores.md: | dev | 1 | 27 | 27 | 0 | {claude.Calls} |", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_things_of_a_case_are_scored_for_each_kind()
+    {
+        captions["https://www.instagram.com/p/DhQYMHcvjAz/"] = "FOURTOOLS are the four tools that this long made-up caption presents.";
+        Case("a", new { url = "https://www.instagram.com/p/DhQYMHcvjAz/", things = new { tool = new[] { "Stitch Skills", "agent-skills", "Nothing" } } });
+        claude.LearningsOf["FOURTOOLS"] = [];
+
+        var (exit, output) = await RunAsync();
+
+        Assert.True(exit == 0, output);
+        Assert.StartsWith("2 of 3 1 2", Row(output, "a", "things.tool"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_case_with_an_unknown_kind_of_thing_is_refused_before_any_call()
+    {
+        Case("a", new { url = Article, things = new { film = new[] { "Arrival" } } });
+
+        var (exit, output) = await RunAsync();
+
+        Assert.Equal(2, exit);
+        Assert.Contains("there is no kind of thing 'film'", output, StringComparison.Ordinal);
+        Assert.Equal(0, claude.Calls);
     }
 
     [Fact]

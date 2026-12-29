@@ -33,6 +33,8 @@ public class RepositoryAddressTests
 
     private sealed class RecordingGitHub : IGitHubClient
     {
+        public Task<string?> GetReadmeAsync(string owner, string repo, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
         public List<string> Asked { get; } = [];
 
         public Task<GitHubRepo?> GetRepoAsync(string owner, string name, CancellationToken cancellationToken)
@@ -60,11 +62,11 @@ public class RepositoryAddressTests
 
     [Theory]
     [MemberData(nameof(Addresses))]
-    public async Task ToolRepos_reads_the_table(string address, string? repository, bool root)
+    public async Task The_tool_finder_reads_the_table(string address, string? repository, bool root)
     {
         var github = new RecordingGitHub();
 
-        await RunToolReposAsync(github, $"widget: {address} now");
+        await new GitHubFinder(github).CandidatesAsync([new ThingToFind("tool", "widget", null, null, [new NamedAddress("https://github.com", $"widget: {address} now")])], Ct);
 
         Assert.Equal(Expected(repository, root, deep: true), github.Asked);
     }
@@ -130,24 +132,13 @@ public class RepositoryAddressTests
     [InlineData("widget: github.com/acme/wid… docs: github.com/acme/docs")]
     [InlineData("widget: github.com/topics/cli docs: github.com/acme/docs")]
     [InlineData("see github.com/topics/widget and github.com/acme/docs")]
-    public async Task ToolRepos_does_not_take_a_URL_beside_another_GitHub_URL(string text)
+    public async Task The_tool_finder_does_not_take_a_URL_beside_another_GitHub_URL(string text)
     {
         var github = new RecordingGitHub();
 
-        await RunToolReposAsync(github, text);
+        await new GitHubFinder(github).CandidatesAsync([new ThingToFind("tool", "widget", null, null, [new NamedAddress("https://github.com", text)])], Ct);
 
         Assert.Empty(github.Asked);
-    }
-
-    private static async Task RunToolReposAsync(RecordingGitHub github, string text)
-    {
-        var items = new InMemoryCaptureStore();
-        var cli = new FakeClaudeCli(() => throw new InvalidOperationException("No call expected."));
-        var step = new ToolRepos(cli, github, new RepoCandidates(github), new InMemoryKnowledgeStore(items), Me, new ClaudeOptions());
-        var context = new PipelineContext(Reel()) { Text = text };
-        context.Set(Artifacts.Tools, """[{"name":"widget","entityId":"e1","hint":null}]""");
-
-        await step.RunAsync(context, Ct);
     }
 
     [Fact]

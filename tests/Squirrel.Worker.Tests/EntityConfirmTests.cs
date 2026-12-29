@@ -18,6 +18,8 @@ public class EntityConfirmTests
 
     private sealed class StubGitHub(GitHubRepo? repo, bool down = false) : IGitHubClient
     {
+        public Task<string?> GetReadmeAsync(string owner, string repo, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
         public int Calls;
 
         public Task<GitHubRepo?> GetRepoAsync(string owner, string name, CancellationToken cancellationToken)
@@ -237,7 +239,7 @@ public class EntityConfirmTests
     [Fact]
     public void The_step_is_optional_and_comes_after_distil()
     {
-        Assert.Equal([PipelineSteps.Distil, PipelineSteps.Repos, PipelineSteps.Confirm, PipelineSteps.Articles, PipelineSteps.Found, PipelineSteps.Learnings, PipelineSteps.Extracts], PipelineSteps.InOrder.TakeLast(7));
+        Assert.Equal([PipelineSteps.Distil, PipelineSteps.Things, PipelineSteps.Confirm, PipelineSteps.Articles, PipelineSteps.Found, PipelineSteps.Learnings, PipelineSteps.Extracts], PipelineSteps.InOrder.TakeLast(7));
         var registry = new HandlerRegistry([]);
         Assert.DoesNotContain(registry.Plan(Items.New("a")), p => p.Step == PipelineSteps.Confirm);
     }

@@ -128,6 +128,14 @@ public class TryCommandTests : IAsyncLifetime
                 return Learnings("Let code enforce your rules");
             }
 
+            if (schema.Contains("\"things\"", StringComparison.Ordinal))
+            {
+                return LearningCli.Success(new
+                {
+                    things = new[] { new { kind = "tool", name = "Stryker", maker = "", said = "", rating = "", seen = new[] { "caption" } } },
+                });
+            }
+
             if (schema.Contains("\"topics\"", StringComparison.Ordinal))
             {
                 return LearningCli.Success(new
@@ -135,7 +143,6 @@ public class TryCommandTests : IAsyncLifetime
                     topics = new[] { new { name = "hooks", kind = "topic", fromNote = false } },
                     entities = new[] { new { name = "Stryker", type = "project" } },
                     claims = new[] { new { text = "Code can block a commit.", quote = "", entity = "Stryker" } },
-                    tools = new[] { new { name = "Stryker", hint = "mutation testing" } },
                     questions = new[] { "Which rules?" },
                 });
             }
@@ -155,6 +162,7 @@ public class TryCommandTests : IAsyncLifetime
 
     private static HttpMessageHandler Web() => new StubHttp(request => request.RequestUri!.Host switch
     {
+        "api.github.com" => StubHttp.Html("""{"items":[]}""", "application/json"),
         "hn.algolia.com" => StubHttp.Html(
             $$"""{"hits":[{"objectID":"1","title":"The gates article","url":"{{Article}}","created_at":"2026-11-28T10:00:00Z"}]}""", "application/json"),
         "example.org" => StubHttp.Html($"<html><head><title>The gates article</title></head><body><article><h1>The gates article</h1><p>{string.Join(' ', Enumerable.Repeat("In our study 90% of rules hold when code enforces them with 40 hooks.", 30))}</p></article></body></html>"),
@@ -243,7 +251,8 @@ public class TryCommandTests : IAsyncLifetime
     [InlineData("learnings", false, "same as: Let code enforce your rules: Turn rules into gates")]
     [InlineData("articles", false, "article: the gates article: none no-candidates")]
     [InlineData("summarise", true, "tag: ai")]
-    [InlineData("distil", true, "tool: Stryker: mutation testing")]
+    [InlineData("things", false, "tool: Stryker none https://github.com/search?type=repositories&q=stryker")]
+    [InlineData("things", true, "tool: Stryker none https://github.com/search?type=repositories&q=stryker")]
     [InlineData("learnings", true, "same as: Let code enforce your rules: Turn rules into gates")]
     [InlineData("articles", true, "article: the gates article")]
     public async Task A_run_changes_no_row_also_on_a_database_that_would_accept_the_write(string step, bool readOnly, string line)
@@ -551,7 +560,7 @@ public class TryCommandTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("repos --item page", "Unknown step 'repos'. squirrel-try runs: summarise, distil, articles, learnings.")]
+    [InlineData("repos --item page", "Unknown step 'repos'. squirrel-try runs: summarise, distil, things, articles, learnings.")]
     [InlineData("learnings --item nothing", "There is no item 'nothing'.")]
     [InlineData("learnings --item https://example.com/nothing", "No item of github:42 has this address.")]
     [InlineData("learnings --item theirs", "An item of another user needs --owner")]

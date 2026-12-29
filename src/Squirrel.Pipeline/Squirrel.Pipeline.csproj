@@ -17,6 +17,7 @@
   <ItemGroup>
     <!-- WithCulture: `research.run.md` must not count as a file for the language `run`. -->
     <EmbeddedResource Include="Prompts\*.md" LogicalName="Prompts.%(Filename)%(Extension)" WithCulture="false" />
+    <EmbeddedResource Include="Things\*.md" LogicalName="Things.%(Filename)%(Extension)" WithCulture="false" />
   </ItemGroup>
 
   <ItemGroup>

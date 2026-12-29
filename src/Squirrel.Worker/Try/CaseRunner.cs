@@ -14,6 +14,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
     private const string Apart = "apart";
     private const string Articles = "articles";
     private const string Tools = "tools";
+    private const string Things = "things.";
     private const string Repositories = "repositories";
 
     private readonly CasePipeline pipeline = new(settings, environment);
@@ -31,6 +32,15 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
                 throw new TryCommand.Refused($"The case file {one.Name}.json is not right: there is no kind '{unknown}' with a prompt file {TrySteps.KindPrefix}{unknown}.md.");
             }
         }
+        var thingKinds = WorkerSetup.LoadThingKinds();
+        foreach (var one in cases)
+        {
+            if (one.Things?.Keys.FirstOrDefault(n => thingKinds.All(k => k.Name != n)) is { } unknown)
+            {
+                throw new TryCommand.Refused($"The case file {one.Name}.json is not right: there is no kind of thing '{unknown}'.");
+            }
+        }
+
         var claude = new TryClaude(environment.Cli, ReadOnlyStore.Over(queue), QueueLanes.Parse(environment.Lanes), environment.Poll, output);
         var texts = new Dictionary<string, CaseText>(StringComparer.Ordinal);
         var errors = new List<string>();
@@ -111,7 +121,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
     }
 
     private int MaxCalls(CaseText text) =>
-        (text.Artifacts[Artifacts.Text].Length > environment.Claude.MaxInputChars ? ClaudeCodeHeadless.MaxParts + 1 : 1) + 2 + 1 + 4 + 3;
+        (text.Artifacts[Artifacts.Text].Length > environment.Claude.MaxInputChars ? ClaudeCodeHeadless.MaxParts + 1 : 1) + 2 + 2 + 4 + 3;
 
     private async Task<CaseText?> TextAsync(string url, bool fetch, IClaudeCli claude, CancellationToken ct)
     {
@@ -145,6 +155,11 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
         {
             Unread(Articles, one.Article is null ? [] : [one.Article]);
             Unread(Tools, one.Tools);
+            foreach (var (name, expected) in one.Things ?? new Dictionary<string, IReadOnlyList<string>>())
+            {
+                Unread(Things + name, expected);
+            }
+
             Unread(Repositories, one.Repositories);
             Unread(Learnings, one.Learnings);
             Unread(Together, one.Together?.Select(p => p[1]).ToList());
@@ -164,14 +179,18 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
 
         if (one.Tools is not null)
         {
-            Add(Tools, Compare(one.Tools, outcome.Tools, t => new string(t.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray())),
-                Cost(PipelineSteps.Distil));
+            Add(Tools, Compare(one.Tools, outcome.Tools, NameKey), Cost(PipelineSteps.Things));
+        }
+
+        foreach (var (name, expected) in one.Things ?? new Dictionary<string, IReadOnlyList<string>>())
+        {
+            Add(Things + name, Compare(expected, outcome.Things.GetValueOrDefault(name) ?? [], NameKey), Cost(PipelineSteps.Things));
         }
 
         if (one.Repositories is not null)
         {
             Add(Repositories, Compare(one.Repositories, outcome.Repositories, r => PageAddress.Of(r).Key.ToLowerInvariant()),
-                Cost(PipelineSteps.Repos) + Cost(PipelineSteps.Found));
+                Cost(PipelineSteps.Things) + Cost(PipelineSteps.Found));
         }
 
         if (one.Learnings is not null)
@@ -284,6 +303,8 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
         async Task<CaseLearning?> FoundAsync(string url, string text) =>
             (await MatchAsync(url)).TryGetValue(text, out var index) ? outcomes[url].Learnings[index] : null;
     }
+
+    private static string NameKey(string name) => new(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
     private static (int, int, IReadOnlyList<string>, IReadOnlyList<string>) Compare(IReadOnlyList<string> expected, IReadOnlyList<string> found,
         Func<string, string> key)

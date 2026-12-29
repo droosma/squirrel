@@ -746,7 +746,7 @@ The first is sent when the status of a research changes, and the client reads it
 
 ## What is new in v17
 
-v17 shows what a post presents and what belongs together (DESIGN.md D133 to D138): the fields `tools`, `foundVia` and `related`, items that the worker makes itself ("found items"), and automatic tags for some items. It is additive: a response only gets new fields, no route or request body changes, and the `schemaVersion` of capture bodies stays 2. A client that does not know the fields ignores them. Self-hosted host only: the Azure host returns `null` for the three fields (D47). How the worker fills them: `docs/pipeline-contract.md`, steps `repos` and `found`.
+v17 shows what a post presents and what belongs together (DESIGN.md D133 to D138): the fields `tools`, `foundVia` and `related`, items that the worker makes itself ("found items"), and automatic tags for some items. It is additive: a response only gets new fields, no route or request body changes, and the `schemaVersion` of capture bodies stays 2. A client that does not know the fields ignores them. Self-hosted host only: the Azure host returns `null` for the three fields (D47). How the worker fills them: `docs/pipeline-contract.md`, steps `things` (which writes the `repos` result) and `found`.
 
 ### `tools` (v17)
 
@@ -2387,7 +2387,7 @@ Each entry in `steps`:
 
 | Field | Type | Notes |
 |---|---|---|
-| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, `found`, `articles` (D910), **(v23)** `learnings`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
+| `step` | string | `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, **(D1072)** `things`, `found`, `articles` (D910), **(v23)** `learnings`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
 | `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
 | `status` | string | `done`, `needs-extractor`, `blocked-auth`, **(v3)** `blocked-quota`, or `failed`. |
 | `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |

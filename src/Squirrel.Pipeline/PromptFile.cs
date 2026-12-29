@@ -24,6 +24,8 @@ public sealed partial class PromptFile
         ("summarise.page", [], ["tags"]),
         ("distil.extract", [], ["topics"]),
         ("distil.resolve", [], []),
+        ("things.recognise", [], ["kinds"]),
+        ("things.choose", [], []),
         ("articles.choose", [], []),
         ("articles.check", [], []),
         ("learnings.extract",

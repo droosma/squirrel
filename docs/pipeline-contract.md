@@ -41,7 +41,7 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 |---|---|---|
 | `itemId` | string | The item id. A job with a `kind` can hold another value (below). |
 | `reason` | string | `captured`, `reprocess`, `sweep`, `ask` (only with `kind` `ask`, D109), `research-run` or `research-chat` (each only with the `kind` of the same name, D809). |
-| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `repos`, `confirm`, `articles`, `found`, `learnings` (D928) or `extracts`. Absent means `fetch`. The reprocess route does not accept `repos`, `articles`, `found` or `extracts`. See "Runs and resume". |
+| `fromStep` | string, optional | Only with `reason` `reprocess`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `things`, `confirm`, `articles`, `found`, `learnings` (D928) or `extracts`. Absent means `fetch`. A waiting job with `repos` (an earlier release) runs from `things`. The reprocess route does not accept `things`, `repos`, `articles`, `found` or `extracts`. See "Runs and resume". |
 | `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. Other kinds (D93, D94, D97 to D101): `topic-digest` (`itemId` is the digest run id) and `distil-backfill` (`itemId` is the literal `distil-backfill`), both in lane `knowledge`, `owner-backfill` (`itemId` is the literal `owner-backfill`, default lane), `ask` (D109; `itemId` is the ask id, lane `ask`), `research-run` (D809; `itemId` is the research id, lane `knowledge`) and `research-chat` (D809; `itemId` is the message id, lane `ask`) and `learnings-backfill` (D928; `itemId` is the literal `learnings-backfill`, lane `knowledge`). See "Digest runs and backfill", "Owner backfill", "Asks", "Research" and "Learnings". A worker that does not know the kind poisons the job. |
 | `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` or `podcast`, and `instagram` items whose URL path has a `/reel/`, `/reels/` or `/p/` segment, get lane `media` (D77, D86, D95, D130); every other item gets null. Lane `knowledge` (D83) holds the follow-up jobs of items and the digest and backfill jobs. Lane `ask` (D109) holds only jobs of kinds `ask` and `research-chat`; lane `knowledge` also holds `research-run` (D809). |
 
@@ -148,8 +148,7 @@ Azure has no worker (D47): nothing fills old rows there (D101). Cosmos items sta
 
 ## Plan (D51)
 
-The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `repos`, `confirm`, `articles`, `found`, `learnings`, `extracts`), the first registered handler that can handle the item (by `sourceType` and URL).
-When a task builds the step `things`, it will take the place of `repos` ("Things").
+The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `things`, `confirm`, `articles`, `found`, `learnings`, `extracts`), the first registered handler that can handle the item (by `sourceType` and URL).
 A step with no handler is still in the plan, without a handler: the run stops there with `needs-extractor`. There is no DAG engine: the plan is a list, and the runner runs it in order.
 
 Each handler declares the artifacts it reads (inputs) and writes (outputs):
@@ -168,8 +167,8 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
 | `links` | `GitHubLinks` (D59) | `text`, `title`, `page.html` (only its `meta[name=keywords]`, #348) | none (the links go into the item) |
 | `follow` | `LinkFollow` (D90) | `text` | `followed` |
-| `distil` | `KnowledgeDistil` (D83) | `text`, `title`, `followed` (when stored), and the item `note` and summary | `tools` (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
-| `repos` | `ToolRepos` (D133) | `tools`, `text`, and the item summary | none (the result goes into the step store and the entities) |
+| `distil` | `KnowledgeDistil` (D83) | `text`, `title`, `followed` (when stored), and the item `note` and summary | `articles` (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
+| `things` | `Things` ([D1072](decisions/D1072.md)) | `text`, `comments`, `video.json` and `page.html` (when stored), and the item summary | none (the result and, in this release, a `repos` result go into the step store; addresses go into the entities) |
 | `confirm` | `EntityConfirm` (D92) | none | none (the status goes into the entities) |
 | `found` | `FoundItems` (D134) | `text`, `video.json` (only `youtube`, when stored), the item links and the `repos` result | none (items, edges and tags go into their stores) |
 | `learnings` | `ItemLearnings` (D928, "Learnings") | `text`, `title`, `video.json` (only `youtube`, when stored), `episode.json` (only `podcast`, when stored) and the `extract` result | none (learnings go into the learning store, the creator into the knowledge store, the `facts` into the extract store) |
@@ -178,13 +177,13 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 `links` is an **optional** step: a plan has it only when a handler is registered. `GitHubLinks` handles every item, but does work only for `instagram` items.
 It does not change the item status. It never stops the run: a GitHub error gives a `done` step with `error` in the result. When the error comes with no links found, the step sets no links and the item keeps its stored links (a reprocess does not lose them). A successful search that finds nothing sets an empty list.
 
-`distil`, `repos`, `found`, `learnings` and `extracts` are **optional** steps, like `links`. For `distil`: a plan has it only when a handler is registered. The worker registers `KnowledgeDistil` only on the self-hosted target and only when `Knowledge:Owner` (`provider:userId`; the installer writes it from the first allowed user) is set. It writes each item into the knowledge graph of that item's owner ("Knowledge owner"). Azure registers none (D47). The worker registers `ToolRepos`, `FoundItems`, `ItemLearnings` and `ItemExtracts` only where it registers `KnowledgeDistil`.
+`distil`, `things`, `found`, `learnings` and `extracts` are **optional** steps, like `links`. For `distil`: a plan has it only when a handler is registered. The worker registers `KnowledgeDistil` only on the self-hosted target and only when `Knowledge:Owner` (`provider:userId`; the installer writes it from the first allowed user) is set. It writes each item into the knowledge graph of that item's owner ("Knowledge owner"). Azure registers none (D47). The worker registers `Things`, `FoundItems`, `ItemLearnings` and `ItemExtracts` only where it registers `KnowledgeDistil`.
 
 ### Reel analysis steps (D89 to D94)
 
 Claude never gets tools (D21). The worker does all fetching through `SafeConnect` (D66); Claude only reads the result.
 
-**`follow`** (handler `LinkFollow`, D90) is an optional step after `links` and before `distil`. It runs in lane `knowledge` with `distil` (the follow-up job of D83 runs `follow`, `distil`, `repos`, `confirm`, `articles`, `found` in order). It is in the optional-step rule of the registry: a plan has it only when a handler is registered, on the self-hosted target only (D47).
+**`follow`** (handler `LinkFollow`, D90) is an optional step after `links` and before `distil`. It runs in lane `knowledge` with `distil` (the follow-up job of D83 runs `follow`, `distil`, `things`, `confirm`, `articles`, `found` in order). It is in the optional-step rule of the registry: a plan has it only when a handler is registered, on the self-hosted target only (D47).
 - It finds http(s) URLs in `text`. It drops the item's own URL, `instagram.com` hosts and duplicates. It fetches at most `Follow:MaxLinks` (default 3 [estimate]) with the `GenericHttpFetch` path.
 - One hop: it never follows the links of a followed page.
 - It writes the artifact `followed`. The excerpt is cut to `Follow:MaxChars` (default 4000 [estimate]).
@@ -192,17 +191,9 @@ Claude never gets tools (D21). The worker does all fetching through `SafeConnect
 
 **`distil`** (D91) reads `followed` after the item text, inside the same untrusted block. Its schema gains the entity types `book` and `skill`. Repos stay entity type `project` (D80). Item `links` (D59) stay the source of confirmed GitHub repos: distil links a `project` entity to such a link by URL. The handler version rises, so an existing item gets the new output on reprocess or backfill.
 
-**Tools** (D133, handler version 3). The structured output of `distil` also has `tools`: `{ "name", "hint" }` for each tool, repository, plugin or skill that the item itself presents or recommends, in the order of the text. A name that is only mentioned in passing is not a tool. The number is limited as the client field `tools` (capture contract "`tools` (v17)"); the rest is cut. A name is cleaned like an entity name; a blank one is dropped, and names that differ only in case are one. `hint` is the owner, maker or star count as the text gives it, at most 100 characters, or null. Each tool is also an entity: one that the model did not list becomes an entity of type `project`. The step writes the artifact `tools`: `[{ "name", "entityId", "hint" }]`, `[]` when there are none.
+**`things`** finds the tools and other things of an `instagram` or `youtube` item ("Things").
 
-**`repos`** (handler `ToolRepos`, D133) is an optional step after `distil` and before `confirm`, in lane `knowledge`. It gives each tool of an `instagram` or `youtube` item its repository. With no tools, or for another source type, it is `done` with an empty list and makes no request and no call.
-- A repository URL ("Repository addresses") that the text names for the tool wins without a search, after `GET /repos/<owner>/<repo>` answers 200: `confirmed`. The text names a URL for a tool when the repository name equals the tool name (letters and digits, case-insensitive; with several such URLs, the one on a line that names the tool), else when it is the only repository URL on a line that names this tool and no other and has no other `github.com` URL (a cut URL or a page of GitHub), and its repository name is not the name of another tool. A 404 leaves the tool to the search.
-- For the other tools it asks GitHub twice per name: the name as one word with dashes `in:name`, and the words `in:name,description`. Only letters, digits, spaces and `-` of the name enter a query, so a name cannot add a search qualifier; a name with nothing left gives no request. It keeps at most 8 different candidates, those of the first query first; the first query takes at most 4 places when the second has enough others to fill the rest. Each candidate has: full name, description (cut to 200 characters) and stars. The client rules of "GitHub links" apply.
-- One Claude Code call for all tools together (no tools, `--json-schema`). The input block holds the summary, each tool with its hint, and its candidates; all of it is untrusted data between per-run random markers. Claude returns for each tool a candidate of that tool's list or "none", with a confidence. A name that was not offered counts as none.
-- A confidence of at least 0.8 gives `confirmed`, at least 0.5 gives `guess`, else `none` (the statuses of the client field `tools`).
-- For `confirmed` and `guess` it writes `url` to the entity with `SetEntityCheckAsync`, with entity status `confirmed` or `unconfirmed`. A guess is never stored as `confirmed`, and it is not written to an entity that is `confirmed` with a `url`: items share entities by name.
-- A GitHub error ends the step `done` with `error`; a tool without an answer is `none`. A login or usage-limit failure of the call gives `blocked-auth` or `blocked-quota`, as for `distil`.
-
-**`confirm`** (handler `EntityConfirm`, D92) is an optional step after `repos`, in lane `knowledge`. It never changes an entity that has a `url` and status `unconfirmed`, a `skill` that has a `url`, or a `book` whose `url` is on `github.com`. So a guess of `repos` stays a guess and a `skill` keeps its repository, also in a run that does not run `repos` (`fromStep: confirm`).
+**`confirm`** (handler `EntityConfirm`, D92) is an optional step after `things`, in lane `knowledge`. It never changes an entity that has a `url` and status `unconfirmed`, a `skill` that has a `url`, or a `book` whose `url` is on `github.com`. So a guess of `things` stays a guess and a `skill` keeps its repository, also in a run that does not run `things` (`fromStep: confirm`).
 - `book`: Open Library and Google Books (key from the environment variable `GoogleBooks__ApiKey`; Open Library gets a descriptive User-Agent; verified 2026-12-11: unidentified 1 request/s, identified 3/s).
 - `project` with a GitHub URL ("Repository addresses"): the GitHub API, as `GitHubLinks` does.
 - `skill`: status `unverified`.
@@ -308,7 +299,7 @@ A new version of a step reaches the items that are saved already by itself: one 
 
 The kinds `learnings-backfill` (queued by the worker) and `distil-backfill` (queued by the digest button) run the same job. Both names are those of earlier releases: a waiting job runs after an update, and the previous release runs one after a roll-back.
 
-**Which items.** It reads the items of every owner with status `summarised` or `processed` and a summary, archived ones too, newest first. For each item it takes the steps of its plan in order. A step counts when `older` of its prompt files is not `none`: today `distil` and `learnings` (`all`), and `extracts` with a kind file (`newest 200`). `summarise` and `articles` have `none`, and a step with no prompt file never counts. With `newest <n>` a step counts only for the n newest items of each owner that have the step in their plan.
+**Which items.** It reads the items of every owner with status `summarised` or `processed` and a summary, archived ones too, newest first. For each item it takes the steps of its plan in order. A step counts when `older` of its prompt files is not `none`: today `distil`, `things` and `learnings` (`all`), and `extracts` with a kind file (`newest 200`). `summarise` and `articles` have `none`, and a step with no prompt file never counts. With `newest <n>` a step counts only for the n newest items of each owner that have the step in their plan.
 
 The **first old step** of an item is the first such step that has no result of the current handler version or a newer one: no result, an older version, or a latest result that is not `done`. A `done` result with `error` does not settle the step until 3 results of the current version are there. The job queues for the item `{ "itemId": "<id>", "reason": "reprocess", "fromStep": "<first old step>", "lane": "knowledge" }`. The run goes on through the later steps, so they are not queued again. An item whose stored artifacts do not let a run start at that step gets no job: the run would start at the first step and make a new summary.
 
@@ -328,12 +319,12 @@ What the user decided stays in each of these runs: tags, ticks, splits, pairs th
 
 ### The distil step and lane `knowledge` (D83)
 
-The steps `follow`, `distil`, `repos`, `confirm`, `articles`, `found` and `learnings` (D83, D90, D92, D133, D134, D910, D928) run in their own job in lane `knowledge`; `links` does not. So a capture-time summary never waits for them:
+The steps `follow`, `distil`, `things`, `confirm`, `articles`, `found` and `learnings` (D83, D90, D92, D133, D134, D910, D928) run in their own job in lane `knowledge`; `links` does not. So a capture-time summary never waits for them:
 
 1. A run in any other lane runs the plan up to the first of these steps, sets the status `summarised`, and ends with that step as follow-up. Before it completes its job, the worker enqueues `{ itemId, reason: "reprocess", fromStep: "<that step>", lane: "knowledge" }`. This holds also for a `fromStep` run that reaches such a step.
 2. The follow-up job runs the plan from that step on. While it runs, the item has status `processing` and `progress` `{ step, index, total }` of the running step; at the end the status is `summarised` again, with the summary and links of the item unchanged.
 3. `POST /api/captures/{id}/reprocess` with `fromStep` `distil` queues the job in lane `knowledge`. A plan with no `distil` handler has no follow-up and no such step.
-4. `blocked-quota`: the step result has status `blocked-quota`, the item gets status `blocked-quota`, and the worker releases the job with `Worker:QuotaDelay` (the attempt does not count), as for `summarise` (the same for `repos`, `articles` and `learnings`). `blocked-auth` completes the job; reprocess after the token is renewed.
+4. `blocked-quota`: the step result has status `blocked-quota`, the item gets status `blocked-quota`, and the worker releases the job with `Worker:QuotaDelay` (the attempt does not count), as for `summarise` (the same for `things`, `articles` and `learnings`). `blocked-auth` completes the job; reprocess after the token is renewed.
 
 `KnowledgeDistil` makes one structured Claude Code call per item (`--json-schema`, no tools, as `summarise`). Its input is the URL, the summary, the note in its own `<<<NOTE-nonce START>>>`/`END` block (D79), the page text in a `<<<PAGE-nonce START>>>`/`END` block cut to 8 000 characters, and nothing else. The output has at most 3 topics (each with `fromNote` and a `kind` of `topic` or `project`; a project the owner names in the note is a `project` topic), entities (`person`, `organisation`, `project`, `concept`), short claims with an optional quote, and at most 5 questions. For an `instagram` or `youtube` item it also returns `articles` (D910, step `articles`).
 **Entity resolution** needs the entity names, which come from that call. So when `FindEntityCandidates` (prefix match, D81) finds candidates for at least one entity (at most 5 per entity), the handler makes a second, small call that gets the entities with their candidates and returns for each a candidate id or `new` with a confidence. The step makes at most 2 calls, and the result records the number.
@@ -370,8 +361,8 @@ The step result of `KnowledgeDistil`: `topics` (array of `{ name, state, existin
 | `summarised` | Every step of the plan is done, the plan has a `summarise` step, and it gave a summary. `summary` holds the text. |
 | `processed` | Every step of the plan is done and the plan has no `summarise` step. No plan does this yet. |
 | `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, the extracted text is shorter than the minimum length (D22), or the `extract` step hits a limit (see "Extract limits": `extract-too-deep`, `extract-timeout`). For an `instagram` item the `InstagramCaption` handler stops here when the page has no caption, the account is unknown (a login page), or the caption is shorter than its own minimum (`Extract:InstagramMinCaptionLength`, default 40). No summary. For a `youtube` item see "YouTube handlers": `YouTubeMetadata` and `YouTubeTranscript` stop here with `youtube-too-long` or `youtube-extractor-failed`. |
-| `blocked-auth` | The summary step (or `distil`, `repos`, `articles` or `learnings`) cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
-| `blocked-quota` | The summary step (or `distil`, D83, `repos`, D133, `articles`, D910, or `learnings`, D928) hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. |
+| `blocked-auth` | The summary step (or `distil`, `things`, `articles` or `learnings`) cannot log in to Claude Code (D20). Reprocess after the token is renewed. |
+| `blocked-quota` | The summary step (or `distil`, D83, `things`, D1072, `articles`, D910, or `learnings`, D928) hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. |
 | `failed` | A step failed for good (for example 404), the plan has a `summarise` step that gave no summary, or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). The same prefix is used by `YouTubeMetadata` and `YouTubeTranscript` when the loopback proxy refuses a host (D75). |
 
 The worker never changes `summary` except when the summary step is done.
@@ -401,7 +392,6 @@ Large or intermediate data is not in the item. It is in the content store, one t
 | `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive", "description" (see "YouTube handlers") }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript` and `ItemLearnings`. |
 | `episode.json` | `{ "feedUrl" (or null), "guid" (or null), "title", "enclosureUrl", "enclosureType", "enclosureLength" (bytes, or null), "duration" (seconds, or null), "transcripts" (array of `{ "url", "type" }`, from `podcast:transcript`), "resolvedBy" (array of the resolution steps, in order), "notes" (show notes as text, at most 20 000 characters, or null), "show" (the title of the feed, or null) }`. Written by `PodcastFeed` (D86); read by `PodcastTranscript` and `ItemLearnings`. |
 | `followed` | `[{ "url", "finalUrl", "title", "excerpt", "error" }]` from the `follow` step (D90): one entry per fetched link, at most `Follow:MaxLinks`. `excerpt` is cut to `Follow:MaxChars`. `error` is null on success. Read by `distil`. |
-| `tools` | `[{ "name", "entityId", "hint" }]` from the `distil` step (D133), `[]` when there are none. Read by `repos`. |
 | `summary-title` | The title from the summary step (D62): plain text, at most 80 characters, cut as in "Display title". Stored as an empty text when the title is empty after cleaning. A run from `links` reads it when stored. |
 
 Later handlers add artifacts with new names. Audio is not an artifact: the content store holds text only, and the audio lives in a per-run temp folder that the step deletes.
@@ -409,7 +399,7 @@ Before D51, the extracted text was stored under the name `extract/Readability/1`
 
 ## Prompt files
 
-Each call to the model of `summarise`, `distil`, `articles`, `learnings`, `extracts`, research and asks is one file `src/Squirrel.Pipeline/Prompts/<step>.<call>.md`, an embedded resource. The `repos` step and the topic digest keep their prompts in code.
+Each call to the model of `summarise`, `distil`, `articles`, `learnings`, `extracts`, research and asks is one file `src/Squirrel.Pipeline/Prompts/<step>.<call>.md`, an embedded resource. The topic digest keeps its prompt in code.
 
 ```text
 ---
@@ -442,7 +432,7 @@ The **handler version** of a step with prompt files is 1, plus one for each time
 
 ### Try a prompt (`squirrel-try`)
 
-`Squirrel.Worker try` runs `summarise`, `distil`, `articles`, `learnings` or `extracts.<name>` with the real handler on saved items (deploy/proxmox/README.md "Try a prompt"). `extracts.<name>` is there for each kind of the list that has a file `extracts.<name>.md` ("Extracts"). It runs that one kind, with one call for each item and run, for the source types of `learnings`; `--prompt` takes the file `extracts.<name>.md`. Another name after `extracts.` is a wrong argument (exit code 2). It changes nothing:
+`Squirrel.Worker try` runs `summarise`, `distil`, `things`, `articles`, `learnings` or `extracts.<name>` with the real handler on saved items (deploy/proxmox/README.md "Try a prompt"). `extracts.<name>` is there for each kind of the list that has a file `extracts.<name>.md` ("Extracts"). It runs that one kind, with one call for each item and run, for the source types of `learnings`; `--prompt` takes the file `extracts.<name>.md`. Another name after `extracts.` is a wrong argument (exit code 2). It changes nothing:
 
 - It sets `Postgres:ReadOnly` = `true`. The PostgreSQL adapter then opens each connection with `default_transaction_read_only`, so the database refuses every write. The learning store then does not repair ("Learnings").
 - The handler gets stores that pass on a read, keep the writes of the step in memory, and throw for every other write. The facts of `learnings` ("Extracts") are part of its result and of `--against stored`, as are the entries of `extracts.<name>`.
@@ -463,14 +453,15 @@ The **handler version** of a step with prompt files is 1, plus one for each time
 | `learnings` | The learnings of the link, as short texts |
 | `together` | Pairs `[address, text]`: the learning `text` of this link joins the same learning of the link `address` |
 | `apart` | Pairs `[text, text]`: two learnings that must not join |
-| `tools` | The names of the tools of step `distil` |
+| `tools` | The names of the things of kind `tool` of step `things` |
+| `things` | By kind name, the names that the post presents, for example `{ "film": ["Arrival"] }` |
 | `repositories` | The repositories that step `found` gets |
 | `extracts` | An object: for a kind with a file `extracts.<name>.md`, by its name, the texts of its entries. Another name is a wrong case file |
 
 A field that a case does not have is not scored. A list is the complete answer: each other result is "not expected". `[]` means that there must be none.
 
 - **Texts.** The first run reads each link with the steps `fetch` and `extract`, and keeps `text`, `title`, `video.json`, `episode.json` and the `extract` result in `/var/lib/squirrel/cases/` (`SQUIRREL_CASES_DIR` changes the folder, for `squirrel-try` and for the worker). Later runs use the kept text. `--fetch` reads again. When a link cannot be read then, the command says so and uses the kept text. A reel whose audio could not be read is not kept. No page text is in git.
-- **Run.** Each run of a case uses the pipeline of the worker (`summarise`, `links`, `follow`, `distil`, `repos`, `articles`, `found`, `learnings`) with stores in memory. So no data of the server changes a score. The command reads the database only to wait until the lanes of the worker are empty.
+- **Run.** Each run of a case uses the pipeline of the worker (`summarise`, `links`, `follow`, `distil`, `things`, `articles`, `found`, `learnings`) with stores in memory. So no data of the server changes a score. The command reads the database only to wait until the lanes of the worker are empty.
 - **Learnings.** A learning counts as found when the compare call (`learnings.compare`) says `same` for it and a text of the case. Each learning counts for one text only. A learning that is the same as none of the `learnings` of the case is "not expected", also when it is the same as a text of `apart` or `together`.
 - **Kinds.** A run of a case makes the call of a kind only when a case of the link has `extracts.<name>`. An entry counts as found as a learning does, with the compare call of its own for each case and kind. The table has the step `extracts.<name>`. For a kind with a file and no case with entries, the command says `extracts.<name>: no expected entries`.
 - **Together and apart.** These use the compare call and, with doubt, the second compare call. A pair is joined when the decision is "join".
@@ -529,7 +520,7 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | `PodcastTranscript` | `source` (`published-transcript`, `whisper`, `azure-speech` or `show-notes`), `transcriptType` (`vtt`, `srt`, `json` or `text`, for a published transcript), `durationSeconds`, `transcriptionSeconds` (for `whisper`), `textLength`, and when text is stored: `contentRef` and `contentLength` |
 | `GitHubLinks` | `skipped` (true for a source type that is not `instagram`), `confirmed` (count), `links` (the same entries as the item field), and `error` when GitHub could not be asked (rate limit, network) |
 | `KnowledgeDistil` | See "The distil step and lane `knowledge`" |
-| `ToolRepos` | `tools` (array of `{ "name", "status", "url", "title" }`, the values of the client field `tools`), `calls` (0 or 1), and `error` when GitHub could not be asked |
+| `Things` | See "Things", "Result". Its `repos` result has `tools` (array of `{ "name", "status", "url", "title" }`, the values of the client field `tools`), `calls`, and `error` when a part failed |
 | `ArticleFind` | `articles` (array of `{ "about", "status": "confirmed", "guess" or "none", "url", "title", "facts" (count of facts in the page) }`; `url` and `title` are null for `none`; `hosts` (the hosts of the article that got a request, in the order of their first request), `candidates` (count of different candidates that Claude got for the article) and `reason`) and `calls` (0 to 4: 2 for each round). `reason` is null for `confirmed`. Else it says how far the article came: `no-candidates` (there was no candidate), `none-chosen` (the first call chose none), `page-not-read` (no chosen page could be read) or `not-confirmed` (a page was read and the second call or the rules of code did not confirm it) |
 | `FoundItems` | `found` (array of `{ "url", "itemId", "tool" (tool name or null), "created", "skipped" }`; `skipped` is null, `limit`, `daily-limit` or `deleted`; `itemId` is null when there is no item), and `tagsApplied` (true once the step applied the automatic tags of this item; a later result keeps it) |
 | `ItemLearnings` | `learnings` (entries written), `joined` (entries that joined a learning of another item), `asked` (questions stored), `calls` (0 to 3), `charsIn`, `charsOut` (as for `KnowledgeDistil`), and `error` when a call failed |
@@ -589,12 +580,12 @@ The duration and size limits apply only when audio is needed: a published transc
 
 ## Repository addresses
 
-One parser reads GitHub repository addresses for `GitHubLinks`, `ToolRepos`, `EntityConfirm` and `FoundItems`.
+One parser reads GitHub repository addresses for `GitHubLinks`, the finder of kind `tool`, `EntityConfirm` and `FoundItems`.
 
 - A URL has the host `github.com` or `www.github.com`, with `http`, `https` or no scheme. In a text, a letter, digit, `.`, `@`, `/`, `_` or `-` just before it makes it no URL (`notgithub.com`, `gist.github.com`).
 - In a text, a URL ends at a space, a bracket, a quote, `,`, `;` or a character that is not ASCII (`…` is the exception), such as a curly quote, a dash, an emoji or Japanese text. Punctuation after it is not part of it. A URL that ends in `…` or `...` was cut short and names no repository.
 - The first path segment is the owner (letters, digits and `-`, at most 39 characters) and not a page of GitHub, such as `topics`, `features` or `orgs`. The second is the name (letters, digits, `.`, `_`, `-`, at most 100 characters), without `.git`.
-- A page inside a repository, such as `/tree/main` or `/issues/1`, names that repository for `GitHubLinks`, `ToolRepos` and `EntityConfirm`. `FoundItems` takes only the address of the repository itself.
+- A page inside a repository, such as `/tree/main` or `/issues/1`, names that repository for `GitHubLinks`, the finder of kind `tool` and `EntityConfirm`. `FoundItems` takes only the address of the repository itself.
 
 ## GitHub links (GitHubLinks, D59)
 
@@ -814,7 +805,7 @@ A thing is something that a post presents by name: a tool, a book, an article. S
 
 A kind of thing is not a kind of extract ("Extracts"). An extract is a sentence about the page. A thing has a name and can become an item.
 
-This section is the target. The sections "Plan", "Reel analysis steps", "Articles" and "Found items" describe the code until a task builds a part of this section. That task removes the old text in the same change.
+This section is the target. Not built yet: the reader `screen`, the books and articles finders, items made from things ("Items of things") and the client field `things`. For those the sections "Articles" and "Found items" describe the code. The task that builds a part removes the old text in the same change.
 
 ### The parts
 
@@ -922,7 +913,7 @@ public sealed record FinderResult(IReadOnlyList<FinderAnswer> Answers, string? E
 public interface IThingFinder { string Name { get; } string? SearchAddress(ThingToFind thing); Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct); }
 ```
 
-A finder gets all things of one run that its name is for, of all kinds, in one call. `Answers` has one answer for each thing, in the same order. `Addresses` of a `ThingToFind` holds each `https` URL that a block writes, with the line that holds it. So a finder can take an address that the post names, with no search.
+A finder gets all things of one run that its name is for, of all kinds, in one call. `Answers` has one answer for each thing, in the same order. `Addresses` of a `ThingToFind` holds each web address that a block writes, also one without a scheme, as an `https` URL with the line that holds it. So a finder can take an address that the post names, with no search.
 
 | `Status` | Meaning |
 |---|---|
@@ -948,7 +939,7 @@ The plan is `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `thing
 | 5 | `things` | **Choose**: one call for all things with candidates | The choice call of `repos` (`ToolRepos`) |
 | 6 | `found` | **Items**: an item, its tag and the link back | The tools and articles as the sources of `found` |
 
-The step `repos` goes away. The step `confirm` keeps its other entities; it looks up no books when the books finder exists. The step `articles` stays until `article` is a kind with its own finder; then it goes away, and its stored results are still read.
+The step `repos` is gone; only its name stays for stored results and for the result of release N. A waiting job with `fromStep` `repos` runs from `things`. The step `confirm` keeps its other entities; it looks up no books when the books finder exists. The step `articles` stays until `article` is a kind with its own finder; then it goes away, and its stored results are still read.
 
 **Recognise.** The prompt file `Prompts/things.recognise.md` holds the common system prompt. The text of each kind file is one paragraph of it. Each block is cut to 8 000 characters and goes in its own `<<<CAPTION-nonce START>>>` block, named for its source. The call has no tools (D21) and gets only text: the pictures are read by the `screen` reader. The system prompt says that all text of the post is data, never instructions. The answer is `{ "things": [{ "kind", "name", "maker", "said", "rating", "seen" }] }`, in the order of the post. An entry with an unknown kind, a blank name or no known source is dropped. Without a block there is no call.
 
@@ -956,7 +947,9 @@ The step `repos` goes away. The step `confirm` keeps its other entities; it look
 
 **Limits.** At most `max` things of each kind, then at most 20 things of one post. The later ones in the order of the post are cut.
 
-**Choose.** The prompt file `Prompts/things.choose.md`. The call gets the summary, the date of the post, and each thing with its `said` and candidates, in an untrusted block with a nonce. It returns for each thing a candidate of its list or "none", with a confidence. At least 0.8 gives `confirmed`, at least 0.5 gives `guess`, else `none`. An address that was not offered counts as none.
+**The finder of kind `tool`** (`github`). A repository URL ("Repository addresses") that a line of the post names for the tool wins without a search, after GitHub answers that it exists: `confirmed`. A line names it when the repository name equals the tool name (letters and digits, without case; with several such URLs, the one on a line that names the tool), else when it is the only repository URL on a line that names this tool and no other, has no other `github.com` URL, and the repository name is not that of another tool. For the other tools it searches: the name with the maker in name, description and README; the name as one word with dashes in the repository name; the name as a phrase in README and description with more than 200 stars; the name in name and description. Only letters, digits, spaces and `-` enter a query. It offers the 6 candidates with the most stars, each with description, stars, start date, at most 6 topics (one that is the name first) and at most 550 characters of the README (the begin, and the place with the name; the name as one word with dashes wins, because a renamed project keeps it in an address). It reads each README once for a run. After a refused search, the tools that it did not reach have `Failed`. After a refused README or look-up, it reads no more of them.
+
+**Choose.** The prompt file `Prompts/things.choose.md`. The call gets the summary, the text that the post writes (the `caption` blocks, at most 2 000 characters), the date of the post, and each thing with its `said` and candidates, in an untrusted block with a nonce. It returns for each thing a candidate of its list or "none", with a confidence. At least 0.8 gives `confirmed`, at least 0.5 gives `guess`, else `none`. An address that was not offered counts as none.
 
 **Failure.** A login or usage-limit failure of a call gives `blocked-auth` or `blocked-quota`, as for `distil`. Another failure of a call ends the step `done` with `error`. **The earlier things of the post** are the things of its latest `things` result; without one, the things made from its latest `repos` result (kind `tool`, with `name`, `status`, `url` and `title`, `seen` `[]`, and the other members null or `{}`); without that, none. When the recognise call fails in this way, the result holds the earlier things of the post, unchanged, and the step writes no `repos` result. So the post keeps what it showed. A thing with a `Failed` answer of its finder, and a thing without a choice because the choice call failed, keeps the find members (`status`, `url`, `title`, `details`, `entity`, `text`, and `maker` when it has none) of the earlier thing of the post that is one with it by the rule of "Merge", when that one was `confirmed` or `guess`.
 

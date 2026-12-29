@@ -81,3 +81,24 @@ public static class Items
     public static CaptureItem New(string id, string status = "captured", string receivedAt = "2026-11-29T10:00:00.000Z", string url = "https://example.com/a", string[]? tags = null) =>
         new(id, 2, url, "Shared title", null, null, SourceTypes.FromUrl(url), status, receivedAt, receivedAt, "pwa/1", null, [], tags ?? [], null, receivedAt);
 }
+
+public sealed class QueueClaude(params Func<ClaudeCliResult>[] results) : IClaudeCli
+{
+    private readonly Queue<Func<ClaudeCliResult>> next = new(results);
+
+    public List<(IReadOnlyList<string> Arguments, string Stdin)> Calls { get; } = [];
+
+    public static ClaudeCliResult Structured(object output) => new(0, System.Text.Json.JsonSerializer.Serialize(new
+    {
+        type = "result",
+        is_error = false,
+        result = "",
+        structured_output = output,
+    }), "");
+
+    public Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        Calls.Add((arguments, stdin));
+        return Task.FromResult(next.TryDequeue(out var result) ? result() : throw new InvalidOperationException("No call expected."));
+    }
+}
