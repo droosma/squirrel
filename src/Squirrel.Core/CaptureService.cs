@@ -222,7 +222,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
     private static IReadOnlyList<ToolInfo>? ToolsOf(CaptureStep? repos) => repos?.Status == StepStatus.Done ? ToolInfo.FromResult(repos.Result) : null;
 
-    private sealed record PostFinds(IReadOnlyList<StoredThing> Things, IReadOnlyList<FoundThing> Found);
+    private sealed record PostFinds(IReadOnlyList<StoredThing> Things, IReadOnlyList<FoundThing> Found, IReadOnlyList<ThingAnswer> Answers);
 
     /// <summary>The things of each post and the items that they got, with one step-store call for each of the four steps.</summary>
     private async Task<IReadOnlyDictionary<string, PostFinds>> PostFindsAsync(IReadOnlyCollection<string> postIds, CancellationToken cancellationToken)
@@ -237,7 +237,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var found = await steps.LatestStepsAsync(postIds, PipelineSteps.Found, cancellationToken);
         var answers = await steps.LatestStepsAsync(postIds, PipelineSteps.Answers, cancellationToken);
         return postIds.ToDictionary(id => id,
-            id => new PostFinds(StoredThing.Of(things.GetValueOrDefault(id), repos.GetValueOrDefault(id), answers.GetValueOrDefault(id)), FoundThing.Of(found.GetValueOrDefault(id))),
+            id => new PostFinds(StoredThing.Of(things.GetValueOrDefault(id), repos.GetValueOrDefault(id), answers.GetValueOrDefault(id)), FoundThing.Of(found.GetValueOrDefault(id)), ThingAnswer.Of(answers.GetValueOrDefault(id))),
             StringComparer.Ordinal);
     }
 
@@ -247,7 +247,14 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var ids = items.Where(i => i.SourceType is SourceTypes.Instagram or SourceTypes.YouTube).Select(i => i.Id).ToList();
         var posts = await PostFindsAsync(ids, cancellationToken);
         var existing = await FoundItemsThereAsync(scope, posts.Values, cancellationToken);
-        return items.Select(item => posts.TryGetValue(item.Id, out var post) ? item with { Things = ThingsOf(post, existing) } : item).ToList();
+        return items.Select(item => posts.TryGetValue(item.Id, out var post) ? item with { Things = ThingsOf(post, existing), Links = LinksOf(item.Links, post) } : item).ToList();
+    }
+
+    private static IReadOnlyList<ItemLink>? LinksOf(IReadOnlyList<ItemLink>? links, PostFinds? post)
+    {
+        static string Key(string url) => url.TrimEnd('/');
+        var rejected = post?.Answers.Where(a => a.Answer == ThingAnswer.No).Select(a => Key(a.Url)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return rejected is { Count: > 0 } ? links?.Where(l => !rejected.Contains(Key(l.Url))).ToList() : links;
     }
 
     private async Task<IReadOnlySet<string>> FoundItemsThereAsync(OwnerScope scope, IEnumerable<PostFinds> posts, CancellationToken cancellationToken)
@@ -469,8 +476,9 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var latest = CaptureStep.LatestPerStep(history);
         var (foundVia, related, thing) = await ConnectionsAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Articles), cancellationToken);
         var tools = steps is null ? null : ToolsOf(latest.FirstOrDefault(x => x.Step == PipelineSteps.Repos));
-        var things = (await PostFindsAsync(item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube ? [id] : [], cancellationToken))
-            .GetValueOrDefault(id) is { } post
+        var post = (await PostFindsAsync(item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube ? [id] : [], cancellationToken))
+            .GetValueOrDefault(id);
+        var things = post is not null
             ? ThingsOf(post, await FoundItemsThereAsync(scope, [post], cancellationToken))
             : null;
         var learned = await LearningsOfAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Learnings), cancellationToken);
@@ -481,6 +489,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             Problem = problem,
             Tools = tools,
             Things = things,
+            Links = LinksOf(item.Links, post),
             Thing = thing,
             FoundVia = foundVia,
             Related = related,

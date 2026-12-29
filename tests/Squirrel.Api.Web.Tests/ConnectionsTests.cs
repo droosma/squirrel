@@ -203,10 +203,17 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         Assert.Equal(url, (await Get(itemId)).GetProperty("url").GetString());
         Assert.Equal(reel, (await Get(itemId)).GetProperty("related")[0].GetProperty("id").GetString());
 
-        await Step(reel, PipelineSteps.Things, new { things = new[] { Guess("tool", "Stacker", url + "-other") } });
+        var author = new Dictionary<string, object> { ["author"] = "Ada" };
+        await Step(reel, PipelineSteps.Things, new { things = new[] { Guess("tool", "Stacker", url + "-other") with { Details = author } } });
         await MakeItems(reel);
         thing = (await Get(reel)).GetProperty("things")[0];
         Assert.Equal((url, itemId), (thing.GetProperty("url").GetString(), thing.GetProperty("itemId").GetString()));
+        Assert.Equal("{}", Raw(thing, "details"));
+
+        var surer = Guess("tool", "Stacker", url + "-surer") with { Status = ToolStatus.Confirmed, Details = author };
+        await Step(reel, PipelineSteps.Things, new { things = new[] { surer } });
+        thing = (await Get(reel)).GetProperty("things")[0];
+        Assert.Equal((url + "-surer", "Ada"), (thing.GetProperty("url").GetString(), thing.GetProperty("details").GetProperty("author").GetString()));
 
         await Step(reel, PipelineSteps.Things, new { things = new[] { Guess("tool", "Stacker", url) } });
         Assert.Equal(HttpStatusCode.OK, await Answer(reel, new { kind = "tool", name = "Stacker", url, answer = "yes" }));
@@ -221,6 +228,9 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         var other = $"https://www.goodreads.com/book/isbn/{Guid.NewGuid():N}";
         var things = new { things = new[] { Guess("tool", "Stacker", url), Guess("book", "Dune", other) } };
         await Step(reel, PipelineSteps.Things, things);
+        var kept = $"https://github.com/octo/{Guid.NewGuid():N}";
+        ItemLink[] links = [new(url.ToUpperInvariant() + "/", LinkStatus.Guess, "octo/guess"), new(kept, LinkStatus.Guess, "octo/kept")];
+        await Service<ICaptureStore>().UpdatePipelineAsync(reel, item => item with { Links = links }, default);
 
         Assert.Equal(HttpStatusCode.OK, await Answer(reel, new { kind = "tool", name = "Stacker", url, answer = "no" }));
         Assert.Equal(HttpStatusCode.OK, await Answer(reel, new { kind = "book", name = "Dune", url = other, answer = "no" }));
@@ -232,6 +242,10 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         Assert.Equal(("none", "null", "null"), (after[0].GetProperty("status").GetString(), Raw(after[0], "url"), Raw(after[0], "title")));
         Assert.Equal(("none", "https://www.goodreads.com/search?q=Dune"), (after[1].GetProperty("status").GetString(), after[1].GetProperty("url").GetString()));
         Assert.Equal(Raw(await Listed(reel), "things"), after.GetRawText());
+        foreach (var shown in new[] { await Get(reel), await Listed(reel) })
+        {
+            Assert.Equal(kept, Assert.Single(shown.GetProperty("links").EnumerateArray().ToList()).GetProperty("url").GetString());
+        }
 
         await Step(reel, PipelineSteps.Things, new { things = new[] { Guess("tool", "Stacker", url + "-other") } });
         Assert.Equal("guess", (await Get(reel)).GetProperty("things")[0].GetProperty("status").GetString());

@@ -260,7 +260,7 @@ a.url:hover, a.url:focus-visible { text-decoration: underline; }
 .note { font-style: italic; white-space: pre-wrap; }
 .summary, .shared-text { white-space: pre-wrap; }
 .links { list-style: none; padding: 0; margin: 0.5rem 0; }
-/* Tools and Related (list.js showFound). Long names and repositories wrap, so a phone does not scroll sideways. */
+/* Related (list.js showFound). Long names and repositories wrap, so a phone does not scroll sideways. */
 .related { margin-top: 0.5rem; overflow-wrap: anywhere; }
 .item .section-head { font-weight: 600; font-size: 0.85rem; }
 .related ul { list-style: none; padding: 0; margin: 0; }

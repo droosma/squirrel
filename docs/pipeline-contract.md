@@ -1050,7 +1050,7 @@ A new item of a `named` thing with a `maker` gets the id of 2. A new item of ano
 
 The user can say yes or no to a guess (capture contract "Answer a guess"). The web host adds a result of the step `answers` to the history of the post: `{ "answers": [{ "kind", "name", "maker", "url", "title", "answer" }] }`. Each result holds all answers of the post, so the latest one is the whole list. A later answer for the same thing and address takes the place of the earlier one. `answers` is not a step of a run: no run writes or removes it.
 
-Each reader of the things of a post applies the answers to the stored things, by the rule of "Merge" for "the same thing": the API, and the step `found`. A `yes` makes a thing that is not `confirmed` the `confirmed` one with the address and title of the answer. A `no` makes a thing with that address `none`, with its search address, without `title`, `details` and `text`. The step `things` keeps what it found.
+Each reader of the things of a post applies the answers to the stored things, by the rule of "Merge" for "the same thing": the API, and the step `found`. A `yes` makes a thing that is not `confirmed` the `confirmed` one with the address and title of the answer; a thing that had another address loses its `details` and `text`. A `no` makes a thing with that address `none`, with its search address, without `title`, `details` and `text`. The step `things` keeps what it found.
 
 After a `yes` the web host queues a job of kind `thing-answer`. The worker runs the step `found` for the post and stores its result. It runs no other step, so it makes no call to Claude and the status of the post stays. A worker that does not know the kind (a roll-back) poisons the job: the answer stays stored.
 
