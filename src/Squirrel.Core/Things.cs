@@ -23,7 +23,7 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
 
     private const int MaxDetails = 12;
 
-    private const string ToolKind = "tool";
+    internal const string ToolKind = "tool";
 
     public static string Key(string text) =>
         new string(text.ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c is '+' or '#').ToArray()) is { Length: > 0 } key ? key : text;
@@ -78,7 +78,7 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }
 
-/// <summary>One entry of a <c>found</c> result that names an item of a thing.</summary>
+/// <summary>One entry of a <c>found</c> result that names an item of a thing. An earlier release names a tool in <c>tool</c>, with no kind.</summary>
 public sealed record FoundThing(string ItemId, string Kind, string Name, string? Maker)
 {
     public static IReadOnlyList<FoundThing> Of(CaptureStep? found)
@@ -93,8 +93,9 @@ public sealed record FoundThing(string ItemId, string Kind, string Name, string?
             element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
         return array.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object)
-            .Select(e => Text(e, "itemId") is { } id && Text(e, "kind") is { } kind && Text(e, "name") is { } name
-                ? new FoundThing(id, kind, name, Text(e, "maker"))
+            .Select(e => Text(e, "itemId") is not { } id ? null
+                : Text(e, "kind") is { } kind && Text(e, "name") is { } name ? new FoundThing(id, kind, name, Text(e, "maker"))
+                : Text(e, "tool") is { } tool ? new FoundThing(id, StoredThing.ToolKind, tool, null)
                 : null)
             .OfType<FoundThing>().ToList();
     }

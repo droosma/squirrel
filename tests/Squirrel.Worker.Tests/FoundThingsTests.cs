@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -212,6 +213,35 @@ public class FoundThingsTests
         Assert.Empty(await JobsAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_run_that_stops_after_the_upgraded_text_is_stored_queues_the_item_at_the_retry(bool enqueueFails)
+    {
+        var reel = await ReelAsync("reel");
+        await ThingsAsync("reel", Book("Dune", ToolStatus.None));
+        var id = Assert.Single(await RunAsync(reel)).ItemId!;
+        await StoreAsync(id, PipelineSteps.Extract, new JsonObject { ["kind"] = "book", ["made"] = true });
+        await JobsAsync();
+        await ThingsAsync("reel", Book("Dune"));
+        var failing = enqueueFails
+            ? new FoundItems(items, items, items, new FailingQueue(), knowledge, Me, new FoundOptions(), time, NullLogger<FoundItems>.Instance, TestKinds.All)
+            : new FoundItems(items, items, items, queue, DispatchProxy.Create<IKnowledgeStore, FoundItemsTests.StoppingLinks>(), Me, new FoundOptions(), time, NullLogger<FoundItems>.Instance, TestKinds.All);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => failing.RunAsync(new PipelineContext(reel) { Text = "A post." }, Ct));
+        Assert.False((await ContentAsync(id))!.Made);
+        Assert.Empty(await JobsAsync());
+        await RunAsync(reel);
+
+        var job = Assert.Single(await JobsAsync());
+        Assert.Equal((id, ProcessingReason.Reprocess, PipelineSteps.Fetch), (job.ItemId, job.Reason, job.FromStep));
+
+        await StoreAsync(id, PipelineSteps.Extract, new JsonObject { ["kind"] = "book", ["made"] = false });
+        await RunAsync(reel);
+
+        Assert.Empty(await JobsAsync());
+    }
+
     [Fact]
     public async Task A_run_that_stops_before_the_text_is_stored_stores_it_at_the_retry_and_queues_the_item()
     {
@@ -225,6 +255,29 @@ public class FoundThingsTests
 
         Assert.NotNull(await ContentAsync(found.ItemId!));
         Assert.Equal([found.ItemId!], (await JobsAsync()).Select(j => j.ItemId));
+    }
+
+    private sealed class FailingQueue : IProcessingQueue
+    {
+        public Task EnqueueAsync(ProcessingMessage message, CancellationToken cancellationToken) => throw new InvalidOperationException("The queue is down.");
+
+        public Task<QueueJob?> ClaimAsync(TimeSpan lease, string? lane, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<QueueJob?> RenewAsync(QueueJob job, TimeSpan lease, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> CompleteAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> AbandonAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> ReleaseAsync(QueueJob job, TimeSpan delay, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> IsEmptyAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> HasWaitingAsync(string kind, string itemId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, string exceptKind, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class FailingContent : IContentStore

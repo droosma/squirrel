@@ -142,7 +142,7 @@ public sealed class FoundItems(
                 }
                 else if (written == ContentWrite.Upgraded)
                 {
-                    await EnqueueAsync(id!, address, cancellationToken, ProcessingReason.Reprocess, PipelineSteps.Fetch);
+                    await queue.EnqueueAsync(Message(id!, address, ProcessingReason.Reprocess, PipelineSteps.Fetch), cancellationToken);
                 }
             }
 
@@ -226,19 +226,20 @@ public sealed class FoundItems(
     }
 
     /// <summary>As for a capture: the item is stored, so a failed enqueue is logged and the sweep (D19) queues it.</summary>
-    private async Task EnqueueAsync(string id, Address address, CancellationToken cancellationToken,
-        string reason = ProcessingReason.Captured, string? fromStep = null)
+    private async Task EnqueueAsync(string id, Address address, CancellationToken cancellationToken)
     {
-        var lane = QueueLanes.For(SourceTypes.FromUrl(address.Url), address.Url);
         try
         {
-            await queue.EnqueueAsync(new ProcessingMessage(id, reason, fromStep, Lane: lane), cancellationToken);
+            await queue.EnqueueAsync(Message(id, address, ProcessingReason.Captured), cancellationToken);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex, "Enqueue failed for found item {ItemId}. The item is stored with status captured.", id);
         }
     }
+
+    private static ProcessingMessage Message(string id, Address address, string reason, string? fromStep = null) =>
+        new(id, reason, fromStep, Lane: QueueLanes.For(SourceTypes.FromUrl(address.Url), address.Url));
 
     private int MadeToday()
     {
@@ -260,7 +261,7 @@ public sealed class FoundItems(
 
     /// <summary>
     /// The new item gets the text. An earlier item gets it when a stop left it without, or when its text was made by Squirrel and the thing now
-    /// has a text of its own.
+    /// has a text of its own. An item whose last run read a made text, while the stored text is not made, still needs the run of that upgrade.
     /// </summary>
     private async Task<ContentWrite> WriteContentAsync(string id, ThingContent thing, bool created, CancellationToken cancellationToken)
     {
@@ -269,7 +270,12 @@ public sealed class FoundItems(
         {
             if (await content.ReadAsync(id, Artifacts.Thing, cancellationToken) is { } stored)
             {
-                if (thing.Made || JsonSerializer.Deserialize<ThingContent>(stored, SquirrelJson.Options) is not { Made: true })
+                if (JsonSerializer.Deserialize<ThingContent>(stored, SquirrelJson.Options) is not { Made: true })
+                {
+                    return await RanWithMadeTextAsync(id, cancellationToken) ? ContentWrite.Upgraded : ContentWrite.None;
+                }
+
+                if (thing.Made)
                 {
                     return ContentWrite.None;
                 }
@@ -288,6 +294,10 @@ public sealed class FoundItems(
 
         return await content.SaveAsync(id, Artifacts.Thing, JsonSerializer.Serialize(thing, SquirrelJson.Options), cancellationToken) ? write : ContentWrite.None;
     }
+
+    private async Task<bool> RanWithMadeTextAsync(string id, CancellationToken cancellationToken) =>
+        (await steps.LatestStepsAsync([id], PipelineSteps.Extract, cancellationToken)).GetValueOrDefault(id)?.Result is { ValueKind: JsonValueKind.Object } result
+        && result.TryGetProperty("made", out var made) && made.ValueKind == JsonValueKind.True;
 
     private static ThingContent? ContentOf(StoredThing thing, ThingKind kind, Address address)
     {

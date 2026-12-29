@@ -646,6 +646,21 @@ public abstract class CaptureStoreContract
         Assert.Equal(["old"], await AllIds(store, Scope(OwnerA, includeUnowned: true), All()));
     }
 
+    [Fact]
+    public async Task Existing_ids_are_the_asked_ids_that_have_an_item_in_the_scope()
+    {
+        var store = await EmptyStoreAsync();
+        await store.CreateIfAbsentAsync(Item("a", Day(1), owner: OwnerA), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("b", Day(2), owner: OwnerB), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("old", Day(3)), CancellationToken.None);
+        await store.CreateIfAbsentAsync(Item("not-asked", Day(4), owner: OwnerA), CancellationToken.None);
+        string[] ids = ["a", "b", "old", "gone"];
+
+        Assert.Equal(["a"], (await store.ExistingIdsAsync(Scope(OwnerA), ids, CancellationToken.None)).Order());
+        Assert.Equal(["a", "old"], (await store.ExistingIdsAsync(Scope(OwnerA, includeUnowned: true), ids, CancellationToken.None)).Order());
+        Assert.Empty(await store.ExistingIdsAsync(Scope(OwnerA), [], CancellationToken.None));
+    }
+
     /// <summary>Contract v8 (D100 groundwork): CreateIfAbsent of an existing id reports the existing owner, so the host can answer 409 id-taken.</summary>
     [Fact]
     public async Task Create_with_an_existing_id_of_another_owner_returns_the_existing_owner()

@@ -132,6 +132,20 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         Assert.Equal("null", Raw(item, "thing"));
     }
 
+    [Fact]
+    public async Task A_found_entry_of_an_earlier_release_joins_its_tool_to_the_item()
+    {
+        var reel = await Reel();
+        var found = await FoundItem();
+        await Mention(reel, found);
+        await Repos(reel, """[{"name":"CLI","status":"confirmed","url":"https://github.com/octo/cli","title":"octo/cli"}]""");
+        await Step(reel, PipelineSteps.Found, new { found = new[] { new { url = "https://github.com/octo/cli", itemId = found, tool = "CLI", created = true } } });
+
+        Assert.Equal(found, (await Get(reel)).GetProperty("things")[0].GetProperty("itemId").GetString());
+        Assert.Equal(found, (await Listed(reel)).GetProperty("things")[0].GetProperty("itemId").GetString());
+        Assert.Equal("""{"kind":"tool","label":"Tools","name":"CLI","maker":null,"details":{}}""", Raw(await Get(found), "thing"));
+    }
+
     private Task<JsonElement> Get(string id) => Send(HttpMethod.Get, "/api/captures/" + id);
 
     private async Task<JsonElement> Listed(string id) =>

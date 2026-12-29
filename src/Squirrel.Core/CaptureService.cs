@@ -188,17 +188,17 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
     {
         var ids = items.Where(i => i.SourceType is SourceTypes.Instagram or SourceTypes.YouTube).Select(i => i.Id).ToList();
         var posts = await PostFindsAsync(ids, cancellationToken);
-        var exists = new Dictionary<string, bool>(StringComparer.Ordinal);
-        var result = new List<CaptureListItem>(items.Count);
-        foreach (var item in items)
-        {
-            result.Add(posts.TryGetValue(item.Id, out var post) ? item with { Things = await ThingsOfAsync(scope, post, exists, cancellationToken) } : item);
-        }
-
-        return result;
+        var existing = await FoundItemsThereAsync(scope, posts.Values, cancellationToken);
+        return items.Select(item => posts.TryGetValue(item.Id, out var post) ? item with { Things = ThingsOf(post, existing) } : item).ToList();
     }
 
-    private async Task<IReadOnlyList<ThingInfo>?> ThingsOfAsync(OwnerScope scope, PostFinds post, Dictionary<string, bool> exists, CancellationToken cancellationToken)
+    private async Task<IReadOnlySet<string>> FoundItemsThereAsync(OwnerScope scope, IEnumerable<PostFinds> posts, CancellationToken cancellationToken)
+    {
+        var ids = posts.SelectMany(p => p.Found).Select(f => f.ItemId).Distinct(StringComparer.Ordinal).ToList();
+        return ids.Count == 0 ? new HashSet<string>() : await store.ExistingIdsAsync(scope, ids, cancellationToken);
+    }
+
+    private IReadOnlyList<ThingInfo>? ThingsOf(PostFinds post, IReadOnlySet<string> existing)
     {
         var things = new List<ThingInfo>();
         foreach (var thing in post.Things)
@@ -209,14 +209,9 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             }
 
             var itemId = post.Found.FirstOrDefault(f => thing.Is(f.Kind, f.Name, f.Maker))?.ItemId;
-            if (itemId is not null)
+            if (itemId is not null && !existing.Contains(itemId))
             {
-                if (!exists.TryGetValue(itemId, out var there))
-                {
-                    exists[itemId] = there = await store.GetAsync(scope, itemId, cancellationToken) is not null;
-                }
-
-                itemId = there ? itemId : null;
+                itemId = null;
             }
 
             things.Add(new ThingInfo(thing.Kind, label, thing.Name, thing.Maker, thing.Said, thing.Rating, thing.Seen, thing.Status, thing.Url,
@@ -418,7 +413,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var tools = steps is null ? null : ToolsOf(latest.FirstOrDefault(x => x.Step == PipelineSteps.Repos));
         var things = (await PostFindsAsync(item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube ? [id] : [], cancellationToken))
             .GetValueOrDefault(id) is { } post
-            ? await ThingsOfAsync(scope, post, new(StringComparer.Ordinal), cancellationToken)
+            ? ThingsOf(post, await FoundItemsThereAsync(scope, [post], cancellationToken))
             : null;
         var learned = await LearningsOfAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Learnings), cancellationToken);
         var creator = knowledge is null ? null : await knowledge.GetCreatorAsync(scope, id, cancellationToken);

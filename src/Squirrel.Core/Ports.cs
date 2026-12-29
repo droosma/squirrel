@@ -37,6 +37,21 @@ public interface ICaptureStore
     /// <summary>The item, or null when no item has this id or the item is not in <paramref name="scope"/>.</summary>
     Task<CaptureItem?> GetAsync(OwnerScope scope, string id, CancellationToken cancellationToken);
 
+    /// <summary>The ids of <paramref name="ids"/> that have an item in <paramref name="scope"/>.</summary>
+    async Task<IReadOnlySet<string>> ExistingIdsAsync(OwnerScope scope, IReadOnlyCollection<string> ids, CancellationToken cancellationToken)
+    {
+        var existing = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            if (await GetAsync(scope, id, cancellationToken) is not null)
+            {
+                existing.Add(id);
+            }
+        }
+
+        return existing;
+    }
+
     /// <summary>
     /// Like <see cref="UpdateAsync"/>, but stores the pipeline fields of the result (status, summary, steps). Other fields stay as stored.
     /// Returns null when no item has this id: a deleted item is never created again. Worker path: unscoped.
