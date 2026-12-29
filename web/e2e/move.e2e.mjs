@@ -144,9 +144,10 @@ test('an admin makes the file, waits for it and downloads it; then the form is b
 
 test('a server that is away for 20 seconds while the file is made is no error', async () => {
   await openSettings();
+  await p.speedUp(10);
   await makeExport();
   await says(result, 'Making the file');
-  mock.state.awayUntil = Date.now() + 20_000;
+  mock.state.awayUntil = Date.now() + 2000;
   await p.evaluate(`new Promise((resolve) => setTimeout(resolve, 10000))`);
   assert.match(await text('export-result'), /Making the file/);
   await ready();
@@ -236,8 +237,9 @@ test('a good import shows the upload, goes through the restart and ends at the s
   // A reload while it runs.
   await p.goto(`${base}/setup`);
   await on('moving');
-  mock.state.awayUntil = Date.now() + 20_000;
-  mock.state.setup.imports.endsAt = Date.now() + 5000;
+  await p.speedUp(10);
+  mock.state.awayUntil = Date.now() + 2000;
+  mock.state.setup.imports.endsAt = Date.now() + 500;
   await p.evaluate(`new Promise((resolve) => setTimeout(resolve, 10000))`);
   assert.equal(await p.evaluate(`document.querySelector('[data-step="moving"]').hidden`), false);
   await moved();

@@ -137,15 +137,16 @@ test('keyboard only: the button asks first; Cancel and Escape send nothing and g
 });
 
 test('the server is away for 20 seconds: "Updating..." stays, then the result shows and the page loads again', async () => {
-  Object.assign(mock.state, { updateMs: 21000, updateDelayMs: 500, updateAwayMs: 20000 });
+  Object.assign(mock.state, { updateMs: 4600, updateDelayMs: 500, updateAwayMs: 4000 });
   await open();
   await says('Version 0.24.0 is ready');
+  await p.speedUp(5);
   await p.evaluate(`(() => { window.seen = new Set(); new MutationObserver(() => window.seen.add(document.querySelector('main').innerText)).observe(document.querySelector('main'), { subtree: true, childList: true, characterData: true, attributes: true }); })()`);
   await openDialog();
   await confirm();
   await says('Updating\u2026');
   await look('updating');
-  await new Promise((resolve) => { setTimeout(resolve, 12000); });
+  await new Promise((resolve) => { setTimeout(resolve, 2400); });
   assert.equal(await state(), 'Updating\u2026');
   assert.equal(await visible('banner'), false);
   await says('Updated to 0.24.0', 30000);
@@ -230,7 +231,7 @@ test('after 5 minutes without an answer the page stops asking and says so', asyn
   await open();
   await says('Version 0.24.0 is ready');
   // The clock and the waits of the page run 100 times as fast: 5 minutes of asking take 3 seconds.
-  await p.evaluate(`(() => { const real = Date.now.bind(Date), later = window.setTimeout.bind(window), from = real(); Date.now = () => from + (real() - from) * 100; window.setTimeout = (run, ms) => later(run, ms / 100); })()`);
+  await p.speedUp(100);
   await openDialog();
   await confirm();
   await says('The server has not answered for 5 minutes. Load this page again later.', 60000);
