@@ -169,7 +169,7 @@ A new version reaches the older links by itself. No tap is needed. One backfill 
 | `extracts.<kind>` | `newest 200` for a new kind | The newest 200 links of each owner get the kind, also when the kind is new |
 | `follow`, `confirm`, `found`, the topic digest | No prompt file | Nothing by itself. A run from an earlier step runs them again |
 
-The backfill goes from the newest link to the oldest. It runs at most `Knowledge:BackfillPerDay` links each UTC day (default 50, one limit for all steps), and only while no new link waits. A usage limit makes it wait until the time that Claude names, and a login failure until Claude works again; the links keep their status. Settings shows how many links are left. What the user decided stays: tags, ticks, splits, deleted items and own notes. The full rules are in [pipeline-contract.md](pipeline-contract.md#backfill).
+The backfill goes from the newest link to the oldest. It runs at most `Knowledge:BackfillPerDay` links each UTC day (default 50, one limit for all steps), and only while no new link waits. A usage limit makes it wait until the time that Claude names, and a login failure until Claude works again, at most one day; the links keep their status. Settings shows how many links are left. What the user decided stays: tags, ticks, splits, deleted items and own notes. The full rules are in [pipeline-contract.md](pipeline-contract.md#backfill).
 
 ### Release it
 

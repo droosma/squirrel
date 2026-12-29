@@ -78,7 +78,7 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
             INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client, summary)
             SELECT id, 2, 'https://example.com/' || id, 'web', status, now(), now(), 'pwa/1', summary
             FROM (VALUES ('ran-before', 'blocked-quota', 's'), ('old', 'blocked-auth', 's'), ('new', 'blocked-quota', 's'),
-                ('new-again', 'blocked-quota', 's'), ('no-summary', 'blocked-quota', NULL), ('fine', 'summarised', 's')) AS i (id, status, summary);
+                ('new-again', 'blocked-quota', 's'), ('no-summary', 'blocked-quota', NULL), ('fine', 'summarised', 's'), ('read', 'summarised', 's')) AS i (id, status, summary);
             INSERT INTO capture_steps (item_id, run_id, step, handler, version, status, started_at, finished_at)
             SELECT item, run, step, 'h', '1', status, now() - age::interval, now() - age::interval
             FROM (VALUES
@@ -89,17 +89,20 @@ public class PostgresCaptureStoreTests(PostgresDatabase database) : CaptureStore
                 ('new-again', 'r1', 'summarise', 'done', '3 days'), ('new-again', 'r2', 'distil', 'blocked-quota', '3 days'),
                 ('new-again', 'r3', 'follow', 'done', '1 hour'), ('new-again', 'r3', 'distil', 'blocked-quota', '1 hour'),
                 ('no-summary', 'r1', 'summarise', 'blocked-quota', '9 days'),
-                ('fine', 'r1', 'summarise', 'done', '9 days')) AS s (item, run, step, status, age);
-            INSERT INTO queue_jobs (item_id, reason, lane, attempts)
-            VALUES ('ran-before', 'reprocess', 'knowledge', 0), ('new', 'reprocess', 'knowledge', 0), ('ran-before', 'captured', NULL, 0);
+                ('fine', 'r1', 'summarise', 'done', '9 days'),
+                ('read', 'r1', 'distil', 'done', '9 days')) AS s (item, run, step, status, age);
+            INSERT INTO queue_jobs (item_id, reason, lane, from_step, attempts)
+            VALUES ('ran-before', 'reprocess', 'knowledge', 'distil', 0), ('new', 'reprocess', 'knowledge', 'distil', 0),
+                ('ran-before', 'captured', NULL, NULL, 0), ('read', 'reprocess', 'knowledge', 'learnings', 0),
+                ('fine', 'reprocess', 'knowledge', 'distil', 0);
             """);
 
         await db.Database.MigrateAsync();
 
         Assert.Equal(
-            ["fine=summarised", "new-again=blocked-quota", "new=blocked-quota", "no-summary=blocked-quota", "old=summarised", "ran-before=summarised"],
+            ["fine=summarised", "new-again=blocked-quota", "new=blocked-quota", "no-summary=blocked-quota", "old=summarised", "ran-before=summarised", "read=summarised"],
             (await db.Database.SqlQuery<string>($"SELECT id || '=' || status AS \"Value\" FROM captures").ToListAsync()).Order(StringComparer.Ordinal));
-        Assert.Equal(["new:reprocess", "ran-before:captured"],
+        Assert.Equal(["fine:reprocess", "new:reprocess", "ran-before:captured", "read:backfill"],
             (await db.Database.SqlQuery<string>($"SELECT item_id || ':' || reason AS \"Value\" FROM queue_jobs").ToListAsync()).Order(StringComparer.Ordinal));
     }
 

@@ -113,6 +113,11 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         {
             logger.LogInformation("{ItemId}: the backfill waits for Claude; job {JobId} completed without a run.", item.Id, job.Id);
             backfill.Forget(item.Id);
+            if (item.Status == CaptureStatus.Processing)
+            {
+                await store.UpdatePipelineAsync(item.Id, i => i.Status == CaptureStatus.Processing ? i with { Status = CaptureStatus.Summarised, Progress = null } : i, cancellationToken);
+            }
+
             await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
             return;
         }

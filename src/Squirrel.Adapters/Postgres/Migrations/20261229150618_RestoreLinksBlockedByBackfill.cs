@@ -8,7 +8,9 @@ namespace Squirrel.Adapters.Postgres.Migrations
     public partial class RestoreLinksBlockedByBackfill : Migration
     {
         /// <inheritdoc />
-        protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.Sql("""
             WITH knowledge (step) AS (
                 VALUES ('follow'), ('distil'), ('things'), ('repos'), ('confirm'), ('articles'), ('found'), ('learnings'), ('extracts')),
             blocked AS (
@@ -40,6 +42,21 @@ namespace Squirrel.Adapters.Postgres.Migrations
             DELETE FROM queue_jobs q USING restored r
             WHERE q.item_id = r.id AND q.reason = 'reprocess' AND q.lane = 'knowledge' AND q.kind IS NULL AND q.poisoned_at IS NULL;
             """);
+
+            migrationBuilder.Sql("""
+            UPDATE queue_jobs q SET reason = 'backfill' FROM captures c
+            WHERE c.id = q.item_id AND c.status IN ('summarised', 'processed') AND c.summary IS NOT NULL
+                AND q.reason = 'reprocess' AND q.lane = 'knowledge' AND q.kind IS NULL AND q.poisoned_at IS NULL
+                AND q.from_step IN ('distil', 'things', 'learnings', 'extracts')
+                AND EXISTS (
+                    SELECT 1 FROM capture_steps earlier
+                    WHERE earlier.item_id = c.id AND earlier.status = 'done'
+                        AND earlier.step IN ('follow', 'distil', 'things', 'repos', 'confirm', 'articles', 'found', 'learnings', 'extracts')
+                        AND NOT EXISTS (
+                            SELECT 1 FROM capture_steps other
+                            WHERE other.item_id = c.id AND other.run_id IS NOT DISTINCT FROM earlier.run_id AND other.status <> 'done'));
+            """);
+        }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
