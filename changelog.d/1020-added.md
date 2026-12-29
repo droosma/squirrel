@@ -1,1 +1,0 @@
-- A release now carries the client id of Squirrel's Microsoft app for OneDrive, so a server needs no setting for it. A server with its own app sets `SQUIRREL_ONEDRIVE_CLIENT_ID`; updates, later runs of the installer, and an export with its import keep that id. (#1020)

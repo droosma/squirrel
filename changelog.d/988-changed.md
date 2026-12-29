@@ -1,1 +1,0 @@
-- The list of everything you have learned also says from how many links the learnings come, for example "9 learnings from 4 links". (#988)

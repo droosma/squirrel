@@ -1,1 +1,0 @@
-- Vault sync makes no second note, and does not write a deleted note again, when you rename, move, delete or edit a note that OneDrive did not confirm yet, or when a link that was deleted comes back. One case stays: a new note that you delete before Squirrel saw it in OneDrive is written again. (#1099)

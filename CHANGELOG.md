@@ -11,6 +11,47 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.27.0] - 2026-12-29
+
+Your links and learnings as notes in Obsidian through your OneDrive, sign in with GitHub or Microsoft, and a short Settings page.
+
+### Added
+
+- On your own server, `squirrel-try` runs one step (summary, distil, articles or learnings) on your saved links and shows the result, without changing anything. You can try a changed prompt file and compare several runs, or a new run with what is stored. (#1006)
+- `squirrel-try --cases` scores the extraction on a set of links with known answers and compares the score with the last one, so you can see if a change made it better or worse. (#1007)
+- The page of a link now shows the facts and numbers of an article, video, podcast or paper under "Facts and numbers". Older links get them a few a day. (#1008)
+- With a connected OneDrive, Squirrel writes your links, learnings, topics, people and names as notes for Obsidian, and keeps them up to date within a few minutes. What you write below the line in a note stays. (#1017)
+- Settings has a card "Obsidian in OneDrive" for every user: connect with a code, see how many notes are written, write now, and disconnect. A user without the admin role gets the Settings link when the server has OneDrive. (#1019)
+- A release now carries the client id of Squirrel's Microsoft app for OneDrive, so a server needs no setting for it. A server with its own app sets `SQUIRREL_ONEDRIVE_CLIENT_ID`; updates, later runs of the installer, and an export with its import keep that id. (#1020)
+- A self-hosted server now has the API to sign in with a second account: add a Microsoft or GitHub login to your user, remove one, or merge the user of another account of yours into your own. The app has no page for it yet. (#1034)
+- A Microsoft app for personal accounts only now works for sign-in: choose **Only personal accounts** under the Microsoft client id on the Settings or setup page, or set `Auth__Microsoft__Accounts=personal`. A server without the setting signs in as before. (#1035)
+- Settings has **How you sign in** for each user: add Microsoft or GitHub, bring the links of a second account together with yours, and remove a login. So you can move from one to the other yourself. Each user now has the Settings link, and the page for an account without access tells how to add it. (#1036)
+- `squirrel-try extracts.<name>` tries a kind of information with its own prompt file on saved links, and `squirrel-try --cases` scores it when a case lists the expected entries. (#1043)
+- Links that you saved before now get new versions of what Squirrel takes from them by themselves, at most 50 a day and after new links. Settings shows how many are left. (#1064)
+- Under "Is this the same?" a learning now says what differs between the two, next to "Squirrel is not sure." Questions that were asked before this release have no such sentence. (#989)
+
+### Changed
+
+- Squirrel finds the repository of each tool in a reel or video more often, also when the project has another name than in the post: it now compares what the post says with the README of each candidate. Older reels and videos are read again by themselves. Every older link with knowledge, articles included, is also distilled again; this uses Claude calls and the daily backfill limit also for links that get nothing new from this change. On your own server, `squirrel-try things` shows the result for a saved link. A post with several tools makes more requests to GitHub, so it can take a few minutes; a `GitHub:Token` avoids the wait.
+- Settings is now in the menu of your account, at the top right. The number of open access requests shows on your avatar. (#1104)
+- Settings is a short list now: you see the state of everything at a glance, and open only what you need. Save checks a value before it saves it. (#1105)
+- Add Microsoft or GitHub as a way to sign in, in three steps in one place: the row Sign-in in Settings. An admin changes or turns off an app with Change app there; the form with the ids and secrets of both providers is gone. (#1106)
+- The cards on the page of a link now say who a link is from and when you saved it, and the card of an article that a reel is about says on how many facts Squirrel confirmed it. (#987)
+- The list of everything you have learned also says from how many links the learnings come, for example "9 learnings from 4 links". (#988)
+
+### Fixed
+
+- A learning that you ticked stays when Squirrel reads its links again and gets other learnings from them. It then says "No link says this any more". (#1009)
+- On your own server, the owner of the server stays the same person after two users are merged or a login is removed, also for the older links without an owner and for the background jobs. An admin who adds a GitHub user that is already there no longer makes a second, empty user. (#1049)
+- When you merge two users with one OneDrive, Squirrel keeps their notes. It no longer writes a second note with ` (2)` next to the old files, and your text below the line stays. If only the other user had OneDrive connected, you now have that connection. (#1068)
+- Squirrel now holds its account rules when two things happen at the same moment. A user who is blocked or deleted can no longer merge or be merged. An access request that an admin accepts while you add that account as a login stays, and you get an offer to merge. A request for access can no longer make a second user for an account that is already your login. A delete of a user now waits for the running requests of that user and never runs beside a merge, so it can take longer. (#1085)
+- Vault sync makes no second note, and does not write a deleted note again, when you rename, move, delete or edit a note that OneDrive did not confirm yet, or when a link that was deleted comes back. One case stays: a new note that you delete before Squirrel saw it in OneDrive is written again. (#1099)
+
+### Security
+
+- **Add Microsoft** and **Add GitHub** now ask the provider to let you choose the account, so that an account that the browser is still signed in to is not added by itself. (#1038)
+- Adding a login, bringing two users together and removing a login now ask you to sign in again when your last sign-in is more than 10 minutes old. GitHub can sign you in again without a password. (#1102)
+
 ## [0.26.0] - 2026-12-28
 
 Every link now shows what you can learn from it, and links that say the same are behind one learning. The nginx address is set in the browser.

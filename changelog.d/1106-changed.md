@@ -1,1 +1,0 @@
-- Add Microsoft or GitHub as a way to sign in, in three steps in one place: the row Sign-in in Settings. An admin changes or turns off an app with Change app there; the form with the ids and secrets of both providers is gone. (#1106)

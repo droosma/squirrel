@@ -1,1 +1,0 @@
-- When you merge two users with one OneDrive, Squirrel keeps their notes. It no longer writes a second note with ` (2)` next to the old files, and your text below the line stays. If only the other user had OneDrive connected, you now have that connection. (#1068)

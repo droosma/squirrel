@@ -1,1 +1,0 @@
-- Under "Is this the same?" a learning now says what differs between the two, next to "Squirrel is not sure." Questions that were asked before this release have no such sentence. (#989)

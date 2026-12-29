@@ -1,1 +1,0 @@
-- `squirrel-try --cases` scores the extraction on a set of links with known answers and compares the score with the last one, so you can see if a change made it better or worse. (#1007)
