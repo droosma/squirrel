@@ -211,6 +211,28 @@ public sealed class SettingsTests : IDisposable
         Assert.Equal([true, true, false, true], await IsSet());
     }
 
+    [Theory]
+    [InlineData(MediaState.Off, 0, false)]
+    [InlineData(MediaState.Ready, 0, true)]
+    [InlineData(MediaState.Downloading, 0, true)]
+    [InlineData(MediaState.Failed, 0, true)]
+    [InlineData(MediaState.Ready, 3, null)]
+    public async Task A_server_media_switch_says_what_a_fresh_worker_runs_with(MediaState state, int ageMinutes, bool? effective)
+    {
+        var (host, client) = Start();
+        await host.Services.GetRequiredService<IHeartbeatStore>().BeatAsync(WorkerHeartbeat.Pipeline,
+            new Heartbeat(DateTimeOffset.UtcNow.AddMinutes(-ageMinutes), new MediaStatus(state)), CancellationToken.None);
+
+        async Task<JsonElement> Media() =>
+            Json((await Send(client, "GET", "/api/settings", Admin)).Body).GetProperty("settings").GetProperty("media.enabled");
+
+        var server = await Media();
+        Assert.Equal(effective, server.TryGetProperty("effective", out var on) ? on.GetBoolean() : null);
+
+        Assert.Equal(HttpStatusCode.Accepted, (await Put(client, """{"settings":{"media.enabled":false}}""")).Status);
+        Assert.False((await Media()).TryGetProperty("effective", out _));
+    }
+
     [Fact]
     public async Task A_stored_screen_setting_is_a_boolean()
     {

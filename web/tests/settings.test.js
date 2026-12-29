@@ -202,12 +202,15 @@ test('each row says its state, and marks what needs the user', () => {
     [mediaState(stored({ value: true })), { text: 'On' }],
     [mediaState(stored({ value: false })), { text: 'Off' }],
     [mediaState(server({ isSet: false })), { text: 'Off' }],
-    [mediaState(server()), { text: 'Set on the server' }],
+    [mediaState(server({ effective: true })), { text: 'On' }],
+    [mediaState(server({ effective: false })), { text: 'Off' }],
+    [mediaState(server({ isSet: false, effective: true })), { text: 'On' }],
+    [mediaState(server()), { text: 'Not known' }],
     [mediaState(server({ isSet: null })), { text: 'Not known' }],
-    [exportState('none'), { text: 'No file' }],
-    [exportState('running'), { text: 'Making the file' }],
-    [exportState('ready'), marked('File is ready')],
-    [exportState('failed'), marked('File not made')],
+    [exportState('none'), { text: '' }],
+    [exportState('running'), { text: '' }],
+    [exportState('ready'), marked('File ready')],
+    [exportState('failed'), { text: '' }],
   ]) assert.deepEqual(actual, expected);
 });
 

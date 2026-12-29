@@ -68,8 +68,8 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
         var stored = await ReadStoredAsync(ct);
         // What the worker says of its server files. A stale beat says nothing: the files can have changed since.
         var beat = await heartbeats.LastBeatAsync(WorkerHeartbeat.Pipeline, ct);
-        var worker = beat is not null && time.GetUtcNow() - beat.At <= WorkerHeartbeat.MaxAge ? beat.Server : null;
-        return Definitions.Keys.ToDictionary(name => name, name => (object)View(name, stored, worker));
+        var fresh = beat is not null && time.GetUtcNow() - beat.At <= WorkerHeartbeat.MaxAge ? beat : null;
+        return Definitions.Keys.ToDictionary(name => name, name => (object)View(name, stored, fresh));
     }
 
     /// <summary>The public address that counts: the stored one, else the server value.</summary>
@@ -366,8 +366,9 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
     }
 
     private Dictionary<string, object?> View(string name, IReadOnlyDictionary<string, (StoredSetting Setting, string Value)> stored,
-        ServerSettings? worker)
+        Heartbeat? beat)
     {
+        var worker = beat?.Server;
         var secret = Definitions[name].Secret;
         var isStored = stored.TryGetValue(name, out var kept) && name != SettingsCatalogue.ProxyAddress;
         var fromWorker = !isStored && WorkerSettings.Contains(name);
@@ -387,6 +388,11 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
         if (!secret && !string.IsNullOrEmpty(value))
         {
             view["value"] = Booleans.Contains(name) ? value == "true" : value;
+        }
+
+        if (!isStored && name == MediaEnabled && beat?.Media is { } media)
+        {
+            view["effective"] = media.State != MediaState.Off;
         }
 
         if (isStored)

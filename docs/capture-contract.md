@@ -1,10 +1,14 @@
-# Capture contract v35
+# Capture contract v36
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v36
+
+v36 adds the field `effective` to `media.enabled` in `GET /api/settings`: whether media is on when the server value counts ("GET /api/settings"). It is additive: no field or route of v35 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47).
 
 ## What is new in v35
 
@@ -1734,6 +1738,7 @@ The answer holds every name of the table except `instanceOwner`, and `Cache-Cont
 | `source` | `stored`: a stored value counts. `server`: no stored value counts, so the server value does. |
 | `isSet` | Whether there is a value. With `server`, the web host cannot read the files of the worker, so for `claude.token`, `media.enabled`, `speech.endpoint` and `speech.key` it is what the worker reports with its heartbeat (docs/pipeline-contract.md "Worker heartbeat"): `true`, `false`, or `null` (unknown) when there is no heartbeat of at most 2 minutes old, or it does not say. The heartbeat does not say `media.screen`, so with `server` it is always `null`. |
 | `value` | Only for a name that is not secret, when `isSet` is true: a string, or a boolean for `media.enabled` and `media.screen`. Absent when the worker reports `isSet`: it never sends a value. |
+| `effective` **(v36)** | Only for `media.enabled` with `source` `server`: `true` when the worker runs with media on (also while its speech model is not there yet), `false` when it runs with media off. It is the media state of the heartbeat (docs/pipeline-contract.md "Worker heartbeat"). Absent when there is no heartbeat of at most 2 minutes old, or it has no media state. The value is not a secret; a secret never has this field. |
 | `last4` | Only for a stored secret of at least 12 characters: its last 4 characters. |
 | `updatedAt` | Only with `stored`: when the value was saved, in the timestamp format of `capturedAt`. |
 
