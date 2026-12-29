@@ -30,10 +30,7 @@ public sealed partial class InstagramCaptionExtract(ExtractOptions options) : IH
     public Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var page = context.Page ?? throw new InvalidOperationException("The extract step needs a fetched page.");
-        var metadata = PageMetadata.Read(new HtmlParser().ParseDocument(page.Html), page.FinalUrl);
-
-        var (account, caption) = Parse(metadata);
-        caption = ReadabilityExtract.CleanText(caption);
+        var (account, caption) = Read(page);
         var kind = InstagramReel.Url(page) is null ? "post" : "reel";
         var result = new JsonObject { ["author"] = account, ["type"] = kind, ["textLength"] = caption.Length };
 
@@ -60,6 +57,12 @@ public sealed partial class InstagramCaptionExtract(ExtractOptions options) : IH
         result["contentRef"] = Artifacts.Text;
         result["contentLength"] = text.Length;
         return Task.FromResult(StepOutcome.Done(result));
+    }
+
+    internal (string? Account, string Caption) Read(FetchedPage page)
+    {
+        var (account, caption) = Parse(PageMetadata.Read(new HtmlParser().ParseDocument(page.Html), page.FinalUrl));
+        return (account, ReadabilityExtract.CleanText(caption));
     }
 
     /// <summary>The account and caption: og:title, else og:description, else the plain description (JSON-LD) with the JSON-LD author.</summary>

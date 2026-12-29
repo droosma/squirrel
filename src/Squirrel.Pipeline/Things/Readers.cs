@@ -37,6 +37,8 @@ internal static class StoredText
     private const string Transcript = "\n\nTranscript:\n";
     private const string AuthorComments = "\n\nAuthor comments:\n";
 
+    public const string OnScreen = "\n\nOn the screen:\n";
+
     public static async Task<(string Caption, string Speech)> InstagramAsync(IContentStore content, string itemId, CancellationToken ct)
     {
         var text = await content.ReadAsync(itemId, Artifacts.Text, ct) ?? "";
@@ -45,11 +47,16 @@ internal static class StoredText
             text = text[..comments];
         }
 
+        if (text.IndexOf(OnScreen, StringComparison.Ordinal) is var screen and >= 0)
+        {
+            text = text[..(screen + 2)];
+        }
+
         var at = text.IndexOf(Transcript, StringComparison.Ordinal);
         var caption = at < 0 ? text : text[..at];
         if (caption.StartsWith("Instagram ", StringComparison.Ordinal) && caption.IndexOf("\n\n", StringComparison.Ordinal) is var first and >= 0)
         {
-            caption = caption[(first + 2)..];
+            caption = caption[(first + 2)..].TrimEnd('\n');
         }
 
         return (caption, at < 0 ? "" : text[(at + Transcript.Length)..]);

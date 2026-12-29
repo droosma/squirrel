@@ -52,6 +52,8 @@ public sealed class WorkerOptions
 public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IStepStore steps, PipelineRunner runner, WorkerOptions options, TimeProvider time, ILogger<JobProcessor> logger, IEnumerable<IKindJob>? kindJobs = null,
     IContentStore? content = null, IReadingQueueStore? readingQueue = null, IBackfillGate? backfill = null)
 {
+    private static string StatusBeforeBackfill(CaptureItem item) => item.Summary is null ? CaptureStatus.NeedsExtractor : CaptureStatus.Summarised;
+
     private static readonly HashSet<string> FinalStatuses =
         [CaptureStatus.Summarised, CaptureStatus.Processed, CaptureStatus.NeedsExtractor, CaptureStatus.Failed, CaptureStatus.BlockedAuth];
 
@@ -115,7 +117,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
             backfill.Forget(item.Id);
             if (item.Status == CaptureStatus.Processing)
             {
-                await store.UpdatePipelineAsync(item.Id, i => i.Status == CaptureStatus.Processing ? i with { Status = CaptureStatus.Summarised, Progress = null } : i, cancellationToken);
+                await store.UpdatePipelineAsync(item.Id, i => i.Status == CaptureStatus.Processing ? i with { Status = StatusBeforeBackfill(i), Progress = null } : i, cancellationToken);
             }
 
             await LeaseResultAsync(queue.CompleteAsync(job, cancellationToken), job, "complete");
@@ -141,7 +143,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         PipelineResult result;
         try
         {
-            var statusWhenBlocked = !backfilled ? null : item.Status == CaptureStatus.Processing ? CaptureStatus.Summarised : item.Status;
+            var statusWhenBlocked = !backfilled ? null : item.Status == CaptureStatus.Processing ? StatusBeforeBackfill(item) : item.Status;
             result = await runner.RunAsync(item, message.FromStep, run.Token, message.Lane, lease.ConfirmAsync, statusWhenBlocked);
         }
         catch (OperationCanceledException) when (run.IsCancellationRequested)

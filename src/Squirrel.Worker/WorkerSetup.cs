@@ -71,9 +71,17 @@ public static class WorkerSetup
         services.AddSingleton<IYtDlpRunner>(new YtDlpRunner(media.YtDlpPath));
         services.AddSingleton(new PublicAddressProxy(SafeConnect.For(fetch)));
         // Handlers are first-match: the reel comments handler goes in front of the reel extract handlers it wraps (the transcript when Media is on, else the caption).
-        services.AddSingleton<IHandler>(sp => new InstagramComments(
-            (IHandler?)sp.GetService<InstagramReelTranscript>() ?? sp.GetRequiredService<InstagramCaptionExtract>(),
-            sp.GetRequiredService<IYtDlpRunner>(), sp.GetRequiredService<PublicAddressProxy>()));
+        services.AddSingleton<IHandler>(sp =>
+        {
+            var inner = (IHandler?)sp.GetService<InstagramReelTranscript>() ?? sp.GetRequiredService<InstagramCaptionExtract>();
+            if (sp.GetService<ScreenReader>() is { } screen)
+            {
+                inner = new InstagramScreenText(inner, sp.GetRequiredService<InstagramCaptionExtract>(), screen,
+                    sp.GetRequiredService<PostMediaFolder>(), sp.GetRequiredService<IContentStore>());
+            }
+
+            return new InstagramComments(inner, sp.GetRequiredService<IYtDlpRunner>(), sp.GetRequiredService<PublicAddressProxy>());
+        });
         if (media.Enabled && !modelMissing)
         {
             services.AddSingleton<IHandler, YouTubeMetadata>();
@@ -166,7 +174,10 @@ public static class WorkerSetup
             services.AddSingleton(sp => new BackfillJob(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
                 sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<HandlerRegistry>(),
                 sp.GetRequiredService<PipelineRunner>(), sp.GetRequiredService<IReadOnlyDictionary<string, PromptFile>>(), Owner(sp), knowledgeOptions,
-                sp.GetRequiredService<BackfillBudget>(), sp.GetRequiredService<BackfillProgress>()));
+                sp.GetRequiredService<BackfillBudget>(), sp.GetRequiredService<BackfillProgress>())
+            {
+                ReadsScreen = sp.GetService<ScreenReader>() is not null,
+            });
             services.AddSingleton<IKindJob>(sp => new BackfillKindJob(JobKinds.LearningsBackfill, sp.GetRequiredService<BackfillJob>()));
             services.AddSingleton<IKindJob>(sp => new BackfillKindJob(JobKinds.DistilBackfill, sp.GetRequiredService<BackfillJob>()));
             services.AddHostedService<BackfillStarter>();

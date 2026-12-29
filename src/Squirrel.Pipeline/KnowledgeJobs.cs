@@ -343,23 +343,43 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
         return left > 0;
     }
 
+    public bool ReadsScreen { get; init; }
+
     /// <summary>Newest first: each item that needs a step, with its first such step.</summary>
     private async Task<List<(CaptureItem Item, string Step)>> FindAsync(CancellationToken cancellationToken)
     {
         var found = new List<(CaptureItem, string)>();
         var windows = Older.Where(o => o.Value != OlderItems.None)
             .ToDictionary(o => o.Key, o => new OlderWindow(o.Value, instanceOwner.Current));
-        if (windows.Count == 0)
+        if (windows.Count == 0 && !ReadsScreen)
         {
             return found;
         }
 
-        var query = new CaptureQuery([CaptureStatus.Summarised, CaptureStatus.Processed], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
+        string[] statuses = ReadsScreen
+            ? [CaptureStatus.Summarised, CaptureStatus.Processed, CaptureStatus.NeedsExtractor]
+            : [CaptureStatus.Summarised, CaptureStatus.Processed];
+        var query = new CaptureQuery(statuses, [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
         do
         {
             var page = await captures.ListAsync(query, cancellationToken);
             var wanted = new List<(CaptureItem Item, List<PlannedStep> Steps)>();
-            foreach (var listed in page.Items.Where(i => i.Summary is not null))
+            var unread = page.Items.Where(i => i.Status == CaptureStatus.NeedsExtractor && i.SourceType == SourceTypes.Instagram).ToList();
+            var extracted = await steps.LatestStepsAsync(unread.Select(i => i.Id).ToList(), PipelineSteps.Extract, cancellationToken);
+            foreach (var listed in unread)
+            {
+                if (extracted.GetValueOrDefault(listed.Id) is { } last && !TriedScreen(last)
+                    && await captures.GetAsync(listed.Id, cancellationToken) is { } item)
+                {
+                    var step = last.Status == StepStatus.Done ? PipelineSteps.Summarise : PipelineSteps.Extract;
+                    if (await CanResumeAsync(item, step, cancellationToken))
+                    {
+                        found.Add((item, step));
+                    }
+                }
+            }
+
+            foreach (var listed in page.Items.Where(i => i.Status != CaptureStatus.NeedsExtractor && i.Summary is not null))
             {
                 // A list item has no owner, so the item is read.
                 if (await captures.GetAsync(listed.Id, cancellationToken) is not { } item)
@@ -403,6 +423,10 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
         while (query.ContinuationToken is not null);
         return found;
     }
+
+    private static bool TriedScreen(CaptureStep latest) =>
+        latest.Status == StepStatus.NeedsExtractor && latest.Result is { ValueKind: JsonValueKind.Object } result
+        && result.TryGetProperty(InstagramScreenText.Tried, out _);
 
     private async Task<bool> CanResumeAsync(CaptureItem item, string step, CancellationToken cancellationToken)
     {
