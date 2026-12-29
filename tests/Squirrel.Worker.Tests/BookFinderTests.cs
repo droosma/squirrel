@@ -25,8 +25,29 @@ internal static class Catalogue
         return new BookFinder(new CatalogueHttp(new HttpClient(http), options), options);
     }
 
+    /// <summary>Made answers: each search gives all these works; a work of <paramref name="missing"/> has no record.</summary>
+    public static StubHttp Made(MadeWork[] works, string? missing = null) => new(request =>
+    {
+        var url = Uri.UnescapeDataString(request.RequestUri!.PathAndQuery);
+        if (url.StartsWith("/search.json?q=key:", StringComparison.Ordinal))
+        {
+            var one = works.Single(w => url.Contains($"/works/{w.Id}&", StringComparison.Ordinal));
+            return Json(JsonSerializer.Serialize(new { docs = new[] { new { editions = new { docs = new[] { new { language = new[] { one.Language }, isbn = new[] { one.Isbn } } } } } } }));
+        }
+
+        if (url.StartsWith("/search.json", StringComparison.Ordinal))
+        {
+            return Json(JsonSerializer.Serialize(new { docs = works.Select(w => new { key = $"/works/{w.Id}", title = w.Title, author_name = w.Authors }) }));
+        }
+
+        return url == $"/works/{missing}.json" ? Json("{}", HttpStatusCode.NotFound)
+            : Json(url.Contains("/editions.json", StringComparison.Ordinal) ? """{"entries":[]}""" : """{"description":"About it."}""");
+    });
+
     public static ThingToFind Book(string name, string? maker, string? said = null) => new("book", name, maker, said, []);
 }
+
+internal sealed record MadeWork(string Id, string Title, string[] Authors, string Isbn = "9780000000001", string Language = "eng");
 
 public class BookFinderTests
 {
@@ -59,6 +80,7 @@ public class BookFinderTests
             if (book.Isbn is null)
             {
                 Assert.Equal((ToolStatus.None, false), (answer.Status, answer.Failed));
+                Assert.Equal(book.Author, Assert.Single(answer.Details!, d => d.Key == "author").Value);
                 Assert.StartsWith("https://www.goodreads.com/search?q=", finder.SearchAddress(thing));
                 Assert.Contains(Uri.EscapeDataString(book.Author), finder.SearchAddress(thing));
                 continue;
@@ -202,6 +224,79 @@ public class BookFinderTests
         var answer = (await FindAsync(http, Catalogue.Book("Hyperion", "Dan Simmons")))[0];
 
         Assert.Equal(ToolStatus.Confirmed, answer.Status);
+    }
+
+    [Fact]
+    public async Task A_series_before_a_colon_does_not_confirm_the_first_book_of_the_series()
+    {
+        MadeWork first = new("OL1W", "Red Rising", ["Pierce Brown"], "9780000000001");
+        MadeWork second = new("OL2W", "Golden Son", ["Pierce Brown"], "9780000000002");
+        var wanted = Catalogue.Book("Red Rising: Golden Son", "Pierce Brown");
+
+        var both = (await FindAsync(Catalogue.Made([first, second]), wanted))[0];
+        var only = (await FindAsync(Catalogue.Made([first]), wanted))[0];
+
+        Assert.Equal((ToolStatus.Confirmed, "Golden Son"), (both.Status, both.EntityName));
+        Assert.Null(only.Status);
+        Assert.Equal("Red Rising", Assert.Single(only.Candidates).Title);
+    }
+
+    [Theory]
+    [InlineData("Cien anos de soledad", "Gabriel Garcia Marquez", "Cien años de soledad", "Gabriel García Márquez")]
+    [InlineData("Snomannen", "Jo Nesbo", "Snømannen", "Jo Nesbø")]
+    [InlineData("War with the Newts", "K. Capek", "War with the Newts", "Karel Čapek")]
+    public async Task A_name_without_accents_finds_the_book(string title, string maker, string catalogueTitle, string author)
+    {
+        var answer = (await FindAsync(Catalogue.Made([new("OL1W", catalogueTitle, [author])]), Catalogue.Book(title, maker)))[0];
+
+        Assert.Equal(ToolStatus.Confirmed, answer.Status);
+    }
+
+    [Fact]
+    public async Task A_work_with_a_title_in_another_language_has_the_title_of_its_English_edition()
+    {
+        var answer = (await FindAsync(new StubHttp(Catalogue.OpenLibrary), Catalogue.Book("Homo Deus: A Brief History of Tomorrow", "Yuval Noah Harari")))[0];
+
+        Assert.Equal(("Homo Deus: A Brief History of Tomorrow", "Homo Deus: A Brief History of Tomorrow"), (answer.Title, answer.EntityName));
+        Assert.StartsWith("Homo Deus: A Brief History of Tomorrow by Yuval Noah Harari", answer.Text);
+    }
+
+    [Fact]
+    public async Task A_work_without_a_record_keeps_the_match_and_the_next_book_is_found()
+    {
+        MadeWork[] works = [new("OL1W", "Stale", ["Ann Writer"]), new("OL2W", "Fresh", ["Ann Writer"])];
+
+        var result = await Catalogue.Finder(Catalogue.Made(works, missing: "OL1W"))
+            .CandidatesAsync([Catalogue.Book("Stale", "Ann Writer"), Catalogue.Book("Fresh", "Ann Writer")], Ct);
+
+        Assert.All(result.Answers, a => Assert.Equal((ToolStatus.Confirmed, false), (a.Status, a.Failed)));
+        Assert.Equal("9780000000001", result.Answers[0].Details!["isbn"]);
+        Assert.DoesNotContain("About it.", result.Answers[0].Text);
+        Assert.Contains("About it.", result.Answers[1].Text);
+        Assert.Equal("openlibrary.org answered 404.", result.Error);
+    }
+
+    [Fact]
+    public async Task A_book_without_an_English_edition_keeps_the_ISBN_of_its_preferred_edition()
+    {
+        var answer = (await FindAsync(Catalogue.Made([new("OL1W", "De avonden", ["Gerard Reve"], "9789023400000", "dut")]),
+            Catalogue.Book("De avonden", "Gerard Reve")))[0];
+
+        Assert.Equal("https://www.goodreads.com/book/isbn/9789023400000", answer.Url);
+    }
+
+    [Fact]
+    public async Task A_work_of_many_authors_names_the_first_three_and_its_evidence_fits()
+    {
+        var authors = Enumerable.Range(1, 120).Select(i => $"Author Number {i}").ToArray();
+        MadeWork[] works = [new("OL1W", "Pinocchio " + new string('x', 1_200), authors)];
+
+        var confirmed = (await FindAsync(Catalogue.Made(works), Catalogue.Book(works[0].Title, "Author Number 1")))[0];
+        var offered = (await FindAsync(Catalogue.Made(works), Catalogue.Book(works[0].Title, null)))[0];
+
+        Assert.Equal("Author Number 1, Author Number 2, Author Number 3", confirmed.Details!["author"]);
+        Assert.DoesNotContain("Author Number 4", confirmed.Text);
+        Assert.True(Assert.Single(offered.Candidates).Evidence.Length <= ThingsStep.MaxEvidence);
     }
 
     [Fact]

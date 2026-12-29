@@ -916,283 +916,389 @@
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL17075811W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL17075811W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL17075811W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL17075811W",
     "editions": {
+     "numFound": 88,
+     "start": 0,
+     "numFoundExact": true,
      "docs": [
       {
+       "title": "Sapiens",
+       "subtitle": "A Brief History of Humankind",
+       "language": [
+        "eng"
+       ],
        "isbn": [
         "9780771038518",
         "0771038518"
-       ],
-       "language": [
-        "eng"
        ]
       }
-     ],
-     "numFound": 88,
-     "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL17075811W"
+     ]
+    }
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL1963268W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL1963268W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL1963268W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL1963268W",
     "editions": {
+     "numFound": 26,
+     "start": 0,
+     "numFoundExact": true,
      "docs": [
       {
+       "title": "Hyperion",
+       "language": [
+        "eng"
+       ],
        "isbn": [
         "9780553283686",
         "0553283685"
-       ],
-       "language": [
-        "eng"
        ]
       }
-     ],
-     "numFound": 26,
-     "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL1963268W"
+     ]
+    }
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL19742647W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL19742647W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL19742647W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL19742647W",
     "editions": {
+     "numFound": 5,
+     "start": 0,
+     "numFoundExact": true,
      "docs": [
       {
+       "title": "All These Worlds",
+       "language": [
+        "eng"
+       ],
        "isbn": [
         "9781668221617",
         "1668221616"
-       ],
-       "language": [
-        "eng"
        ]
       }
-     ],
-     "numFound": 5,
-     "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL19742647W"
+     ]
+    }
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL27814506W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL27814506W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL27814506W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL27814506W",
     "editions": {
+     "numFound": 6,
+     "start": 0,
+     "numFoundExact": true,
      "docs": [
       {
+       "title": "Infinity Gate",
+       "language": [
+        "eng"
+       ],
        "isbn": [
         "9780316504386",
         "0316504386"
-       ],
-       "language": [
-        "eng"
        ]
       }
-     ],
-     "numFound": 6,
-     "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL27814506W"
+     ]
+    }
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL28988W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL28988W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL28988W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL28988W",
     "editions": {
+     "numFound": 148,
+     "start": 0,
+     "numFoundExact": true,
      "docs": [
       {
+       "title": "Northern Lights",
+       "language": [
+        "eng"
+       ],
        "isbn": [
         "9780439950466",
         "0439950465"
-       ],
-       "language": [
-        "eng"
        ]
       }
-     ],
-     "numFound": 148,
-     "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL28988W"
+     ]
+    }
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL44660264W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL44660264W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL44660264W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL44660264W",
     "editions": {
+     "numFound": 4,
+     "start": 0,
+     "numFoundExact": true,
      "docs": [
       {
+       "title": "Operation Bounce House",
+       "language": [
+        "eng"
+       ],
        "isbn": [
         "9798217017270"
-       ],
-       "language": [
-        "eng"
        ]
       }
-     ],
-     "numFound": 4,
-     "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL44660264W"
+     ]
+    }
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL45607033W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL45607033W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL45607033W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL45607033W",
     "editions": {
+     "numFound": 1,
+     "start": 0,
+     "numFoundExact": true,
      "docs": [
       {
+       "title": "The Demon Star",
+       "language": [
+        "eng"
+       ],
        "isbn": [
         "9781836980254",
         "1836980256"
-       ],
-       "language": [
-        "eng"
        ]
       }
-     ],
-     "numFound": 1,
-     "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL45607033W"
+     ]
+    }
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL45858476W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL45858476W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL45858476W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL45858476W",
     "editions": {
+     "numFound": 1,
+     "start": 0,
+     "numFoundExact": true,
      "docs": [
       {
+       "title": "Victorious",
        "isbn": [
         "9781250192233",
         "1250192234"
        ]
       }
-     ],
-     "numFound": 1,
-     "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL45858476W"
+     ]
+    }
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL45893166W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL45893166W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL45893166W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL45893166W",
     "editions": {
+     "numFound": 2,
+     "start": 0,
+     "numFoundExact": true,
      "docs": [
       {
+       "title": "The Infinite State",
+       "language": [
+        "eng"
+       ],
        "isbn": [
         "9781399627764",
         "1399627767"
-       ],
-       "language": [
-        "eng"
        ]
       }
-     ],
-     "numFound": 2,
-     "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL45893166W"
+     ]
+    }
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL46030384W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL46030384W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL46030384W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL46030384W",
     "editions": {
+     "numFound": 1,
+     "start": 0,
+     "numFoundExact": true,
      "docs": [
       {
+       "title": "After The Fall",
        "isbn": [
         "9781250375650",
         "1250375657"
        ]
       }
-     ],
-     "numFound": 1,
-     "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL46030384W"
+     ]
+    }
    }
   ]
  },
- "/search.json?q=key%3A%2Fworks%2FOL495793W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+ "/search.json?q=key%3A%2Fworks%2FOL495793W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL495793W",
+  "offset": null,
   "docs": [
    {
+    "key": "/works/OL495793W",
     "editions": {
-     "docs": [
-      {
-       "language": [
-        "eng"
-       ]
-      }
-     ],
      "numFound": 71,
+     "start": 0,
      "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL495793W"
-   }
-  ]
- },
- "/search.json?q=key%3A%2Fworks%2FOL59800W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
-  "docs": [
-   {
-    "editions": {
      "docs": [
       {
+       "title": "Hyperion",
+       "subtitle": "a romance",
        "language": [
         "eng"
        ]
       }
-     ],
+     ]
+    }
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL59800W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL59800W",
+  "offset": null,
+  "docs": [
+   {
+    "key": "/works/OL59800W",
+    "editions": {
      "numFound": 92,
+     "start": 0,
      "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL59800W"
-   }
-  ]
- },
- "/search.json?q=key%3A%2Fworks%2FOL684115W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
-  "docs": [
-   {
-    "editions": {
      "docs": [
       {
+       "title": "The Left Hand of Darkness",
        "language": [
         "eng"
        ]
       }
-     ],
+     ]
+    }
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL684115W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL684115W",
+  "offset": null,
+  "docs": [
+   {
+    "key": "/works/OL684115W",
+    "editions": {
      "numFound": 22,
+     "start": 0,
      "numFoundExact": true,
-     "start": 0
-    },
-    "key": "/works/OL684115W"
+     "docs": [
+      {
+       "title": "Hyperion; or, The hermit in Greece.",
+       "language": [
+        "eng"
+       ]
+      }
+     ]
+    }
    }
   ]
  },
@@ -3709,6 +3815,272 @@
       "key": "/languages/ger"
      }
     ]
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL17641518W&lang=en&limit=1&fields=key,editions,editions.title,editions.subtitle,editions.isbn,editions.language": {
+  "numFound": 1,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 1,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "key:/works/OL17641518W",
+  "offset": null,
+  "docs": [
+   {
+    "key": "/works/OL17641518W",
+    "editions": {
+     "numFound": 39,
+     "start": 0,
+     "numFoundExact": true,
+     "docs": [
+      {
+       "title": "Homo Deus: A Brief History of Tomorrow",
+       "language": [
+        "eng"
+       ],
+       "isbn": [
+        "9780771038686",
+        "0771038682"
+       ]
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "/works/OL17641518W.json": {
+  "subjects": [
+   "Civilization, modern, 21st century",
+   "Science and civilization",
+   "Technology and civilization",
+   "Forecasting",
+   "Tecnología y civilización",
+   "Ciencia y civilización",
+   "En el futuro",
+   "Modern Civilization",
+   "The Future",
+   "Civilización moderna",
+   "Human beings",
+   "History",
+   "nyt:combined-print-and-e-book-nonfiction=2017-03-12",
+   "New York Times bestseller",
+   "New York Times reviewed",
+   "Inteligencia artificial",
+   "Biónica",
+   "Science",
+   "Social aspects",
+   "Technology",
+   "Civilisation",
+   "Sciences",
+   "Aspect social",
+   "Technologie",
+   "Futur",
+   "Modern History",
+   "Humanism",
+   "Civilization",
+   "Technological forecasting",
+   "Philosophical anthropology",
+   "Nature",
+   "Effect of human beings on",
+   "Future, The",
+   "Human beings -- History",
+   "History, Modern -- 21st century",
+   "Civilization, Modern -- 21st century",
+   "Civilization, Modern",
+   "History, Modern",
+   "Civilization, modern--21st century",
+   "Human activities--history",
+   "Civilization--history",
+   "Cb428 .h368513 2016",
+   "Cb428",
+   "909.83",
+   "Human Activities"
+  ],
+  "key": "/works/OL17641518W",
+  "title": "ההיסטוריה של המחר",
+  "authors": [
+   {
+    "author": {
+     "key": "/authors/OL3778242A"
+    },
+    "type": {
+     "key": "/type/author_role"
+    }
+   }
+  ],
+  "type": {
+   "key": "/type/work"
+  },
+  "covers": [
+   7914168,
+   8380801,
+   8595221,
+   8845972,
+   10357100,
+   10615204,
+   11075379,
+   10077475,
+   11412468,
+   12370424,
+   10551907,
+   12261605,
+   12554146
+  ],
+  "subject_times": [
+   "21st century"
+  ],
+  "links": [
+   {
+    "title": "New York Times review",
+    "url": "https://www.nytimes.com/2017/03/13/books/review/yuval-noah-harari-homo-deus.html",
+    "type": {
+     "key": "/type/link"
+    }
+   }
+  ],
+  "literary_forms": [
+   {
+    "key": "/tags/OL184T"
+   }
+  ],
+  "latest_revision": 29,
+  "revision": 29,
+  "created": {
+   "type": "/type/datetime",
+   "value": "2017-04-27T09:11:30.682973"
+  },
+  "last_modified": {
+   "type": "/type/datetime",
+   "value": "2026-11-22T09:32:35.346885"
+  }
+ },
+ "/search.json?q=homo%20deus%20a%20brief%20history%20of%20tomorrow%20yuval%20noah%20harari&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "numFound": 6,
+  "start": 0,
+  "numFoundExact": true,
+  "num_found": 6,
+  "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+  "q": "homo deus a brief history of tomorrow yuval noah harari",
+  "offset": null,
+  "docs": [
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "first_publish_year": 2015,
+    "key": "/works/OL17641518W",
+    "title": "ההיסטוריה של המחר",
+    "ratings_average": 4.3055553,
+    "ratings_count": 36,
+    "editions": {
+     "numFound": 39,
+     "start": 0,
+     "numFoundExact": true,
+     "docs": [
+      {
+       "title": "Homo Deus: A Brief History of Tomorrow"
+      }
+     ]
+    }
+   },
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "first_publish_year": 2017,
+    "key": "/works/OL26568922W",
+    "title": "Sapiens and Homo Deus : the e-Book Collection",
+    "ratings_average": 4.0,
+    "ratings_count": 1,
+    "editions": {
+     "numFound": 1,
+     "start": 0,
+     "numFoundExact": true,
+     "docs": [
+      {
+       "title": "Sapiens and Homo Deus : the e-Book Collection",
+       "subtitle": "A Brief History of Humankind and a Brief History of Tomorrow"
+      }
+     ]
+    }
+   },
+   {
+    "author_name": [
+     "Peter Cuomo"
+    ],
+    "first_publish_year": 2021,
+    "key": "/works/OL27900406W",
+    "title": "SUMMARY of Homo Deus : a Brief History of Tomorrow by Yuval Noah Harari",
+    "editions": {
+     "numFound": 1,
+     "start": 0,
+     "numFoundExact": true,
+     "docs": [
+      {
+       "title": "SUMMARY of Homo Deus : a Brief History of Tomorrow by Yuval Noah Harari",
+       "subtitle": "Homo Deus Book Analysis by Peter Cuomo"
+      }
+     ]
+    }
+   },
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "first_publish_year": 2017,
+    "key": "/works/OL37486679W",
+    "title": "Homo Deus",
+    "ratings_average": 5.0,
+    "ratings_count": 1,
+    "editions": {
+     "numFound": 1,
+     "start": 0,
+     "numFoundExact": true,
+     "docs": [
+      {
+       "title": "Homo Deus",
+       "subtitle": "A Brief History of Tomorrow"
+      }
+     ]
+    }
+   },
+   {
+    "author_name": [
+     "Goldmine Reads"
+    ],
+    "first_publish_year": 2019,
+    "key": "/works/OL29769360W",
+    "title": "Homo Deus - Summarized for Busy People : A Brief History of Tomorrow",
+    "editions": {
+     "numFound": 1,
+     "start": 0,
+     "numFoundExact": true,
+     "docs": [
+      {
+       "title": "Homo Deus - Summarized for Busy People : A Brief History of Tomorrow",
+       "subtitle": "Based on the Book by Yuval Noah Harari"
+      }
+     ]
+    }
+   },
+   {
+    "author_name": [
+     "Speedyreads"
+    ],
+    "first_publish_year": 2018,
+    "key": "/works/OL38278965W",
+    "title": "Summary of Homo Deus - a Brief History of Tomorrow by Yuval Noah Harari - Finish Entire Book in 15 Minutes",
+    "editions": {
+     "numFound": 1,
+     "start": 0,
+     "numFoundExact": true,
+     "docs": [
+      {
+       "title": "Summary of Homo Deus - a Brief History of Tomorrow by Yuval Noah Harari - Finish Entire Book in 15 Minutes"
+      }
+     ]
+    }
    }
   ]
  }
