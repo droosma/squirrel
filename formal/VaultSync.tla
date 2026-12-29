@@ -10,6 +10,7 @@
 \*   of a stopped worker arrives after the next run started.
 \* - The troubles (signed-out, full, busy and so on) are a lost request or a disconnect.
 \* - A run writes this note and at most one other note (to count the writes after a disconnect).
+\* - A merge of two users, and with it the rename of a file by Squirrel, is not modelled.
 \*
 \* UserWaitsForConfirm = TRUE leaves out a fault of the contract (#1099): the user renames, deletes, moves out or
 \* takes the line from a note while a write of it is not confirmed, and a second note is made.
@@ -22,24 +23,28 @@ None == <<0, 0, 0>>
 NoId == <<"", 0>>
 Off == "off"
 
-VARIABLES conn, node, files, rows, run, lock, used, late, wrong
-vars == <<conn, node, files, rows, run, lock, used, late, wrong>>
+VARIABLES conn, since, node, files, rows, run, lock, used, late, wrong
+vars == <<conn, since, node, files, rows, run, lock, used, late, wrong>>
 
 NoFile == [live |-> "none", name |-> 1, part |-> None, line |-> FALSE, mine |-> 0, wrote |-> 0, etag |-> 0,
            took |-> 0, touched |-> FALSE]
 NoRow == [row |-> FALSE, id |-> NoId, name |-> 1, written |-> None, sending |-> None, state |-> "synced",
           notThere |-> FALSE, looked |-> FALSE]
 NoReq == [type |-> "none", id |-> NoId, etag |-> 0, part |-> None, mine |-> 0, name |-> 1, state |-> "synced"]
-Idle == [pc |-> "idle", acc |-> Off, req |-> NoReq, more |-> FALSE]
+Idle == [pc |-> "idle", acc |-> Off, at |-> 0, req |-> NoReq, more |-> FALSE]
 
 \* rule: "A sign-in to another account hides the list of the first one and does not delete it."
 Lists == IF Fault = "listPerUser" THEN {"user"} ELSE Accounts
 L(a) == IF Fault = "listPerUser" THEN "user" ELSE a
 
 Hash == <<node.content, node.ext, 0>>
-Same(a) == conn = a \/ Fault = "noCheck"
+\* rule: "It changes the list of written notes only while the connection with that account id and that time of the
+\* sign-in is there"
+Current(r) == conn = run[r].acc /\ since = run[r].at
+Same(r) == Current(r) \/ Fault = "noCheck"
 
 Init == /\ conn = CHOOSE a \in Accounts : TRUE
+        /\ since = 0
         /\ node = [there |-> TRUE, content |-> 1, ext |-> 0]
         /\ files = [a \in Accounts |-> [k \in Slots |-> NoFile]]
         /\ rows = [l \in Lists |-> NoRow]
@@ -49,8 +54,8 @@ Init == /\ conn = CHOOSE a \in Accounts : TRUE
         /\ late = [a \in Accounts |-> 0]
         /\ wrong = {}
 
-\* rule: "A note is due when its part above the line differs from that of its last confirmed write, or when it has a
-\* pending write; a stored note whose node is gone is due too, until a run finds it `gone` or `yours`."
+\* rule: "A note is due when its part above the line differs from that of its last confirmed write, when it has a
+\* pending write" and "a stored note whose node is gone is due too, until a run finds it `gone` or `yours`."
 Due(row) == IF ~row.row THEN node.there
             ELSE IF row.sending # None THEN TRUE
             ELSE IF node.there THEN row.written # Hash
@@ -81,13 +86,13 @@ Confirmed(row, id, hash, state) ==
 Pending(row, hash) == IF Fault = "hashEarly" THEN [row EXCEPT !.written = hash, !.sending = None]
                       ELSE [row EXCEPT !.sending = hash]
 
-\* rule: "A run takes an advisory lock for its user with \"try\" (`IVaultStore.TryLockRun`) and holds it until it ends"
+\* rule: "A run takes an advisory lock for its user with "try" (`IVaultStore.TryLockRun`) and holds it until it ends"
 \* step: A run starts and takes the lock of the user
 StartRun(r) == /\ run[r].pc = "idle" /\ conn # Off /\ (lock = {} \/ Fault = "noLock")
                /\ Due(rows[L(conn)]) \/ Settleable(rows[L(conn)])
-               /\ run' = [run EXCEPT ![r] = [pc |-> "names", acc |-> conn, req |-> NoReq, more |-> TRUE]]
+               /\ run' = [run EXCEPT ![r] = [pc |-> "names", acc |-> conn, at |-> since, req |-> NoReq, more |-> TRUE]]
                /\ lock' = lock \cup {r}
-               /\ UNCHANGED <<conn, node, files, rows, used, late, wrong>>
+               /\ UNCHANGED <<conn, since, node, files, rows, used, late, wrong>>
 
 \* rule: "The run lists the folder of Squirrel and every folder under it, and asks by OneDrive id for each stored note
 \* that it did not see there." and "The next run that sees it in the folder again takes it as due once"
@@ -98,8 +103,7 @@ Named(a, row) ==
          IN IF ~row.notThere THEN seen
             ELSE [seen EXCEPT !.notThere = FALSE, !.sending = IF row.sending # None THEN row.sending ELSE row.written]
 
-\* rule: "the run reads the file with its name in its stored folder. When the part hash of that file is the pending
-\* one, the file is this note" and "Another file, also one without the line, is one that Squirrel did not write, and
+\* rule: "When the part hash of that file is the pending one, the file is this note" and "Another file, also one without the line, is one that Squirrel did not write, and
 \* the pending note takes the next number."
 Found(a, row) ==
     IF ~(row.row /\ row.id = NoId /\ row.sending # None) \/ InFolder(a, row.name) = {} THEN row
@@ -110,10 +114,10 @@ Found(a, row) ==
 \* step: Squirrel lists the folder and reads the present names, only when a note is due
 ReadNames(r) == /\ run[r].pc = "names"
                 /\ LET a == run[r].acc IN
-                   IF ~Same(a) THEN End(r) /\ UNCHANGED rows
+                   IF ~Same(r) THEN End(r) /\ UNCHANGED rows
                    ELSE IF ~Due(Row(r)) THEN Go(r, "end") /\ UNCHANGED <<rows, lock>>
                    ELSE Put(r, Found(a, Named(a, Row(r)))) /\ Go(r, "note") /\ UNCHANGED lock
-                /\ UNCHANGED <<conn, node, files, used, late, wrong>>
+                /\ UNCHANGED <<conn, since, node, files, used, late, wrong>>
 
 \* rule: "When an existing note is not there (the user deleted it) and its node is there, it has no pending write after
 \* this run, unless the run writes it again." and "With the same format version, write it again, as a new note, only
@@ -121,8 +125,8 @@ ReadNames(r) == /\ run[r].pc = "names"
 Unchanged(row) == /\ row.written # None
                   /\ IF Fault = "renameRewrites" THEN row.written = Hash ELSE row.written[1] = node.content
 
-\* rule: "A new note never replaces a file" and "Before each note, and again directly before its upload or delete, the
-\* run reads that the connection is still there and has the same account id."
+\* rule: "A new note never replaces a file" and "Before each note, and again directly before its upload, rename or delete,
+\* the run reads that the connection is still there and has the same account id and time of the sign-in"
 Create(r, row) ==
     LET a == run[r].acc
         name == IF row.row THEN row.name ELSE Free(a)
@@ -134,7 +138,7 @@ Create(r, row) ==
 Note(r) == /\ run[r].pc = "note"
            /\ LET a == run[r].acc
                   row == Row(r)
-              IN IF ~Same(a) THEN End(r) /\ UNCHANGED rows
+              IN IF ~Same(r) THEN End(r) /\ UNCHANGED rows
                  ELSE IF ~Due(row) THEN Go(r, "next") /\ UNCHANGED <<rows, lock>>
                  ELSE /\ UNCHANGED lock
                       /\ IF node.there
@@ -148,12 +152,12 @@ Note(r) == /\ run[r].pc = "note"
                          ELSE IF row.id = NoId \/ row.notThere
                               THEN Put(r, NoRow) /\ Go(r, "next")
                               ELSE Go(r, "read") /\ UNCHANGED rows
-           /\ UNCHANGED <<conn, node, files, used, late, wrong>>
+           /\ UNCHANGED <<conn, since, node, files, used, late, wrong>>
 
-\* rule: "Every write and delete of an existing note has the steps of \"Each write of an existing note\"" and "Without
+\* rule: "Every write and delete of an existing note has the steps of "Each write of an existing note"" and "Without
 \* the line, the note is `yours`: stop."
 \* rule: "For a node that is gone, a note with the line is deleted when the user did not write in it, else written as
-\* `gone`." and "It adds the line of \"States\" only when that part does not hold it yet."
+\* `gone`." and "It adds the line of "States" only when that part does not hold it yet."
 \* step: Squirrel reads the file and its ETag
 Read(r) ==
     /\ run[r].pc = "read"
@@ -163,7 +167,7 @@ Read(r) ==
            replace(hash, state) ==
                [NoReq EXCEPT !.type = "replace", !.id = row.id, !.etag = f.etag, !.part = hash, !.mine = f.mine,
                              !.state = state]
-       IN IF ~Same(a) THEN End(r) /\ UNCHANGED rows
+       IN IF ~Same(r) THEN End(r) /\ UNCHANGED rows
           ELSE /\ UNCHANGED lock
                /\ IF ~Present(a, row.id)
                   THEN IF node.there
@@ -185,7 +189,7 @@ Read(r) ==
                        IN IF f.part = gone
                           THEN Put(r, Confirmed(row, row.id, gone, "gone")) /\ Go(r, "next")
                           ELSE Put(r, Pending(row, gone)) /\ Send(r, replace(gone, "gone"))
-    /\ UNCHANGED <<conn, node, files, used, late, wrong>>
+    /\ UNCHANGED <<conn, since, node, files, used, late, wrong>>
 
 \* What OneDrive does with the request that is on its way.
 Taken(a, req) == CASE req.type = "create" -> InFolder(a, req.name) = {}
@@ -220,12 +224,12 @@ Arrives(r) ==
            req == run[r].req
            id == IF req.type = "create" THEN <<a, Slot(a)>> ELSE req.id
        IN /\ Taken(a, req) /\ Apply(a, req)
-          /\ IF ~Same(a) THEN End(r) /\ UNCHANGED rows
+          /\ IF ~Same(r) THEN End(r) /\ UNCHANGED rows
              ELSE /\ UNCHANGED lock
                   /\ CASE req.type = "other" -> Go(r, "end") /\ UNCHANGED rows
                        [] req.type = "delete" -> Put(r, NoRow) /\ Go(r, "next")
                        [] OTHER -> Put(r, Confirmed(Row(r), id, req.part, req.state)) /\ Go(r, "next")
-    /\ UNCHANGED <<conn, node, used>>
+    /\ UNCHANGED <<conn, since, node, used>>
 
 \* rule: "When OneDrive refuses step 4 because the file changed, start again at step 1" and "When the upload or delete
 \* answers `missing`, the note is not there."
@@ -234,33 +238,35 @@ Refused(r) ==
     /\ run[r].pc = "send" /\ ~Taken(run[r].acc, run[r].req)
     /\ LET a == run[r].acc
            req == run[r].req
-       IN IF req.type = "create" THEN Go(r, "next") /\ UNCHANGED rows
-          ELSE IF Present(a, req.id) THEN Go(r, "read") /\ UNCHANGED rows
-          ELSE IF req.type = "delete" THEN Put(r, NoRow) /\ Go(r, "next")
-          ELSE Put(r, [Row(r) EXCEPT !.notThere = TRUE]) /\ Go(r, "note")
-    /\ UNCHANGED <<conn, node, files, lock, used, late, wrong>>
+       IN IF ~Same(r) THEN End(r) /\ UNCHANGED rows
+          ELSE /\ UNCHANGED lock
+               /\ IF req.type = "create" THEN Go(r, "next") /\ UNCHANGED rows
+                  ELSE IF Present(a, req.id) THEN Go(r, "read") /\ UNCHANGED rows
+                  ELSE IF req.type = "delete" THEN Put(r, NoRow) /\ Go(r, "next")
+                  ELSE Put(r, [Row(r) EXCEPT !.notThere = TRUE]) /\ Go(r, "note")
+    /\ UNCHANGED <<conn, since, node, files, used, late, wrong>>
 
 \* rule: "A write that failed, or a worker that stopped, leaves them pending"
 Fail == used.fail < MaxFail /\ used' = [used EXCEPT !.fail = @ + 1]
 \* step: OneDrive takes the request, but the answer is lost
 AnswerLost(r) == /\ run[r].pc = "send" /\ Fail /\ Taken(run[r].acc, run[r].req) /\ Apply(run[r].acc, run[r].req)
-                 /\ End(r) /\ UNCHANGED <<conn, node, rows>>
+                 /\ End(r) /\ UNCHANGED <<conn, since, node, rows>>
 \* step: The run stops, and a request on its way never arrives
-Stops(r) == /\ run[r].pc # "idle" /\ Fail /\ End(r) /\ UNCHANGED <<conn, node, files, rows, late, wrong>>
+Stops(r) == /\ run[r].pc # "idle" /\ Fail /\ End(r) /\ UNCHANGED <<conn, since, node, files, rows, late, wrong>>
 
 \* step: Squirrel goes on to the next note of the run
 Next_(r) ==
     /\ run[r].pc = "next"
-    /\ IF run[r].more /\ Same(run[r].acc)
+    /\ IF run[r].more /\ Same(r)
        THEN \/ run' = [run EXCEPT ![r].pc = "send", ![r].req = [NoReq EXCEPT !.type = "other"], ![r].more = FALSE]
             \/ Go(r, "end")
        ELSE Go(r, "end")
-    /\ UNCHANGED <<conn, node, files, rows, lock, used, late, wrong>>
+    /\ UNCHANGED <<conn, since, node, files, rows, lock, used, late, wrong>>
 
 \* step: The run ends and stores what is settled
 Finish(r) == /\ run[r].pc = "end"
-             /\ IF conn = run[r].acc THEN Put(r, Settle(Row(r))) ELSE UNCHANGED rows
-             /\ End(r) /\ UNCHANGED <<conn, node, files, used, late, wrong>>
+             /\ IF Current(r) THEN Put(r, Settle(Row(r))) ELSE UNCHANGED rows
+             /\ End(r) /\ UNCHANGED <<conn, since, node, files, used, late, wrong>>
 
 User == used.user < MaxUser /\ used' = [used EXCEPT !.user = @ + 1]
 \* A write of Squirrel to this file is not confirmed yet.
@@ -270,7 +276,7 @@ May(a, k) == ~UserWaitsForConfirm \/ ~Unconfirmed(a, k)
 New(a, k) == rows[L(a)].id = NoId /\ Unconfirmed(a, k)
 
 Change(a, k, f) == /\ User /\ files' = [files EXCEPT ![a][k] = [f EXCEPT !.etag = @ + 1]]
-                   /\ UNCHANGED <<conn, node, rows, run, lock, late, wrong>>
+                   /\ UNCHANGED <<conn, since, node, rows, run, lock, late, wrong>>
 Here(a, k) == files[a][k].live \in {"in", "out"}
 
 \* step: The user writes in the note
@@ -297,7 +303,7 @@ MovesOut(a, k) == /\ files[a][k].live = "in" /\ May(a, k)
 MovesBack(a, k) == /\ files[a][k].live = "out" /\ InFolder(a, files[a][k].name) = {}
                    /\ Change(a, k, [files[a][k] EXCEPT !.live = "in"])
 
-Graph == used.graph < MaxGraph /\ used' = [used EXCEPT !.graph = @ + 1] /\ UNCHANGED <<conn, files, rows, run, lock, late, wrong>>
+Graph == used.graph < MaxGraph /\ used' = [used EXCEPT !.graph = @ + 1] /\ UNCHANGED <<conn, since, files, rows, run, lock, late, wrong>>
 \* step: The link changes
 LinkChanges == Graph /\ node.there /\ node' = [node EXCEPT !.content = @ + 1]
 \* step: A linked note gets a new name, so the part above the line changes and the content does not
@@ -310,9 +316,9 @@ NodeReturns == Graph /\ ~node.there /\ node' = [node EXCEPT !.there = TRUE, !.co
 Connection == used.conn < MaxConn /\ used' = [used EXCEPT !.conn = @ + 1] /\ UNCHANGED <<node, files, rows, run, lock, wrong>>
 \* rule: "`DELETE /api/settings/onedrive` and a new sign-in" (vault contract, "Accounts")
 \* step: The user disconnects
-Disconnects == Connection /\ conn # Off /\ conn' = Off /\ UNCHANGED late
+Disconnects == Connection /\ conn # Off /\ conn' = Off /\ UNCHANGED <<since, late>>
 \* step: The user signs in to an account, the same one or another one
-SignsIn(a) == Connection /\ conn # a /\ conn' = a /\ late' = [late EXCEPT ![a] = 0]
+SignsIn(a) == Connection /\ conn # a /\ conn' = a /\ since' = used'.conn /\ late' = [late EXCEPT ![a] = 0]
 
 Work(r) == ReadNames(r) \/ Note(r) \/ Read(r) \/ Arrives(r) \/ Refused(r) \/ Next_(r) \/ Finish(r)
 Events == \/ \E a \in Accounts, k \in Slots :
