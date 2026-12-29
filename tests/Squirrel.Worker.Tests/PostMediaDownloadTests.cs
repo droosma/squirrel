@@ -52,7 +52,7 @@ public sealed class PostMediaDownloadTests : IDisposable
         var arguments = Assert.Single(runner.Calls);
         Assert.Equal("https://www.instagram.com/p/Abcde12345/", arguments[^1]);
         Assert.Equal("wv*[height>=640]/w[height>=640]/bv*/b", After(arguments, "--format"));
-        Assert.Equal("duration<=?180", After(arguments, "--match-filter"));
+        Assert.Equal("duration<=?180 & !is_live", After(arguments, "--match-filter"));
         Assert.Equal("1:10", After(arguments, "--playlist-items"));
         Assert.Equal($"http://127.0.0.1:{proxy.Port}", After(arguments, "--proxy"));
     }
@@ -65,6 +65,16 @@ public sealed class PostMediaDownloadTests : IDisposable
 
         Assert.Equal(["media-1.webp", "media-2.jpg"], media!.PhotoPaths.Select(Path.GetFileName));
         Assert.Equal("media-3.mp4", Path.GetFileName(media.VideoPath));
+    }
+
+    [Fact]
+    public async Task A_carousel_with_two_videos_gives_the_first_video_and_the_cover_of_the_second()
+    {
+        var media = await DownloadAsync(new Runner(new YtDlpResult(0, "", ""), "media-1.mp4", "media-1.jpg", "media-2.mp4", "media-2.jpg"),
+            "https://www.instagram.com/p/Abcde12345/", SourceTypes.Instagram);
+
+        Assert.Equal("media-1.mp4", Path.GetFileName(media!.VideoPath));
+        Assert.Equal(["media-2.jpg"], media.PhotoPaths.Select(Path.GetFileName));
     }
 
     [Fact]
@@ -96,5 +106,14 @@ public sealed class PostMediaDownloadTests : IDisposable
             new Runner(new YtDlpResult(1, "", "ERROR: login required\nmore")), "https://www.instagram.com/reel/Abcde12345/", SourceTypes.Instagram));
 
         Assert.Equal("the download failed: ERROR: login required", error.Message);
+    }
+
+    [Fact]
+    public async Task A_failed_video_download_is_an_error_also_when_its_thumbnail_is_there()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => DownloadAsync(
+            new Runner(new YtDlpResult(1, "", "ERROR: HTTP Error 403: Forbidden"), "media-1.jpg"), "https://www.instagram.com/reel/Abcde12345/", SourceTypes.Instagram));
+
+        Assert.Equal("the download failed: ERROR: HTTP Error 403: Forbidden", error.Message);
     }
 }

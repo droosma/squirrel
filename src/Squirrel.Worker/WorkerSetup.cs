@@ -57,6 +57,7 @@ public static class WorkerSetup
         }
 
         services.AddSingleton(media);
+        PostMediaFolder.CleanStale(media.TempRoot);
         // D129: without its speech model the worker runs as with media off, and restarts when the model is there.
         var modelMissing = SpeechModel.IsMissing(media.Enabled, media.Transcriber, media.WhisperModelPath);
         services.AddSingleton(new WorkerMedia(media.Enabled, modelMissing, media.WhisperModelPath));
@@ -88,7 +89,6 @@ public static class WorkerSetup
             services.AddSingleton<IHandler>(sp => sp.GetRequiredService<InstagramReelTranscript>());
             if (media.Screen)
             {
-                PostMediaFolder.CleanStale(media.TempRoot);
                 services.AddSingleton<IPostMediaDownload, YtDlpPostMedia>();
                 services.AddSingleton(sp => new PostMediaFolder(sp.GetRequiredService<IPostMediaDownload>(), media));
                 services.AddSingleton(sp => new ScreenReader(sp.GetRequiredService<IClaudeCli>(), new PictureFrames(media.FfmpegPath),

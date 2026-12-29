@@ -237,7 +237,7 @@ public sealed class ScreenFlowTests : IDisposable
 
         Assert.Equal(reads, registered);
         old.Refresh();
-        Assert.Equal(reads, !old.Exists);
+        Assert.False(old.Exists);
         Assert.Equal(reads ? 1 : 0, download.Folders.Count);
         Assert.DoesNotContain(temp.GetDirectories("squirrel-things-*"), d => d.Name != old.Name);
     }

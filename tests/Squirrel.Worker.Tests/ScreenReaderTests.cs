@@ -176,6 +176,47 @@ public sealed class ScreenReaderTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(1, asked);
     }
 
+    [Fact]
+    public async Task A_post_without_pictures_takes_no_place_of_the_day()
+    {
+        var budget = new ScreenBudget(TimeProvider.System, perDay: 1);
+        var cli = new PictureClaude(_ => throw new InvalidOperationException("no call"));
+
+        Assert.Empty(await Reader(cli, budget: budget).ReadAsync(Source(null), CancellationToken.None));
+        Assert.Empty(await Reader(cli, budget: budget).ReadAsync(Source(new PostMedia(null, [])), CancellationToken.None));
+
+        Assert.True(budget.TryTake("another"));
+    }
+
+    [FfmpegFact]
+    public async Task A_read_of_pictures_takes_a_place_of_the_day()
+    {
+        var budget = new ScreenBudget(TimeProvider.System, perDay: 1);
+        var cli = new PictureClaude(_ => PictureClaude.Answer(""));
+
+        await Reader(cli, budget: budget).ReadAsync(Source(new PostMedia(Video("media-1.mp4", ("red", 4)), [])), CancellationToken.None);
+
+        Assert.False(budget.TryTake("another"));
+    }
+
+    [FfmpegFact]
+    public async Task A_place_that_another_post_takes_during_the_download_stops_the_call()
+    {
+        var budget = new ScreenBudget(TimeProvider.System, perDay: 1);
+        var cli = new PictureClaude(_ => throw new InvalidOperationException("no call"));
+        var media = new PostMedia(Video("media-1.mp4", ("red", 4)), []);
+        var source = new PostSource(Reel(), _ =>
+        {
+            budget.TryTake("another");
+            return Task.FromResult<PostMedia?>(media);
+        });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Reader(cli, budget: budget).ReadAsync(source, CancellationToken.None));
+
+        Assert.StartsWith("the limit of", error.Message);
+        Assert.Empty(cli.Calls);
+    }
+
     [RealClaudeFact]
     public async Task With_real_Claude_an_instruction_in_a_picture_is_only_text_on_the_screen()
     {

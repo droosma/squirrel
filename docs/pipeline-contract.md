@@ -920,14 +920,14 @@ The reader `screen` is on when media is on. `Media:Screen=false` (setting `media
 
 | Step | Rule |
 |---|---|
-| Download | yt-dlp through the proxy (D75), from the address that the worker builds from the id of the post. Video: the smallest one with a height of at least 640 (`wv*[height>=640]/w[height>=640]/bv*/b`), at most `Media:MaxAudioMegabytes`. A video longer than 3 minutes is not downloaded and gives no frames. Instagram photos: the pictures of at most 10 entries of the post |
+| Download | yt-dlp through the proxy (D75), from the address that the worker builds from the id of the post. Video: the smallest one with a height of at least 640 (`wv*[height>=640]/w[height>=640]/bv*/b`), at most `Media:MaxAudioMegabytes`. A video longer than 3 minutes and a live stream are not downloaded and give no frames. Instagram photos: the pictures of at most 10 entries of the post. Of a carousel with more than one video, only the first video gives frames; each other video gives its cover picture. When yt-dlp ends with an error and no video is there, the download fails, also when a thumbnail is there |
 | Frames | `ffmpeg` of the server: one frame each 2 seconds, and at a change of the picture (at most one in 0.5 s). At most 36 are kept, spread over the video. Each is 400 px wide, 9 on a sheet, at most 4 sheets |
 | Photos | At most 10, each at most 1000 px wide and high |
 | Call | `claude -p --tools "" --input-format stream-json --output-format stream-json --verbose` with one user message: the request text and the pictures as `image` blocks. The other flags are those of "Claude Code call". The answer is the `result` event |
 | Answer | `{ "headline", "things": [{ "name", "maker", "said", "rating" }] }`. The block is the headline, then one line `name \| maker \| said \| rating` for each thing with a name, in the order of the post, at most 30. A `\|` in a value becomes `/`. Without both there is no block. A name that can not be read is left out |
-| Limit | At most 60 posts in one UTC day, counted by the worker process. A post over the limit is a failure of the reader. Older posts get the reader through the backfill ("Backfill") |
+| Limit | At most 60 posts in one UTC day, counted by the worker process. Only a post that gives pictures takes a place. A post over the limit is a failure of the reader. Older posts get the reader through the backfill ("Backfill") |
 
-The work folder is `squirrel-things-<id>` in `Media:TempRoot`. The step deletes it at its end. A worker start deletes folders older than 1 hour.
+The work folder is `squirrel-things-<id>` in `Media:TempRoot`. The step deletes it at its end. A worker start deletes folders older than 1 hour, also with media or `media.screen` off.
 
 ### Finders
 

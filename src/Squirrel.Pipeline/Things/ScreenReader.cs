@@ -12,19 +12,38 @@ public sealed class ScreenBudget(TimeProvider time, int perDay = ScreenBudget.Po
     private readonly HashSet<string> posts = new(StringComparer.Ordinal);
     private DateOnly day;
 
+    public bool HasPlace(string itemId)
+    {
+        lock (gate)
+        {
+            return Free(itemId);
+        }
+    }
+
     public bool TryTake(string itemId)
     {
         lock (gate)
         {
-            var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
-            if (today != day)
+            if (!Free(itemId))
             {
-                day = today;
-                posts.Clear();
+                return false;
             }
 
-            return posts.Contains(itemId) || (posts.Count < perDay && posts.Add(itemId));
+            posts.Add(itemId);
+            return true;
         }
+    }
+
+    private bool Free(string itemId)
+    {
+        var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
+        if (today != day)
+        {
+            day = today;
+            posts.Clear();
+        }
+
+        return posts.Contains(itemId) || posts.Count < perDay;
     }
 }
 
@@ -51,9 +70,9 @@ public sealed class ScreenReader(IClaudeCli cli, PictureFrames frames, ScreenBud
 
     public async Task<IReadOnlyList<PostBlock>> ReadAsync(PostSource source, CancellationToken ct)
     {
-        if (!budget.TryTake(source.Item.Id))
+        if (!budget.HasPlace(source.Item.Id))
         {
-            throw new InvalidOperationException($"the limit of {ScreenBudget.PostsPerDay} posts in a day is reached.");
+            throw LimitReached();
         }
 
         if (await source.Media(ct) is not { } media || (media.VideoPath ?? media.PhotoPaths.FirstOrDefault()) is not { } first)
@@ -79,6 +98,11 @@ public sealed class ScreenReader(IClaudeCli cli, PictureFrames frames, ScreenBud
             return [];
         }
 
+        if (!budget.TryTake(source.Item.Id))
+        {
+            throw LimitReached();
+        }
+
         var data = new List<byte[]>();
         foreach (var picture in pictures)
         {
@@ -98,6 +122,8 @@ public sealed class ScreenReader(IClaudeCli cli, PictureFrames frames, ScreenBud
             _ => Blocks(envelope.Structured),
         };
     }
+
+    private static InvalidOperationException LimitReached() => new($"the limit of {ScreenBudget.PostsPerDay} posts in a day is reached.");
 
     private IReadOnlyList<PostBlock> Blocks(JsonElement root)
     {
