@@ -1484,6 +1484,226 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         Assert.Equal(VaultNoteStates.Synced, (await LinkRowAsync(w, "a")).State);
     }
 
+    private static string NewFolder(World w, string id, string parentId = FakeMicrosoft.Root)
+    {
+        w.Cloud.Entries.Add(new FakeMicrosoft.Entry(id, id, $"\"{id}\"", [], parentId, true));
+        return id;
+    }
+
+    private static void Move(World w, string id, string parentId)
+    {
+        var at = w.Cloud.Entries.FindIndex(e => e.Id == id);
+        w.Cloud.Entries[at] = w.Cloud.Entries[at] with { ParentId = parentId };
+    }
+
+    private static bool Asks(FakeMicrosoft.Call call, string id) =>
+        call.Method == HttpMethod.Get && Uri.UnescapeDataString(call.Address.AbsolutePath).EndsWith($"/items/{id}", StringComparison.Ordinal);
+
+    private static void MoveIntoNewFolderAtTheRead(World w, string id, int depth)
+    {
+        var moved = false;
+        w.Cloud.Instead = call =>
+        {
+            if (!moved && Asks(call, id))
+            {
+                moved = true;
+                var folder = FakeMicrosoft.Root;
+                for (var i = 0; i < depth; i++)
+                {
+                    folder = NewFolder(w, $"new!{i}", folder);
+                }
+
+                Move(w, id, folder);
+            }
+
+            return null;
+        };
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(false, 2)]
+    [InlineData(true, 1)]
+    [InlineData(true, 2)]
+    public async Task A_note_that_moves_into_a_new_folder_during_a_run_is_still_the_note(bool gone, int depth)
+    {
+        var w = await OneNoteAsync();
+        if (gone)
+        {
+            await w.DeleteItemAsync("a");
+        }
+        else
+        {
+            await w.NoteAsync("a", "second");
+        }
+
+        var id = w.File("A link")!.Id;
+        MoveIntoNewFolderAtTheRead(w, id, depth);
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+        var row = (await w.Vault.ListNotesAsync(Me, "tenant:1", Ct)).SingleOrDefault(r => r.Node == new VaultNode(VaultNodes.Link, "a"));
+        if (gone)
+        {
+            Assert.Null(row);
+            Assert.Null(w.File("A link"));
+        }
+        else
+        {
+            Assert.Equal((id, false), (row!.ItemId, row.NotThere));
+            Assert.Equal(id, w.File("A link")!.Id);
+            Assert.Contains("> second", w.Text("A link"));
+        }
+    }
+
+    [Fact]
+    public async Task A_lost_delete_of_a_note_in_a_new_folder_is_not_taken_as_done()
+    {
+        var w = await OneNoteAsync();
+        await w.DeleteItemAsync("a");
+        var id = w.File("A link")!.Id;
+        w.Cloud.Instead = call =>
+        {
+            if (call.Method != HttpMethod.Delete)
+            {
+                return null;
+            }
+
+            Move(w, id, NewFolder(w, "new!0"));
+            return FakeMicrosoft.Error(System.Net.HttpStatusCode.InternalServerError, "x");
+        };
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal(VaultTrouble.OutOfReach, connection.Trouble);
+        Assert.Equal(VaultNoteStates.Deleting, (await LinkRowAsync(w, "a")).State);
+    }
+
+    [Fact]
+    public async Task A_note_whose_new_folder_cannot_be_read_is_not_taken_as_moved_out()
+    {
+        var w = await OneNoteAsync();
+        await w.NoteAsync("a", "second");
+        var id = w.File("A link")!.Id;
+        MoveIntoNewFolderAtTheRead(w, id, 1);
+        var move = w.Cloud.Instead!;
+        w.Cloud.Instead = call => Asks(call, "new!0")
+            ? FakeMicrosoft.Error(System.Net.HttpStatusCode.InternalServerError, "x")
+            : move(call);
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((VaultTrouble.OutOfReach, 1), (connection.Trouble, connection.Waiting));
+        var row = await LinkRowAsync(w, "a");
+        Assert.Equal((id, false), (row.ItemId, row.NotThere));
+        Assert.Single(w.Cloud.Entries, e => !e.IsFolder && e.Name == "A link.md");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public async Task A_pending_note_waits_while_its_file_cannot_be_read(int others)
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "A link");
+        for (var i = 0; i < others; i++)
+        {
+            w.Cloud.Add($"Own {i}.md", "mine\n");
+        }
+
+        await StopAtAsync(w, call => Is(call, HttpMethod.Put, "A link.md"));
+        var id = w.File("A link")!.Id;
+        w.Cloud.Instead = call => call.Address.Host == FakeMicrosoft.DownloadHost
+            ? FakeMicrosoft.Error(System.Net.HttpStatusCode.InternalServerError, "x")
+            : null;
+        var before = w.Cloud.Calls.Count;
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((VaultTrouble.OutOfReach, 1), (connection.Trouble, connection.Waiting));
+        Assert.Equal(Math.Min(others + 1, VaultSyncJob.MaxFailuresInARow),
+            w.Cloud.Calls.Skip(before).Count(c => c.Address.Host == FakeMicrosoft.DownloadHost));
+        Assert.Equal(id, w.File("A link")!.Id);
+        Assert.Null(w.File("A link (2)"));
+        Assert.Null((await LinkRowAsync(w, "a")).ItemId);
+
+        w.Cloud.Instead = null;
+        connection = await w.RunAsync();
+
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+        Assert.Equal(id, (await LinkRowAsync(w, "a")).ItemId);
+        Assert.Null(w.File("A link (2)"));
+    }
+
+    [Fact]
+    public async Task A_pending_note_whose_unknown_file_goes_before_the_read_is_written_again()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "A link");
+        await StopAtAsync(w, call => Is(call, HttpMethod.Put, "A link.md"));
+        var id = w.File("A link")!.Id;
+        w.Cloud.Instead = call =>
+        {
+            if (Uri.UnescapeDataString(call.Address.AbsolutePath).EndsWith($"/items/{id}/content", StringComparison.Ordinal))
+            {
+                w.Cloud.Remove(id);
+            }
+
+            return null;
+        };
+
+        var connection = await w.RunAsync();
+
+        Assert.Equal((null, 0), (connection.Trouble, connection.Waiting));
+        var row = await LinkRowAsync(w, "a");
+        Assert.NotNull(row.ItemId);
+        Assert.NotEqual(id, row.ItemId);
+        Assert.Equal(row.Name, FileWith(w, "a"));
+    }
+
+    [Fact]
+    public async Task A_delete_that_waits_waits_no_more_when_the_user_wrote_in_the_note()
+    {
+        var w = await OneNoteAsync();
+        await w.DeleteItemAsync("a");
+        await StopAtAsync(w, call => call.Method == HttpMethod.Delete, arrives: false);
+        w.Write("A link");
+        await StopAtAsync(w, call => call.Method == HttpMethod.Put && call.IfMatch is not null, arrives: false);
+        Assert.Equal(VaultNoteStates.Synced, (await LinkRowAsync(w, "a")).State);
+        w.Cloud.Remove(w.File("A link")!.Id);
+        await w.RunAsync();
+
+        await w.ItemAsync("a", "A link");
+        await w.RunAsync();
+
+        Assert.Null(w.File("A link"));
+    }
+
+    [Fact]
+    public async Task A_note_that_goes_after_a_refused_delete_that_waited_stays_deleted()
+    {
+        var w = await OneNoteAsync();
+        await w.DeleteItemAsync("a");
+        await StopAtAsync(w, call => call.Method == HttpMethod.Delete, arrives: false);
+        var id = w.File("A link")!.Id;
+        w.Cloud.Instead = call =>
+        {
+            if (call.Method != HttpMethod.Delete)
+            {
+                return null;
+            }
+
+            w.Cloud.Remove(id);
+            return FakeMicrosoft.Error(System.Net.HttpStatusCode.PreconditionFailed, "resourceModified");
+        };
+
+        await w.RunAsync();
+
+        var row = await LinkRowAsync(w, "a");
+        Assert.Equal((true, VaultNoteStates.Synced), (row.NotThere, row.State));
+    }
+
     private void Dump(string title, World w)
     {
         output.WriteLine($"=== {title} ===");
