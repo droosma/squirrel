@@ -646,6 +646,8 @@ The command stores the token in the Claude Code config (scope `local` by default
 
 CI runs the check when `formal/`, `docs/*-contract.md` or `.github/workflows/ci.yml` changes.
 
+The classes `*OrderTests` run random orders of the events of `Jobs`, `VaultSync` (with `VaultWrite`) and `Logins` against the real code, on the in-memory and the Postgres adapters, and check rules of the model after each event. An order comes from its number. `SQUIRREL_ORDERS` sets how many numbers run (default 200; the nightly workflow `orders` runs 5000). A failure prints its number and the shortest order that still fails; `SQUIRREL_ORDER=<number>` runs that one again. The runner is `tests/Squirrel.Adapters.Tests/EventOrders.cs`.
+
 ## Releases
 
 A tag `v<version>` (for example `v0.18.0`) runs the `release` workflow. It publishes one GitHub Release with the server tarball,

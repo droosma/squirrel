@@ -16,6 +16,9 @@
     <!-- The shared Postgres test server (Testcontainers) of the adapter tests. -->
     <Compile Include="..\Squirrel.Adapters.Tests\TestServers.cs" Link="TestServers.cs" />
     <Compile Include="..\Squirrel.Adapters.Tests\FakeMicrosoft.cs" Link="FakeMicrosoft.cs" />
+    <!-- The runner of the random orders of events. -->
+    <Compile Include="..\Squirrel.Adapters.Tests\EventOrders.cs" Link="EventOrders.cs" />
+    <Compile Include="..\Squirrel.Adapters.Tests\OrderStores.cs" Link="OrderStores.cs" />
     <!-- The web host of the tests of the API, for the end-to-end test of research. -->
     <Compile Include="..\Squirrel.Api.Web.Tests\WebHostFactory.cs" Link="WebHostFactory.cs" />
     <Compile Include="..\Squirrel.Api.Web.Tests\LoginStandIns.cs" Link="LoginStandIns.cs" />

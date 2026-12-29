@@ -58,6 +58,8 @@ jobs:
         options: --health-cmd "pg_isready -U squirrel" --health-interval 2s --health-timeout 5s --health-retries 30
     env:
       SQUIRREL_TEST_POSTGRES: Host=127.0.0.1;Username=squirrel;Password=squirrel
+      # Stryker runs a test again for each mutant that it covers, so the orders of events are few here (#1086).
+      SQUIRREL_ORDERS: "10"
     strategy:
       fail-fast: false
       matrix:

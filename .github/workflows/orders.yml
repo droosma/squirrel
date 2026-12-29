@@ -1,0 +1,33 @@
+name: orders
+
+# #1086: random orders of the events of the models in formal/ against the real code. A pull request runs 200 orders in ci.yml.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  orders:
+    name: 5000 orders (${{ matrix.tests }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [Squirrel.Worker.Tests, Squirrel.Api.Web.Tests]
+    env:
+      SQUIRREL_ORDERS: "5000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Run the orders
+        run: dotnet test tests/${{ matrix.tests }} -c Release --filter "FullyQualifiedName~OrderTests" --logger "console;verbosity=normal"
