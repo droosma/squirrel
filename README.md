@@ -249,7 +249,7 @@ A user has the role `user` or `admin`. A role gives no access to the items of an
 At the first start, the host copies `Auth:AllowedUsers` into the empty user table. The instance owner (`Auth:Owner`, else `Knowledge:Owner`)
 becomes `admin` when the list holds it, else the first entry does. All other entries become `user`.
 
-Every user opens **Settings** in the header (`/settings.html`). It has **How you sign in** and, when the server has OneDrive, **Obsidian in OneDrive**. A user without the admin role sees only these two.
+Every user opens **Settings** in the account menu, behind the avatar at the top right (`/settings.html`). It has **How you sign in** and, when the server has OneDrive, **Obsidian in OneDrive**. A user without the admin role sees only these two.
 
 **More than one login.** A user can have one Microsoft and one GitHub login. Under **How you sign in**:
 
@@ -259,7 +259,7 @@ Every user opens **Settings** in the header (`/settings.html`). It has **How you
 
 Nothing is joined on an email address or a name. The steps to move from one account to the other are in [deploy/proxmox/README.md](deploy/proxmox/README.md#move-from-github-to-microsoft).
 
-An admin opens **Settings** in the header (`/settings.html`). The link shows the number of open access requests. There the admin can:
+An admin opens **Settings** in the account menu (`/settings.html`). The avatar and the menu entry show the number of open access requests. There the admin can:
 
 - Accept or decline an access request.
 - Add a GitHub user by GitHub name. A Microsoft user cannot be added by name: that user logs in and asks for access.

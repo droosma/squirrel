@@ -1,5 +1,5 @@
 // Users and access for an admin (capture contract v14): the /api/users calls and the rules of the Settings page.
-// No DOM here except the header link. All text is set with textContent (D21).
+// No DOM here except the Settings entry of the account menu. All text is set with textContent (D21).
 
 export const USERS_URL = '/api/users';
 export const ONEDRIVE_URL = '/api/settings/onedrive';
@@ -48,13 +48,17 @@ export function failureText({ status, body }) {
   return body?.message || `The server refused the change (${status}).`;
 }
 
-/** Shows the number of open requests on the Settings link; nothing for 0. */
+/** Shows the number of open requests on the avatar, on the Settings entry and in the name of the account button; nothing for 0. */
 export function setRequestCount(count) {
+  const words = `${count} open ${count === 1 ? 'request' : 'requests'}`;
+  for (const id of ['request-count', 'avatar-count']) {
+    const badge = document.getElementById(id);
+    if (badge) badge.textContent = count ? String(count) : '';
+  }
   const badge = document.getElementById('request-count');
-  if (!badge) return;
-  badge.textContent = count ? String(count) : '';
-  if (count) badge.setAttribute('aria-label', `${count} open ${count === 1 ? 'request' : 'requests'}`);
-  else badge.removeAttribute('aria-label');
+  if (count) badge?.setAttribute('aria-label', words);
+  else badge?.removeAttribute('aria-label');
+  document.getElementById('account-button')?.setAttribute('aria-label', count ? `Account, ${words}` : 'Account');
 }
 
 /** True when Settings has something for a user: the logins, else the card of OneDrive. */
@@ -66,12 +70,11 @@ async function hasOwnSettings() {
 }
 
 /**
- * The Settings link of an admin, and of each user on a host with logins or OneDrive, in the header of `authLink`: in the page navigation, or before the account menu on a
- * page without one. Resolves after the number of open requests is on it. A user without access has none.
+ * Puts the Settings entry of an admin, and of each user on a host with logins or OneDrive, in `place` of the account menu.
+ * `place` stays empty until the rights are known. Resolves after the number of open requests is on it. A user without access has none.
  */
-export async function renderSettingsLink(principal, authLink) {
-  if (!isAdmin(principal) && !(await hasOwnSettings())) return document.getElementById('settings-link')?.remove();
-  document.getElementById('settings-link')?.remove();
+export async function renderSettingsLink(principal, place) {
+  if (!isAdmin(principal) && !(await hasOwnSettings())) return place.remove();
   const link = document.createElement('a');
   link.id = 'settings-link';
   link.href = '/settings.html';
@@ -81,9 +84,7 @@ export async function renderSettingsLink(principal, authLink) {
   badge.id = 'request-count';
   badge.className = 'queue-count';
   link.append(badge);
-  const nav = authLink.closest('header')?.querySelector('.site-nav');
-  if (nav) nav.append(link);
-  else authLink.before(link);
+  place.replaceChildren(link);
   if (!isAdmin(principal)) return;
   const { status, body } = await listUsers();
   if (status === 200) setRequestCount(openRequests(body?.users ?? []).length);
