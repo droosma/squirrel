@@ -157,6 +157,20 @@ test('an answer that fails says so and can be sent again', async () => {
   await p.waitFor(`document.querySelector('.maybe-badge') === null`, { what: 'the answered guess' });
 });
 
+test('a second answer that fails after the page was drawn again still says so', async () => {
+  Object.assign(mock.state.items.get('tools').things[4], { status: 'guess', url: 'https://github.com/example/sprites' });
+  await open('tools');
+  await click('Yes, this is it, AI Studio');
+  await p.evaluate(`const send = window.fetch; window.fetch = (url, options) => String(url).endsWith('/things/answer')
+    ? new Promise((resolve) => { window.fail = () => resolve(new Response('{}', { status: 500 })); })
+    : send(url, options)`);
+  await click('No, Sprite Stacking');
+  await p.waitFor(`[...document.querySelectorAll('a.thing-name')].some((a) => a.textContent === 'AI Studio')`, { what: 'the new item', timeout: 15000 });
+  await p.evaluate(`window.fail()`);
+  await p.waitFor(`document.querySelector('.thing-problem').textContent !== ''`, { what: 'the problem' });
+  assert.equal(await text('.thing-problem'), 'Your answer was not saved (HTTP 500).');
+});
+
 test('an answer on a guess that is gone shows what is there now', async () => {
   await open('tools');
   Object.assign(mock.state.items.get('tools').things[3], { status: 'none', url: null, title: null });

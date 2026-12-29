@@ -60,7 +60,8 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
         var mine = answers.Where(a => Is(a.Kind, a.Name, a.Maker)).ToList();
         if (Status != ToolStatus.Confirmed && mine.LastOrDefault(a => a.Answer == ThingAnswer.Yes) is { } yes)
         {
-            return this with { Status = ToolStatus.Confirmed, Url = yes.Url, Title = yes.Title };
+            var confirmed = this with { Status = ToolStatus.Confirmed, Url = yes.Url, Title = yes.Title };
+            return Url == yes.Url ? confirmed : confirmed with { Text = null, Details = new Dictionary<string, JsonElement>() };
         }
 
         return mine.Any(a => a.Answer == ThingAnswer.No && a.Url == Url)

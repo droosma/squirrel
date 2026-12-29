@@ -186,8 +186,9 @@ async function sendAnswer(item, thing, answer, li) {
   let fresh = res?.ok ? await res.json().catch(() => null) : null;
   if (res?.status === 409) fresh = await getItem(item.id);
   if (!fresh) {
-    keys.forEach((key) => { key.disabled = false; });
-    problem.textContent = res ? `Your answer was not saved (HTTP ${res.status}).` : 'Offline. Your answer was not saved.';
+    const row = $('link').querySelector(`.in-post li[data-index="${index}"]`);
+    row.querySelectorAll('button').forEach((key) => { key.disabled = false; });
+    row.querySelector('.thing-problem').textContent = res ? `Your answer was not saved (HTTP ${res.status}).` : 'Offline. Your answer was not saved.';
     return;
   }
   drawThings(fresh, index);

@@ -22,8 +22,8 @@ v38 lets the user answer a guess of a thing: the route `POST /api/captures/{id}/
 
 | Answer | What the item shows from then on |
 |---|---|
-| `yes` | The thing is `confirmed` at that address, also after a new run that is less sure or gives another address. The worker makes the item of the thing, as for each confirmed thing, without a call to Claude. `itemId` is there when that job has run |
-| `no` | The thing is `none`, with the search address of its kind or no address. A new run that gives the same address does not bring it back. Another address is a new guess. An item that the thing had before the answer stays |
+| `yes` | The thing is `confirmed` at that address, also after a new run that is less sure or guesses another address; it then has no `details`. A new run that is `confirmed` at another address wins. The worker makes the item of the thing, as for each confirmed thing, without a call to Claude. `itemId` is there when that job has run |
+| `no` | The thing is `none`, with the search address of its kind or no address. A new run that gives the same address does not bring it back. Another address is a new guess. An item that the thing had before the answer stays. `links` leaves out the address |
 
 | Status | When |
 |---|---|
@@ -2409,7 +2409,7 @@ Rename and merge of tags are not in v2.
 | `client` | string | From the client. **(v17)** `squirrel/found` for a found item. **(v19)** `research/1` for a kept source. |
 | `summary` | string or null | The latest summary text. `null` at capture. The Summarise step sets it. |
 | `steps` | array | Empty at capture. Later each entry is `{ step, handler, version, status, startedAt, finishedAt, result, error, runId, configHash }`. See "Step results". Not in `CaptureListItem`. |
-| `links` | array or null | **(v3)** Links the worker found for the item (the GitHub lookup, D59). `null` when the lookup did not run. Each entry is `{ url, status, title }`. `status` is `confirmed` (the GitHub API found a repository that the caption names, or that a pair of page keywords names, #348) or `guess` (a repository found only by the name in one page keyword, #924; an old item can also hold a legacy `guess`). `title` is the repository name (`owner/repo`). `url` is a `https://github.com/...` URL. Clients show a `guess` as a guess, never as confirmed. When a tool of the item is `confirmed` (`tools`), clients do not show a `guess` link (#924). The worker sets `links`; PATCH ignores it. |
+| `links` | array or null | **(v3)** Links the worker found for the item (the GitHub lookup, D59). `null` when the lookup did not run. Each entry is `{ url, status, title }`. `status` is `confirmed` (the GitHub API found a repository that the caption names, or that a pair of page keywords names, #348) or `guess` (a repository found only by the name in one page keyword, #924; an old item can also hold a legacy `guess`). `title` is the repository name (`owner/repo`). `url` is a `https://github.com/...` URL. Clients show a `guess` as a guess, never as confirmed. When a tool of the item is `confirmed` (`tools`), clients do not show a `guess` link (#924). The worker sets `links`; PATCH ignores it. **(v38)** The server leaves out an address that the user answered with `no` ("Answer a guess"). |
 | `displayTitle` | string or null | **(v3)** The heading a client shows first (D60, D62). The worker sets it at the end of a run; the order of its sources is in `docs/pipeline-contract.md`, "Display title". `null` before processing and on hosts with no pipeline (Azure). `title` keeps its meaning (as shared). Clients show `displayTitle`, else `title`, else `url`. The worker sets `displayTitle`; PATCH ignores it. |
 | `tags` | array of strings | **(v2)** Normalized tags, max 10. `[]` when there are none. Never `null`. |
 | `archivedAt` | string (ISO 8601) or null | **(v2)** When the user archived the item. `null` when not archived. Separate from `status`, which belongs to the pipeline. |
