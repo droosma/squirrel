@@ -248,6 +248,7 @@ public class TryCommandTests : IAsyncLifetime
     [Theory]
     [InlineData("summarise", false, "summary: Rules belong in code, not in prompts.")]
     [InlineData("distil", false, "claim: Code can block a commit.")]
+    [InlineData("distil", true, "claim: Code can block a commit.")]
     [InlineData("learnings", false, "same as: Let code enforce your rules: Turn rules into gates")]
     [InlineData("articles", false, "article: the gates article: none no-candidates")]
     [InlineData("summarise", true, "tag: ai")]

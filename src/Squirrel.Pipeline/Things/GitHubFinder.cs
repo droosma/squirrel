@@ -123,23 +123,25 @@ public sealed partial class GitHubFinder(IGitHubClient github) : IThingFinder
         }
 
         var spaced = string.Join(' ', words);
-        var queries = new List<(string Query, int Ask, int Keep)>();
+        var withMaker = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var all = new List<GitHubRepo>();
         if (Words(thing.Maker) is { Count: > 0 } maker)
         {
-            queries.Add(($"{spaced} {string.Join(' ', maker)} in:name,description,readme", 4, 3));
+            var found = await github.SearchReposAsync($"{spaced} {string.Join(' ', maker)} in:name,description,readme", 3, ct);
+            withMaker.UnionWith(found.Select(r => r.FullName));
+            all.AddRange(found);
         }
 
-        queries.Add(($"{string.Join('-', words)} in:name", 8, 5));
-        queries.Add(($"\"{spaced}\" in:readme,description stars:>200", 4, 3));
-        queries.Add(($"{spaced} in:name,description", 4, 3));
+        all.AddRange(await github.SearchReposAsync($"{string.Join('-', words)} in:name", 5, ct));
+        all.AddRange(await github.SearchReposAsync($"\"{spaced}\" in:readme,description stars:>200", 3, ct));
+        all.AddRange(await github.SearchReposAsync($"{spaced} in:name,description", 3, ct));
 
-        var all = new List<GitHubRepo>();
-        foreach (var (query, ask, keep) in queries)
-        {
-            all.AddRange((await github.SearchReposAsync(query, ask, ct)).Take(keep));
-        }
+        var names = new[] { Squash(thing.Name), Squash(thing.Maker ?? "") }.Where(n => n.Length > 0).ToHashSet(StringComparer.Ordinal);
+        int Group(GitHubRepo repo) => withMaker.Contains(repo.FullName) ? 0 : repo.FullName.Split('/').Any(part => names.Contains(Squash(part))) ? 1 : 2;
 
-        return all.DistinctBy(r => r.FullName, StringComparer.OrdinalIgnoreCase).OrderByDescending(r => r.Stars).Take(MaxCandidates).ToList();
+        return all.DistinctBy(r => r.FullName, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(Group).ThenByDescending(r => r.Stars).Take(MaxCandidates)
+            .OrderByDescending(r => r.Stars).ToList();
     }
 
     private async Task<string?> ReadmeAsync(GitHubRepo repo, Run run, CancellationToken ct)

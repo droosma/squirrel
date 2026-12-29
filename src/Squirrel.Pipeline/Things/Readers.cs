@@ -67,10 +67,10 @@ internal static class StoredText
             description = AutomaticTags.Text(video.RootElement, "description");
         }
 
-        var head = $"Description:\n{description}\n\n";
-        if (!string.IsNullOrWhiteSpace(description) && text.StartsWith(head, StringComparison.Ordinal))
+        var head = $"Description:\n{description}";
+        if (!string.IsNullOrWhiteSpace(description))
         {
-            text = text[head.Length..];
+            text = text == head ? "" : text.StartsWith(head + "\n\n", StringComparison.Ordinal) ? text[(head.Length + 2)..] : text;
         }
 
         return (string.Join("\n\n", new[] { title, description }.Where(p => !string.IsNullOrWhiteSpace(p))), text);
