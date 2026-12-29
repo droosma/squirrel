@@ -369,6 +369,7 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
         do
         {
             var page = await captures.ListAsync(query, cancellationToken);
+            var next = new Dictionary<string, (CaptureItem, string)>(StringComparer.Ordinal);
             var wanted = new List<(CaptureItem Item, List<PlannedStep> Steps)>();
             var unread = page.Items.Where(i => i.Status == CaptureStatus.NeedsExtractor && i.Summary is null && QueueLanes.MayBeReel(i.SourceType, i.Url)).ToList();
             var extracted = await steps.LatestStepsAsync(unread.Select(i => i.Id).ToList(), PipelineSteps.Extract, cancellationToken);
@@ -380,7 +381,7 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
                     var step = last.Status == StepStatus.Done ? PipelineSteps.Summarise : PipelineSteps.Extract;
                     if (await CanResumeAsync(item, step, cancellationToken))
                     {
-                        found.Add((item, step));
+                        next[item.Id] = (item, step);
                     }
                 }
             }
@@ -417,13 +418,14 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
                     // Without the stored artifacts the run starts at the first step and makes a new summary.
                     if (await CanResumeAsync(item, step, cancellationToken))
                     {
-                        found.Add((item, step));
+                        next[item.Id] = (item, step);
                     }
 
                     break;
                 }
             }
 
+            found.AddRange(page.Items.Where(i => next.ContainsKey(i.Id)).Select(i => next[i.Id]));
             query = query with { ContinuationToken = page.ContinuationToken };
         }
         while (query.ContinuationToken is not null);

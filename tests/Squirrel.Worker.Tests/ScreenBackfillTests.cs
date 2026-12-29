@@ -118,6 +118,18 @@ public class ScreenBackfillTests
     }
 
     [Fact]
+    public async Task A_newer_item_goes_before_an_older_unreadable_post()
+    {
+        await AddAsync("thin");
+        await store.CreateIfAbsentAsync(Items.New("new", CaptureStatus.Summarised, "2026-12-01T10:00:00.000Z", "https://example.com/a") with { Summary = "summary" }, Ct);
+        await store.SaveAsync("new", Artifacts.Text, "text", Ct);
+
+        await job.RunAsync(Ct);
+
+        Assert.Equal([("new", PipelineSteps.Distil), ("thin", PipelineSteps.Extract)], Queued);
+    }
+
+    [Fact]
     public async Task A_post_with_nothing_readable_is_not_queued_again()
     {
         readable = false;
@@ -226,9 +238,10 @@ public class ScreenBackfillTests
 
         await AddAsync(services.GetRequiredService<ICaptureStore>(), services.GetRequiredService<IContentStore>(), services.GetRequiredService<IStepStore>(), "thin");
 
-        await services.GetRequiredService<BackfillJob>().RunAsync(Ct);
+        var result = await services.GetRequiredService<BackfillJob>().RunAsync(Ct);
 
         Assert.Equal(queues, ((InMemoryProcessingQueue)services.GetRequiredService<IProcessingQueue>()).Messages.Count == 1);
+        Assert.Equal(queues, result != KindJobResult.Done);
         Assert.True(await services.GetRequiredService<BackfillJob>().HasWorkAsync(Ct));
     }
 
