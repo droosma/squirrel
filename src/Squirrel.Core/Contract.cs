@@ -60,6 +60,9 @@ public sealed record CaptureListItem(
     /// <summary>Contract v17: read when the item is returned, never stored.</summary>
     public IReadOnlyList<ToolInfo>? Tools { get; init; }
 
+    /// <summary>Contract v32: read when the item is returned, never stored.</summary>
+    public IReadOnlyList<ThingInfo>? Things { get; init; }
+
     /// <summary>Contract v17: the oldest item that mentions a found item.</summary>
     public FoundVia? FoundVia { get; init; }
 
@@ -137,7 +140,8 @@ public sealed record ToolInfo(string Name, string Status, string? Url, string? T
 public sealed record FoundVia(string Id, string? Title);
 
 /// <summary>An item that an item mentions or that mentions it (capture contract "`related` (v17)", v25). Relation is a <see cref="ItemRelation"/>.</summary>
-public sealed record RelatedItem(string Id, string? Title, string Url, string SourceType, string Relation, string? Creator, string CapturedAt, int? ConfirmedFacts);
+public sealed record RelatedItem(string Id, string? Title, string Url, string SourceType, string Relation, string? Creator, string CapturedAt, int? ConfirmedFacts,
+    string? Said = null, string? Rating = null);
 
 public static class ItemRelation
 {
@@ -235,6 +239,12 @@ public sealed record CaptureItem(
 
     /// <summary>Contract v17: read when the item is returned, never stored.</summary>
     public IReadOnlyList<ToolInfo>? Tools { get; init; }
+
+    /// <summary>Contract v32: read when the item is returned, never stored.</summary>
+    public IReadOnlyList<ThingInfo>? Things { get; init; }
+
+    /// <summary>Contract v32: read when the item is returned, never stored.</summary>
+    public ItemThing? Thing { get; init; }
 
     /// <summary>Contract v17: read when the item is returned, never stored.</summary>
     public FoundVia? FoundVia { get; init; }
@@ -482,6 +492,7 @@ public static class Artifacts
     public const string Comments = "comments";
     public const string Articles = "articles";
     public const string Screen = "screen";
+    public const string Thing = "thing";
 }
 
 public static class ProcessingReason

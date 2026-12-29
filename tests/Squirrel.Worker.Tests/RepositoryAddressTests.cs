@@ -94,7 +94,7 @@ public class RepositoryAddressTests
     {
         var items = new InMemoryCaptureStore();
         var step = new FoundItems(items, items, items, new InMemoryProcessingQueue(TimeProvider.System), new InMemoryKnowledgeStore(items), Me,
-            new FoundOptions(), TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<FoundItems>.Instance);
+            new FoundOptions(), TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<FoundItems>.Instance, TestKinds.All);
         var item = Reel();
         await items.CreateIfAbsentAsync(item, Ct);
 

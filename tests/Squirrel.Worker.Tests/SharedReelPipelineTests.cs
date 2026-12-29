@@ -73,7 +73,7 @@ public sealed class SharedReelPipelineTests : IDisposable
             new EntityConfirm(knowledge, github, confirm),
             new ArticleFind(claude, fetch, new PodcastHttp(web, new FetchOptions()), new HackerNewsSearch(web, TimeProvider.System, NullLogger<HackerNewsSearch>.Instance, newestFirst: true),
                 items, claudeOptions, TimeProvider.System, NullLogger<ArticleFind>.Instance),
-            new FoundItems(items, items, items, queue, knowledge, Me, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance),
+            new FoundItems(items, items, items, queue, knowledge, Me, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance, TestKinds.All),
         ]);
         var runner = new PipelineRunner(registry, items, items, items, TimeProvider.System, NullLogger<PipelineRunner>.Instance);
         processor = new JobProcessor(queue, items, items, runner, new WorkerOptions(), TimeProvider.System, NullLogger<JobProcessor>.Instance, []);

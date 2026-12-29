@@ -802,7 +802,7 @@ The worker can make items from a shared post: the videos, repositories and artic
 
 ### Automatic tags (v17)
 
-Before v17 the worker applies no tag: a suggested tag is added only by a tap. v17 has two exceptions: an item with `tools` and a found item get tags without a tap, once. They are normal `tags`: the user can remove them, and a removed tag is not added again. `updatedAt` does not change. Every other item keeps its suggestions as chips. Which tags: `docs/pipeline-contract.md`, "Automatic tags".
+Before v17 the worker applies no tag: a suggested tag is added only by a tap. v17 has two exceptions: an item with `tools` (from v32: with `things`) and a found item get tags without a tap, once. They are normal `tags`: the user can remove them, and a removed tag is not added again. `updatedAt` does not change. Every other item keeps its suggestions as chips. Which tags: `docs/pipeline-contract.md`, "Automatic tags".
 
 ### MCP (v17)
 

@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Squirrel.Core;
+using Squirrel.Pipeline;
 using Xunit.Abstractions;
 
 namespace Squirrel.Tests;
@@ -54,6 +55,82 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
     private Task Repos(string id, string tools, string status = StepStatus.Done) =>
         Service<IStepStore>().AddAsync(id, new CaptureStep(PipelineSteps.Repos, "ToolRepos", "1", status, null, null,
             JsonDocument.Parse($$"""{"tools":{{tools}}}""").RootElement.Clone(), null), default);
+
+    private Task Step(string id, string step, object result) =>
+        Service<IStepStore>().AddAsync(id, new CaptureStep(step, step, "1", StepStatus.Done, null, null,
+            JsonSerializer.SerializeToElement(result, SquirrelJson.Options), null, Guid.NewGuid().ToString()), default);
+
+    private async Task<List<string>> MakeItems(string id)
+    {
+        var step = new FoundItems(Service<ICaptureStore>(), Service<IStepStore>(), Service<IContentStore>(), Service<IProcessingQueue>(),
+            Service<IKnowledgeStore>(), Mine, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance,
+            ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]));
+        var outcome = await step.RunAsync(new PipelineContext((await Service<ICaptureStore>().GetAsync(id, default))!), default);
+        await Step(id, PipelineSteps.Found, outcome.Result!);
+        return outcome.Result!["found"]!.AsArray().Select(e => (string)e!["itemId"]!).ToList();
+    }
+
+    private static PostThing Book(int i, string said) => new("book", $"Book {i}", $"Author {i}", said, "10/10", ["screen"])
+    {
+        Status = ToolStatus.Confirmed,
+        Url = $"https://www.goodreads.com/book/isbn/{Guid.NewGuid():N}",
+        Title = $"Book {i}",
+        Details = new Dictionary<string, object> { ["year"] = 2021 },
+        Text = $"Book {i} by Author {i}",
+    };
+
+    [Fact]
+    public async Task The_ten_books_of_a_reel_are_ten_items_that_link_back_with_the_words_of_the_reel()
+    {
+        var reel = await Reel("Ten books");
+        var books = Enumerable.Range(1, 10).Select(i => Book(i, "Said " + i)).ToArray();
+        await Step(reel, PipelineSteps.Things, new { things = books.Append(new PostThing("film", "Arrival", null, null, null, [])) });
+
+        var ids = await MakeItems(reel);
+        foreach (var id in ids)
+        {
+            await Step(id, PipelineSteps.Summarise, new { suggestedTags = Array.Empty<string>() });
+            await MakeItems(id);
+        }
+
+        for (var i = 0; i < ids.Count; i++)
+        {
+            Assert.Equal($$"""["book","book-{{i + 1}}"]""", Raw(await Get(ids[i]), "tags"));
+        }
+
+        var post = await Get(reel);
+        var book = await Get(ids[0]);
+        log.WriteLine(post.GetRawText());
+        log.WriteLine(book.GetRawText());
+
+        Assert.Equal(ids, post.GetProperty("things").EnumerateArray().Select(t => t.GetProperty("itemId").GetString()!));
+        Assert.Equal($$"""{"kind":"book","label":"Books","name":"Book 1","maker":"Author 1","said":"Said 1","rating":"10/10","seen":["screen"],"status":"confirmed","url":"{{books[0].Url}}","title":"Book 1","details":{"year":2021},"itemId":"{{ids[0]}}"}""",
+            post.GetProperty("things")[0].GetRawText());
+        Assert.Equal(Raw(post, "things"), Raw(await Listed(reel), "things"));
+        Assert.Equal("""{"kind":"book","label":"Books","name":"Book 1","maker":"Author 1","details":{"year":2021}}""", Raw(book, "thing"));
+        Assert.Equal((reel, "Said 1", "10/10"), (book.GetProperty("related")[0].GetProperty("id").GetString(),
+            book.GetProperty("related")[0].GetProperty("said").GetString(), book.GetProperty("related")[0].GetProperty("rating").GetString()));
+        Assert.Equal(Enumerable.Range(1, 10).Select(i => "Said " + i),
+            post.GetProperty("related").EnumerateArray().Select(r => r.GetProperty("said").GetString()!).OrderBy(s => int.Parse(s[5..])));
+
+        await Send(HttpMethod.Delete, "/api/captures/" + ids[0]);
+
+        Assert.Equal("null", Raw((await Get(reel)).GetProperty("things")[0], "itemId"));
+    }
+
+    [Fact]
+    public async Task An_item_with_only_tools_of_an_earlier_release_shows_them_and_as_things()
+    {
+        var id = await Reel();
+        await Repos(id, """[{"name":"CLI","status":"confirmed","url":"https://github.com/octo/cli","title":"octo/cli"}]""");
+
+        var item = await Get(id);
+
+        Assert.Equal("""[{"name":"CLI","status":"confirmed","url":"https://github.com/octo/cli","title":"octo/cli"}]""", Raw(item, "tools"));
+        Assert.Equal("""[{"kind":"tool","label":"Tools","name":"CLI","maker":null,"said":null,"rating":null,"seen":[],"status":"confirmed","url":"https://github.com/octo/cli","title":"octo/cli","details":{},"itemId":null}]""",
+            Raw(item, "things"));
+        Assert.Equal("null", Raw(item, "thing"));
+    }
 
     private Task<JsonElement> Get(string id) => Send(HttpMethod.Get, "/api/captures/" + id);
 

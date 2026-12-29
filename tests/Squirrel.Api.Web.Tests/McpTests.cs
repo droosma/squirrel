@@ -102,6 +102,33 @@ public class McpTests : IClassFixture<McpTests.Host>
     }
 
     [Fact]
+    public void The_things_of_a_post_and_of_an_item_and_the_words_about_them_are_wrapped()
+    {
+        var details = new { author = "d1" };
+        var body = new
+        {
+            id = "c1",
+            things = new[] { new { kind = "book", name = "n1", maker = "m1", said = "s1", rating = "r1", title = "t1", details, itemId = "i1" } },
+            thing = new { kind = "book", name = "n2", maker = "m2", details = new { author = "d2" } },
+            related = new[] { new { id = "c2", said = "s3", rating = "r3" } },
+        };
+
+        var json = Squirrel.Mcp.UntrustedContent.Render(body, SquirrelJson.Options);
+
+        foreach (var (value, source) in new[]
+        {
+            ("n1", "model-generated"), ("m1", "model-generated"), ("s1", "model-generated"), ("r1", "model-generated"), ("t1", "fetched-web-page"),
+            ("d1", "fetched-web-page"), ("n2", "model-generated"), ("m2", "model-generated"), ("d2", "fetched-web-page"),
+            ("s3", "model-generated"), ("r3", "model-generated"),
+        })
+        {
+            Assert.Matches($"source=\\\\?\"{source}\\\\?\" boundary=[^>]+>\\\\n{value}\\\\n</untrusted-content", json);
+        }
+
+        Assert.DoesNotContain("item=\\\"i1", json);
+    }
+
+    [Fact]
     public async Task Get_item_wraps_stored_page_text_that_tries_to_close_the_wrapper()
     {
         var id = Guid.NewGuid().ToString();

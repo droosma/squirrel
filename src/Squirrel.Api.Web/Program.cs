@@ -23,6 +23,7 @@ await config.AddStoredSettingsAsync(CancellationToken.None);
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<RestartHold>();
+builder.Services.AddSingleton(ThingKind.Labels());
 builder.Services.AddSingleton<CaptureService>();
 builder.Services.AddSingleton<CaptureEndpoints>();
 // The instance owner for the read-time rule on items with no owner (D98, D99); OwnerPolicy is also the caller's scope on the capture endpoints.

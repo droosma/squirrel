@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Squirrel.Core;
 
 namespace Squirrel.Pipeline;
 
@@ -41,6 +42,9 @@ public sealed partial record ThingKind(string Name, string Label, string? Tag, i
 
         return kinds;
     }
+
+    public static ThingLabels Labels() =>
+        new(LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]).ToDictionary(k => k.Name, k => k.Label, StringComparer.Ordinal));
 
     private static ThingKind Parse(string file, string content, IReadOnlyCollection<string> finders)
     {

@@ -31,10 +31,10 @@ public class FoundItemsTests
         knowledge = new InMemoryKnowledgeStore(items);
         queue = new InMemoryProcessingQueue(time);
         readingQueue = new InMemoryReadingQueueStore(items, knowledge, time);
-        step = new FoundItems(items, items, items, queue, knowledge, Me, options, time, NullLogger<FoundItems>.Instance);
+        step = new FoundItems(items, items, items, queue, knowledge, Me, options, time, NullLogger<FoundItems>.Instance, TestKinds.All);
     }
 
-    private sealed record Found(string Url, string? ItemId, string? Tool, bool Created, string? Skipped);
+    private sealed record Found(string Url, string? ItemId, string? Name, bool Created, string? Skipped);
 
     private async Task<CaptureItem> SaveAsync(string id, string url, ItemOwner? owner = null)
     {
@@ -96,7 +96,7 @@ public class FoundItemsTests
 
         var found = await RunAsync(reel, "Watch https://youtu.be/dQw4w9WgXcQ.");
 
-        Assert.Equal([(Repo, "icm", true), (Video, null, true)], found.Select(f => (f.Url, f.Tool, f.Created)));
+        Assert.Equal([(Repo, "icm", true), (Video, null, true)], found.Select(f => (f.Url, f.Name, f.Created)));
         await AssertNotInReadingQueueAsync(found);
         var repo = (await items.GetAsync(found[0].ItemId!, Ct))!;
         Assert.Equal((Repo, FoundItems.Client, SourceTypes.GitHub, CaptureStatus.Captured, (string?)null, Mine),
@@ -154,7 +154,7 @@ public class FoundItemsTests
         var store = DispatchProxy.Create<ICaptureStore, BeforeCreate>();
         ((BeforeCreate)store).Inner = items;
         ((BeforeCreate)store).Before = () => delete ??= users.DeleteAllAsync(Mine, Ct);
-        var racing = new FoundItems(store, items, items, queue, knowledge, Me, options, time, NullLogger<FoundItems>.Instance);
+        var racing = new FoundItems(store, items, items, queue, knowledge, Me, options, time, NullLogger<FoundItems>.Instance, TestKinds.All);
 
         await racing.RunAsync(new PipelineContext(reel) { Text = Repo }, Ct);
         await delete!;
@@ -212,7 +212,7 @@ public class FoundItemsTests
 
         var found = Assert.Single(await RunAsync(reel));
 
-        Assert.Equal((Article + "?page=2", (string?)null, true), (found.Url, found.Tool, found.Created));
+        Assert.Equal((Article + "?page=2", (string?)null, true), (found.Url, found.Name, found.Created));
         var article = (await items.GetAsync(found.ItemId!, Ct))!;
         Assert.Equal((FoundItems.Client, SourceTypes.Web, Mine), (article.Client, article.SourceType, article.Owner!));
         Assert.Equal([("reel", article.Id)], (await EdgesAsync("reel")).Select(e => (e.FromId, e.ToId)));
@@ -267,17 +267,17 @@ public class FoundItemsTests
     private static string Repos(int from, int count) => string.Join(' ', Enumerable.Range(from, count).Select(i => $"https://github.com/o/r{i}"));
 
     [Fact]
-    public async Task The_ninth_address_is_over_the_limit_also_in_a_later_run()
+    public async Task The_twenty_first_address_is_over_the_limit_also_in_a_later_run()
     {
         var reel = await SaveAsync("reel", Reel);
 
-        var found = await RunAsync(reel, Repos(1, 9));
-        var again = await RunAsync(reel, Repos(1, 9));
+        var found = await RunAsync(reel, Repos(1, 21));
+        var again = await RunAsync(reel, Repos(1, 21));
 
-        Assert.Equal(8, found.Count(f => f.Created));
-        Assert.Equal(((string?)null, "limit"), (found[8].ItemId, found[8].Skipped));
-        Assert.Equal("limit", again[8].Skipped);
-        Assert.Equal(9, await CountAsync());
+        Assert.Equal(20, found.Count(f => f.Created));
+        Assert.Equal(((string?)null, "limit"), (found[20].ItemId, found[20].Skipped));
+        Assert.Equal("limit", again[20].Skipped);
+        Assert.Equal(21, await CountAsync());
     }
 
     [Theory]
@@ -290,7 +290,7 @@ public class FoundItemsTests
         using var cancel = new CancellationTokenSource();
         var links = DispatchProxy.Create<IKnowledgeStore, StoppingLinks>();
         ((StoppingLinks)links).Cancel = cancelled ? cancel : null;
-        var failing = new FoundItems(items, items, items, queue, links, Me, options, time, NullLogger<FoundItems>.Instance);
+        var failing = new FoundItems(items, items, items, queue, links, Me, options, time, NullLogger<FoundItems>.Instance, TestKinds.All);
 
         await Assert.ThrowsAnyAsync<Exception>(() => failing.RunAsync(new PipelineContext(reel) { Text = Repos(1, 3) }, cancel.Token));
         var again = await RunAsync(reel, Repos(1, 3));

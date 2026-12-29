@@ -240,19 +240,19 @@ A site or a search that fails (timeout, blocked address, not found, too large, n
 
 ### Found items (step `found`, D134, D135)
 
-**`found`** (handler `FoundItems`) is the step after `articles`, in lane `knowledge`. It makes items of the videos, repositories and articles that a post presents and connects them.
+**`found`** (handler `FoundItems`) is the step after `articles`, in lane `knowledge`. It makes items of the things, videos, repositories and articles that a post presents and connects them. The things come first, by the rules of "Items of things".
 
 | Source item | Addresses |
 |---|---|
-| `instagram` | its `confirmed` tools, its `confirmed` links, and the YouTube video and GitHub repository URLs in `text` |
-| `youtube` | its `confirmed` tools and the GitHub repository URLs in the video description |
+| `instagram` | its things, its `confirmed` links, and the YouTube video and GitHub repository URLs in `text` |
+| `youtube` | its things and the GitHub repository URLs in the video description |
 | any other | none |
 
 An `instagram` or `youtube` item also gives the address of each `confirmed` article of its latest `articles` result (step `articles`, D910).
 
 A `guess` gives no item. GitHub URLs follow "Repository addresses". Addresses are made canonical: `https://github.com/<owner>/<repo>` and `https://www.youtube.com/watch?v=<id>`. Other GitHub and YouTube pages are ignored, and so is the source item's own address. The address of an article is canonical too: `https`, no fragment and no `utm_*` query parameter. Two article addresses are the same when host (without `www.`), path (without a final `/`) and the other query parameters are the same. A found article gets the `found via` label and the automatic tags as every found item, and it gives no further found items. For each address:
 
-1. Use the item of the same owner with that canonical address (owner-scoped list search, exact compare, archived items too). Such an item stays unchanged.
+1. Use the item of the same owner with that canonical address (owner-scoped list search, exact compare, archived items too), or the item of the thing ("Items of things"). Such an item stays unchanged, but see "Text".
 2. Else, when an earlier `found` result of the source item lists the address with an `itemId` or as `deleted`, the user deleted that item: skip it (`deleted`), do not make it again. An address that was only skipped for a limit (`limit`, `daily-limit`) never had an item and is tried again.
 3. Else make an item: `client` `squirrel/found`, the owner of the source item, no note, `capturedAt` now, and an id made from owner and address, so a second run or a parallel one makes no double.
 
@@ -260,8 +260,8 @@ Then add the `mentions` edge from the source item to that item ("Knowledge store
 
 | Limit | Config | Default | `skipped` |
 |---|---|---|---|
-| Items made for one source item, over all its runs | `Found:MaxPerItem` | 8 | `limit` |
-| Items made per UTC day (the count is in worker memory, as for the backfill) | `Found:MaxPerDay` | 40 | `daily-limit` |
+| Items made for one source item, over all its runs | `Found:MaxPerItem` | 20 | `limit` |
+| Items made per UTC day (the count is in worker memory, as for the backfill) | `Found:MaxPerDay` | 100 | `daily-limit` |
 
 An item counts for both limits as soon as it is stored. A run that stops after that (an error or a cancel) adds a `found` result with status `failed` that lists what it did, so a retry counts those items.
 
@@ -275,11 +275,11 @@ The `found` step also applies tags without a tap (capture contract "Automatic ta
 
 | Item | Tags it adds |
 |---|---|
-| An item with tools | the tool names, then up to 3 of its suggested tags |
-| A found item | the name of its tool (from the `found` result of the item it was found via; none when the address was no tool), then up to 3 of its suggested tags |
+| An item with things | the names of the things, then up to 3 of its suggested tags |
+| A found item | the `tag` of the kind of its thing and the name of the thing (from the `found` result of the item it was found via; none when the address was of no thing), then up to 3 of its suggested tags |
 | Any other | none |
 
-Each tag goes through the tag rules of the capture contract and the variant rule against the owner's existing tags (see `ClaudeCodeHeadless` under "Step results and history"). The tags of the user stay and come first, and the total is at most the tag limit of an item; what does not fit is dropped. The write uses the user-field update of the store, so a tag that the user adds at the same time is kept; `updatedAt` does not change. The step applies no tag, the tool names included, while the latest `summarise` result of the item is missing or not `done`; a later run applies them. It happens once for each item: the `found` result records `tagsApplied`, and a later run adds nothing. So a removed tag stays away. The summary prompt asks for the broad subject tags first (for example `ai-skills`, `development`); this raises the version of `ClaudeCodeHeadless`.
+Each tag goes through the tag rules of the capture contract and the variant rule against the owner's existing tags (see `ClaudeCodeHeadless` under "Step results and history"). The tags of the user stay and come first, and the total is at most the tag limit of an item; what does not fit is dropped. The write uses the user-field update of the store, so a tag that the user adds at the same time is kept; `updatedAt` does not change. The step applies no tag, the thing names included, while the latest `summarise` result of the item is missing or not `done`; a later run applies them. It happens once for each item: the `found` result records `tagsApplied`, and a later run adds nothing. So a removed tag stays away. The summary prompt asks for the broad subject tags first (for example `ai-skills`, `development`); this raises the version of `ClaudeCodeHeadless`.
 
 ### Digest runs and backfill (D93, D94)
 
@@ -508,7 +508,7 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `GitHubLinks` | `links=2` |
 | `KnowledgeDistil` | model, text cut (`maxTextChars=8000`), candidate limit (5), merge threshold (0.8), both system prompts, both JSON schemas. Handler version 4 (D910): `articles`. Handler version 5 (#919): `heard` and `names` of an article |
 | `ToolRepos` | model, system prompt, JSON schema, candidate limit (8), thresholds (0.8, 0.5) |
-| `FoundItems` | `Found:Enabled`, `Found:MaxPerItem`, `Found:MaxPerDay`. Handler version 2 (D136): the step applies the automatic tags and records `tagsApplied`. Handler version 3: "Repository addresses". Handler version 4 (D910): the confirmed articles |
+| `FoundItems` | `Found:Enabled`, `Found:MaxPerItem`, `Found:MaxPerDay`. Handler version 2 (D136): the step applies the automatic tags and records `tagsApplied`. Handler version 3: "Repository addresses". Handler version 4 (D910): the confirmed articles. Handler version 5 (D1072): items of things |
 | `ArticleFind` | model, both system prompts, both JSON schemas, thresholds (0.8, 0.5), candidate limit (40), age limit (60 days), requests (6 for each site, 16 and 60 seconds for all sites, 6 to Hacker News), made hosts (4). Handler version 2 (#916): percentages, weak numbers, the date of a reel and the sitemap. Handler version 3 (#919): made hosts. Handler version 4 (#959): one order of hosts, start pages first, `hosts`, `candidates` and `reason` in the result |
 | `ItemExtracts` | model, the system prompt and JSON schema of each kind file, the maximum of each kind, text cut (80 000) |
 | `ItemLearnings` | model, both system prompts, both JSON schemas, text cut (80 000), candidate limit (80), learning limits (12 and 5). Handler version 2 (#980): texts end after a whole word, and `arxiv` items get learnings. So the backfill runs the older items again |
@@ -543,7 +543,7 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | `KnowledgeDistil` | See "The distil step and lane `knowledge`" |
 | `Things` | See "Things", "Result". Its `repos` result has `tools` (array of `{ "name", "status", "url", "title" }`, the values of the client field `tools`), `calls`, and `error` when a part failed |
 | `ArticleFind` | `articles` (array of `{ "about", "status": "confirmed", "guess" or "none", "url", "title", "facts" (count of facts in the page) }`; `url` and `title` are null for `none`; `hosts` (the hosts of the article that got a request, in the order of their first request), `candidates` (count of different candidates that Claude got for the article) and `reason`) and `calls` (0 to 4: 2 for each round). `reason` is null for `confirmed`. Else it says how far the article came: `no-candidates` (there was no candidate), `none-chosen` (the first call chose none), `page-not-read` (no chosen page could be read) or `not-confirmed` (a page was read and the second call or the rules of code did not confirm it) |
-| `FoundItems` | `found` (array of `{ "url", "itemId", "tool" (tool name or null), "created", "skipped" }`; `skipped` is null, `limit`, `daily-limit` or `deleted`; `itemId` is null when there is no item), and `tagsApplied` (true once the step applied the automatic tags of this item; a later result keeps it) |
+| `FoundItems` | `found` (array of `{ "url", "itemId", "kind", "name", "maker" (the three of the thing, else null), "created", "skipped" }`; a result of an earlier release has `tool` (tool name or null) in place of the three; `skipped` is null, `limit`, `daily-limit` or `deleted`; `itemId` is null when there is no item), and `tagsApplied` (true once the step applied the automatic tags of this item; a later result keeps it) |
 | `ItemLearnings` | `learnings` (entries written), `joined` (entries that joined a learning of another item), `asked` (questions stored), `calls` (0 to 3), `charsIn`, `charsOut` (as for `KnowledgeDistil`), and `error` when a call failed |
 | `ClaudeCodeHeadless` | `summary`, `title` (D62), `suggestedTags`, `model`. `suggestedTags` is an array of `{ "tag", "kind" }` (D39, amended 2026-12-02): `kind` is `existing` (at most 5) or `new` (at most 3). The prompt offers only the existing tags of the item owner's items (D97; an item with no owner counts as the instance owner's, and with no instance owner none are offered), so a suggestion never carries another user's tag. Claude may return any tag. The worker normalizes each one with the tag rules and drops the empty ones and the duplicates. A tag that equals an existing tag after a variant rule (the same without `-`, or with or without a final `s`) becomes that existing tag. The worker applies none of them: the user adds one by a tap (PATCH of `tags`). The exception is "Automatic tags" (D136). Older results hold plain strings; a reader treats a string as `existing`. |
 
@@ -826,7 +826,7 @@ A thing is something that a post presents by name: a tool, a book, an article. S
 
 A kind of thing is not a kind of extract ("Extracts"). An extract is a sentence about the page. A thing has a name and can become an item.
 
-This section is the target. Not built yet: the articles finder, items made from things ("Items of things") and the client field `things`. For those the sections "Articles" and "Found items" describe the code. The task that builds a part removes the old text in the same change.
+This section is the target. Not built yet: the articles finder. For that the section "Articles" describes the code. The task that builds a part removes the old text in the same change.
 
 ### The parts
 
@@ -1027,7 +1027,7 @@ A new item of a `named` thing with a `maker` gets the id of 2. A new item of ano
 
 **Limits.** `Found:MaxPerItem` is 20 and `Found:MaxPerDay` is 100 by default.
 
-**Text.** A `confirmed` thing with a `text` of its finder gives the new item that text: the step stores the artifact `thing` (`{ "kind", "text", "made" }`, `made` false) on the item. A new item whose address is the search address also gets this artifact, with a text that Squirrel makes itself (`made` true): the `name`, then `by` and the `maker` when there is one, then the `said` of the post when there is one. So no run requests a search page. When a later run or post confirms the thing and its finder gives a `text`, an item with `made` true gets that text, once: the step replaces the artifact, with `made` false, and queues a run of the item from `fetch`. A text that the user changed stays. Else a later run or post does not change the text. In each run of such an item, also from a sweep or a reprocess, `fetch` and `extract` read this artifact and make no request.
+**Text.** A `confirmed` thing with a `text` of its finder gives the new item that text: the step stores the artifact `thing` (`{ "kind", "text", "made" }`, `made` false) on the item. A new item whose address is the search address also gets this artifact, with a text that Squirrel makes itself (`made` true): the `name`, then `by` and the `maker` when there is one, then the `said` of the post when there is one. So no run requests a search page. When a later run or post confirms the thing and its finder gives a `text`, an item with `made` true gets that text, once: the step replaces the artifact, with `made` false, and queues a run of the item from `fetch`. A text that the user changed stays. Else a later run or post does not change the text. In each run of such an item, also from a sweep or a reprocess, `fetch` and `extract` read this artifact and make no request: the handler `ThingText` takes the place of the two handlers, and `extract` writes the artifact `text` and the item title. The step stores the artifact before it queues the new item. A run that stops between the item and the artifact stores it at the retry, when the item still has the status `captured`, and queues the item. A new item with this artifact gets the `title` of the thing, else its name.
 
 **Tags.** A found item of a thing gets the `tag` of its kind, then the name of the thing, then up to 3 of its suggested tags. A post with things gets the names of its things, then up to 3 of its suggested tags. The other rules of "Automatic tags" stay: the tags go on once, and a tag that the user removes stays away.
 

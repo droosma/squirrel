@@ -54,7 +54,7 @@ public static partial class UntrustedContent
         {
             case JsonObject obj:
                 // A recall claim has no id of its own: it names the item it comes from.
-                if (forced is null && (obj["id"] ?? obj["itemId"]) is JsonValue { } id && id.TryGetValue<string>(out var s))
+                if (forced is null && parent != "things" && (obj["id"] ?? obj["itemId"]) is JsonValue { } id && id.TryGetValue<string>(out var s))
                 {
                     item = s;
                 }
@@ -72,6 +72,9 @@ public static partial class UntrustedContent
                         // Contract v25: the creator of a connected item is a name from its page.
                         "related" or "items" when name == "creator" && forced is null => "fetched-web-page",
                         "problem" when name == "message" => "pipeline-error",
+                        // Contract v32: the things of a post.
+                        "things" when name == "title" && forced is null => "fetched-web-page",
+                        "things" or "thing" or "related" when name is "maker" or "said" or "rating" && forced is null => ModelGenerated,
                         _ => Sources.GetValueOrDefault(name) ?? forced,
                     };
                     if (source is not null && value is JsonValue v && v.TryGetValue<string>(out var text))
@@ -86,7 +89,10 @@ public static partial class UntrustedContent
                     }
                     else
                     {
-                        Wrap(value, item, boundary, name, forced ?? (name == "result" || (wrapTags && name == "tags") ? ModelGenerated : null), wrapTags);
+                        var below = forced
+                            ?? (name == "details" && parent is "things" or "thing" ? "fetched-web-page"
+                                : name == "result" || (wrapTags && name == "tags") ? ModelGenerated : null);
+                        Wrap(value, item, boundary, name, below, wrapTags);
                     }
                 }
 

@@ -22,11 +22,12 @@ public sealed record CaptureResult(CaptureOutcome Outcome, CaptureResponse? Resp
 /// <paramref name="knowledge"/> holds the edges between items; the Azure host has none, and then <c>foundVia</c> and <c>related</c> are null.
 /// <paramref name="learnings"/> holds the learnings (D928); the Azure host has none, and then the learnings fields are null.
 /// <paramref name="extracts"/> holds the entries of the extract kinds; the Azure host has none, and then <c>extracts</c> is null.
+/// <paramref name="thingLabels"/> names the kinds of things of this release; without it <c>things</c> and <c>thing</c> are null.
 /// <paramref name="readingQueue"/> is the reading queue (D104); the Azure host has none, and then <c>queue</c> is ignored.
 /// </summary>
 public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger, IStepStore? steps = null,
     IReadingQueueStore? readingQueue = null, IContentStore? content = null, IKnowledgeStore? knowledge = null, ILearningStore? learnings = null,
-    IExtractStore? extracts = null, ExtractKinds? kinds = null)
+    IExtractStore? extracts = null, ExtractKinds? kinds = null, ThingLabels? thingLabels = null)
 {
     /// <summary>
     /// Captures an item. <paramref name="owner"/> is the caller's (provider, userId): the server sets it on the item
@@ -111,7 +112,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
     /// <summary>The fields of a list item that are read when it is returned.</summary>
     private async Task<IReadOnlyList<CaptureListItem>> WithReadFieldsAsync(OwnerScope scope, IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken) =>
-        await WithLearningCountsAsync(scope, await WithFoundViaAsync(scope, await WithToolsAsync(await WithProblemsAsync(await WithSuggestionsAsync(items, cancellationToken), cancellationToken), cancellationToken), cancellationToken), cancellationToken);
+        await WithLearningCountsAsync(scope, await WithFoundViaAsync(scope, await WithThingsAsync(scope, await WithToolsAsync(await WithProblemsAsync(await WithSuggestionsAsync(items, cancellationToken), cancellationToken), cancellationToken), cancellationToken), cancellationToken), cancellationToken);
 
     /// <summary>Adds <c>learningCount</c> and <c>knownLearnings</c> (contract v23), with one learning-store call and at most one step-store call for the page.</summary>
     private async Task<IReadOnlyList<CaptureListItem>> WithLearningCountsAsync(OwnerScope scope, IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
@@ -164,6 +165,71 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
     private static IReadOnlyList<ToolInfo>? ToolsOf(CaptureStep? repos) => repos?.Status == StepStatus.Done ? ToolInfo.FromResult(repos.Result) : null;
 
+    private sealed record PostFinds(IReadOnlyList<StoredThing> Things, IReadOnlyList<FoundThing> Found);
+
+    /// <summary>The things of each post and the items that they got, with one step-store call for each of the three steps.</summary>
+    private async Task<IReadOnlyDictionary<string, PostFinds>> PostFindsAsync(IReadOnlyCollection<string> postIds, CancellationToken cancellationToken)
+    {
+        if (steps is null || thingLabels is null || postIds.Count == 0)
+        {
+            return new Dictionary<string, PostFinds>();
+        }
+
+        var things = await steps.LatestStepsAsync(postIds, PipelineSteps.Things, cancellationToken);
+        var repos = await steps.LatestStepsAsync(postIds, PipelineSteps.Repos, cancellationToken);
+        var found = await steps.LatestStepsAsync(postIds, PipelineSteps.Found, cancellationToken);
+        return postIds.ToDictionary(id => id,
+            id => new PostFinds(StoredThing.Of(things.GetValueOrDefault(id), repos.GetValueOrDefault(id)), FoundThing.Of(found.GetValueOrDefault(id))),
+            StringComparer.Ordinal);
+    }
+
+    /// <summary>Adds <c>things</c> (contract v32). Only an instagram or youtube item has any.</summary>
+    private async Task<IReadOnlyList<CaptureListItem>> WithThingsAsync(OwnerScope scope, IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
+    {
+        var ids = items.Where(i => i.SourceType is SourceTypes.Instagram or SourceTypes.YouTube).Select(i => i.Id).ToList();
+        var posts = await PostFindsAsync(ids, cancellationToken);
+        var exists = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var result = new List<CaptureListItem>(items.Count);
+        foreach (var item in items)
+        {
+            result.Add(posts.TryGetValue(item.Id, out var post) ? item with { Things = await ThingsOfAsync(scope, post, exists, cancellationToken) } : item);
+        }
+
+        return result;
+    }
+
+    private async Task<IReadOnlyList<ThingInfo>?> ThingsOfAsync(OwnerScope scope, PostFinds post, Dictionary<string, bool> exists, CancellationToken cancellationToken)
+    {
+        var things = new List<ThingInfo>();
+        foreach (var thing in post.Things)
+        {
+            if (!thingLabels!.ByKind.TryGetValue(thing.Kind, out var label))
+            {
+                continue;
+            }
+
+            var itemId = post.Found.FirstOrDefault(f => thing.Is(f.Kind, f.Name, f.Maker))?.ItemId;
+            if (itemId is not null)
+            {
+                if (!exists.TryGetValue(itemId, out var there))
+                {
+                    exists[itemId] = there = await store.GetAsync(scope, itemId, cancellationToken) is not null;
+                }
+
+                itemId = there ? itemId : null;
+            }
+
+            things.Add(new ThingInfo(thing.Kind, label, thing.Name, thing.Maker, thing.Said, thing.Rating, thing.Seen, thing.Status, thing.Url,
+                thing.Title, thing.Details, itemId));
+        }
+
+        return things.Count == 0 ? null : things;
+    }
+
+    /// <summary>The thing of the post that the item with this id is of, or null.</summary>
+    private static StoredThing? ThingOf(PostFinds? post, string itemId) =>
+        post?.Found.Where(f => f.ItemId == itemId).Select(f => post.Things.FirstOrDefault(t => t.Is(f.Kind, f.Name, f.Maker))).FirstOrDefault(t => t is not null);
+
     /// <summary>Adds <c>foundVia</c> (contract v17) to the found items, with one edge call for the page.</summary>
     private async Task<IReadOnlyList<CaptureListItem>> WithFoundViaAsync(OwnerScope scope, IReadOnlyList<CaptureListItem> items, CancellationToken cancellationToken)
     {
@@ -203,22 +269,26 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         return result;
     }
 
-    /// <summary><c>foundVia</c> and <c>related</c> (contract v17, v25) of one item. Only items in <paramref name="scope"/> are named.</summary>
-    private async Task<(FoundVia? FoundVia, IReadOnlyList<RelatedItem>? Related)> ConnectionsAsync(OwnerScope scope, CaptureItem item, CaptureStep? articles, CancellationToken cancellationToken)
+    /// <summary><c>foundVia</c>, <c>related</c> and <c>thing</c> (contract v17, v25, v32) of one item. Only items in <paramref name="scope"/> are named.</summary>
+    private async Task<(FoundVia? FoundVia, IReadOnlyList<RelatedItem>? Related, ItemThing? Thing)> ConnectionsAsync(OwnerScope scope, CaptureItem item, CaptureStep? articles, CancellationToken cancellationToken)
     {
         if (knowledge is null)
         {
-            return (null, null);
+            return (null, null, null);
         }
 
         FoundVia? foundVia = null;
         var related = new List<RelatedItem>();
         var facts = ConfirmedFacts(articles);
-        foreach (var edge in await knowledge.ListItemEdgesAsync(KnowledgeOwnerOf(scope), [item.Id], cancellationToken))
+        ItemThing? itemThing = null;
+        var edges = await knowledge.ListItemEdgesAsync(KnowledgeOwnerOf(scope), [item.Id], cancellationToken);
+        var posts = await PostFindsAsync(edges.Select(e => e.FromId).Distinct().ToList(), cancellationToken);
+        foreach (var edge in edges)
         {
             var mentions = edge.FromId == item.Id;
             var needsFoundVia = !mentions && foundVia is null && item.Client == CaptureClients.Found;
-            if (related.Count >= ItemRelation.MaxRelated && !needsFoundVia)
+            var needsThing = !mentions && itemThing is null && ThingOf(posts.GetValueOrDefault(edge.FromId), item.Id) is not null;
+            if (related.Count >= ItemRelation.MaxRelated && !needsFoundVia && !needsThing)
             {
                 continue;
             }
@@ -233,20 +303,26 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
                 foundVia = new FoundVia(other.Id, Heading(other));
             }
 
+            var said = ThingOf(posts.GetValueOrDefault(edge.FromId), edge.ToId);
+            if (needsThing && thingLabels!.ByKind.TryGetValue(said!.Kind, out var label))
+            {
+                itemThing = new ItemThing(said.Kind, label, said.Name, said.Maker, said.Details);
+            }
+
             if (related.Count < ItemRelation.MaxRelated)
             {
                 related.Add(new RelatedItem(other.Id, Heading(other), other.Url, other.SourceType, mentions ? ItemRelation.Mentions : ItemRelation.MentionedBy,
-                    null, other.CapturedAt, mentions && PageAddress.Page(other.Url) is { } address && facts.TryGetValue(address.Key, out var count) ? count : null));
+                    null, other.CapturedAt, mentions && PageAddress.Page(other.Url) is { } address && facts.TryGetValue(address.Key, out var count) ? count : null, said?.Said, said?.Rating));
             }
         }
 
         if (related.Count == 0)
         {
-            return (foundVia, null);
+            return (foundVia, null, itemThing);
         }
 
         var names = await knowledge.ListCreatorNamesAsync(KnowledgeOwnerOf(scope), [.. related.Select(r => r.Id)], cancellationToken);
-        return (foundVia, related.Select(r => r with { Creator = names.GetValueOrDefault(r.Id) }).ToList());
+        return (foundVia, related.Select(r => r with { Creator = names.GetValueOrDefault(r.Id) }).ToList(), itemThing);
     }
 
     /// <summary>The facts of each confirmed article of an articles result, by the address of its page. Stored data is checked again.</summary>
@@ -338,8 +414,12 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var problem = steps is not null && ProblemInfo.IsProblemStatus(item.Status)
             && (await steps.LatestProblemStepsAsync([id], cancellationToken)).TryGetValue(id, out var s) ? ProblemInfo.From(s) : null;
         var latest = CaptureStep.LatestPerStep(history);
-        var (foundVia, related) = await ConnectionsAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Articles), cancellationToken);
+        var (foundVia, related, thing) = await ConnectionsAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Articles), cancellationToken);
         var tools = steps is null ? null : ToolsOf(latest.FirstOrDefault(x => x.Step == PipelineSteps.Repos));
+        var things = (await PostFindsAsync(item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube ? [id] : [], cancellationToken))
+            .GetValueOrDefault(id) is { } post
+            ? await ThingsOfAsync(scope, post, new(StringComparer.Ordinal), cancellationToken)
+            : null;
         var learned = await LearningsOfAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Learnings), cancellationToken);
         var creator = knowledge is null ? null : await knowledge.GetCreatorAsync(scope, id, cancellationToken);
         return item with
@@ -347,6 +427,8 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             Steps = latest,
             Problem = problem,
             Tools = tools,
+            Things = things,
+            Thing = thing,
             FoundVia = foundVia,
             Related = related,
             Learnings = learned,
