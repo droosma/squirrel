@@ -272,6 +272,12 @@ public class DisplayTitleTests
         Assert.Equal("page", PipelineRunner.DisplayTitleFor(links[..1], null, " page "));
     }
 
+    [Theory]
+    [InlineData("( ", 79)]
+    [InlineData("((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((  ", 4)]
+    public void A_title_cut_drops_loose_text_before_a_word_that_fits(string start, int length) =>
+        Assert.Equal(new string('t', length), PipelineRunner.DisplayTitleFor(null, null, start + new string('t', length)));
+
     [Fact]
     public void A_title_cut_does_not_split_a_surrogate_pair()
     {
