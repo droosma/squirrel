@@ -1,5 +1,6 @@
 // Stored settings for an admin (capture contract v15, "Settings"): the calls and the rules of the Settings page.
 // No DOM here. A secret never comes back from the server and is never put into a field.
+import { PROVIDER_NAMES } from './logins.js';
 import { call } from './users.js';
 
 export const SETTINGS_URL = '/api/settings';
@@ -122,15 +123,21 @@ export function stateText(name, setting) {
     if (!SECRETS.has(name)) return `saved here, ${changed}`;
     return ['set', setting.last4 && `ends in ${setting.last4}`, changed].filter(Boolean).join(', ');
   }
-  if (setting.isSet === null) return 'not saved here; a value on the server counts';
-  return setting.isSet ? 'set on the server' : 'not set';
+  if (setting.isSet === null) return 'a value on the server counts';
+  return setting.isSet ? 'from the server' : '';
 }
 
-/** A Claude Code token is valid for one year. Returns the warning from 30 days before that, else ''. */
-export function tokenWarning(setting, now = new Date()) {
-  if (setting?.source !== 'stored') return '';
+/** A Claude Code token is valid for one year from the day it was saved. */
+function tokenEnd(setting) {
   const end = new Date(setting.updatedAt);
   end.setUTCFullYear(end.getUTCFullYear() + 1);
+  return end;
+}
+
+/** Returns the warning from 30 days before the end of the token, else ''. */
+export function tokenWarning(setting, now = new Date()) {
+  if (setting?.source !== 'stored') return '';
+  const end = tokenEnd(setting);
   if (now >= end) return 'The token is a year old and has probably ended. Make a new one.';
   if (now < end.getTime() - 30 * 864e5) return '';
   return `The token ends around ${formatDate(end)}. Make a new one.`;
@@ -193,4 +200,83 @@ export async function waitForRestart({ probe = healthy, wait = sleep, now = () =
     down ||= !up;
   }
   return false;
+}
+
+// The state of each row of the page: { text, marked?, act? }. `marked`: the row needs the user, and comes first.
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const needs = (text) => ({ text, marked: true });
+
+export function signInState(logins) {
+  const order = ['github', 'aad'];
+  const names = [...logins].sort((a, b) => order.indexOf(a.provider) - order.indexOf(b.provider))
+    .map((login) => PROVIDER_NAMES[login.provider] ?? login.provider);
+  return { text: names.join(' and ') };
+}
+
+const TROUBLES = {
+  'signed-out': needs('Sign in again'),
+  refused: needs('Sign in again'),
+  full: needs('OneDrive is full'),
+  busy: { text: 'OneDrive is busy' },
+  'out-of-reach': { text: 'OneDrive not reachable' },
+  'sign-in-refused': needs('Sign-in was refused'),
+  'sign-in-expired': needs('Code ran out'),
+};
+
+export function obsidianState({ state, notes, lastSyncedAt, trouble }) {
+  if (state === 'not-available') return { text: 'Not available' };
+  if (state === 'signing-in') return { text: 'Waiting for Microsoft' };
+  if (trouble) return TROUBLES[trouble.code] ?? needs('Something went wrong');
+  if (state !== 'connected') return { text: 'Not connected' };
+  const { written = 0, waiting = 0 } = notes ?? {};
+  if (waiting > 0) return { text: `Writing: ${written} of ${written + waiting}` };
+  if (!lastSyncedAt) return { text: 'Writing first notes' };
+  return { text: `${count(written, 'note', 'notes')}, up to date` };
+}
+
+export function versionState({ current, latest, available, state }) {
+  if (state === 'running') return { text: 'Updating\u2026' };
+  if (state === 'failed') return needs('Update failed');
+  if (available) return { text: `Update to ${latest}`, marked: true, act: true };
+  return { text: current ?? '' };
+}
+
+export function peopleState(users) {
+  const requests = users.filter((user) => user.status === 'requested').length;
+  if (requests) return needs(count(requests, 'request', 'requests'));
+  return { text: count(users.filter((user) => user.status !== 'declined').length, 'person', 'people') };
+}
+
+export function claudeState(setting, now = new Date()) {
+  if (!setting) return { text: '' };
+  if (setting.source === 'stored') {
+    const end = tokenEnd(setting);
+    if (now >= end) return needs('Token ended');
+    if (tokenWarning(setting, now)) return needs('Token ends soon');
+    return { text: `Valid until ${end.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}` };
+  }
+  if (setting.isSet === false) return needs('Token missing');
+  return { text: setting.isSet ? 'From the server' : 'Not known' };
+}
+
+export function addressState(setting) {
+  try {
+    return { text: new URL(setting.value).host };
+  } catch {
+    return { text: setting?.value ?? '' };
+  }
+}
+
+/** A server value of the media switch comes without the value: the worker reports only whether there is one. */
+export function mediaState(setting) {
+  if (setting?.value !== undefined) return { text: String(setting.value) === 'true' ? 'On' : 'Off' };
+  if (setting?.isSet === false) return { text: 'Off' };
+  return { text: setting?.isSet ? 'Set on the server' : 'Not known' };
+}
+
+export function exportState(state) {
+  if (state === 'running') return { text: 'Making the file' };
+  if (state === 'ready') return needs('File is ready');
+  if (state === 'failed') return needs('File not made');
+  return { text: '' };
 }

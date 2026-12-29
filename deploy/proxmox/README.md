@@ -257,7 +257,7 @@ before that: it returns to the first step that is not done. An update never open
 
 ### Change the nginx address
 
-An admin changes it on the Settings page under **nginx**. The server opens the setup port for 10 minutes (the subnet, as `squirrel-setup` does), changes the firewall rule and the trusted proxy, and restarts. The page then checks the public address through nginx. When the check passes, the new address stays. When it does not pass in 10 minutes, the old address comes back, also after a restart of the container.
+An admin changes it on the Settings page under **Address**, **nginx**. The server opens the setup port for 10 minutes (the subnet, as `squirrel-setup` does), changes the firewall rule and the trusted proxy, and restarts. The page then checks the public address through nginx. When the check passes, the new address stays. When it does not pass in 10 minutes, the old address comes back, also after a restart of the container.
 
 When you cannot reach the Settings page, for example because nginx moved already, run on the Proxmox host:
 
@@ -569,7 +569,7 @@ An admin does step 1 once for the server:
 Each user does the other steps:
 
 2. Sign in with **GitHub**, as before. Do not sign in with Microsoft first. When you did, log out.
-3. Open **Settings**. Under **How you sign in**, press **Add Microsoft** and sign in with your Microsoft account. You have 10 minutes.
+3. Open **Settings**. Under **Sign-in**, press **Add Microsoft** and sign in with your Microsoft account. You have 10 minutes.
 4. Read the result:
    - **Microsoft added**: go to step 5.
    - A question whether to bring the two together: that Microsoft account is a user of its own here. Press **Bring together** when its links must join yours. It cannot be undone. Two links of the same page both stay. That user is removed, and its OneDrive connection too: its notes stay in its OneDrive, and the links are written to yours. When you had no connection, connect again under **Obsidian in OneDrive**.
@@ -579,7 +579,7 @@ Each user does the other steps:
 
 ### Back to GitHub
 
-Do the same steps the other way around: sign in with Microsoft, press **Add GitHub** under **How you sign in**, sign in with GitHub, and then **Remove** at Microsoft when you want. A login that you removed can be added again. The GitHub app must still be set up on the server.
+Do the same steps the other way around: sign in with Microsoft, press **Add GitHub** under **Sign-in**, sign in with GitHub, and then **Remove** at Microsoft when you want. A login that you removed can be added again. The GitHub app must still be set up on the server.
 
 ### What an older release does
 
@@ -599,7 +599,7 @@ The token is valid for one year. Replace it in the app:
 2. Log in to Squirrel as an admin and open **Settings** (`https://<host>/settings.html`).
 3. Under **Claude**, paste the token and press **Save**.
 
-The web host restarts at once. The worker finishes its current job, restarts and uses the new token. The items in `blocked-auth` then run again. **Check** and **Save** test only the format of the token, so look at a new item to see that the token works.
+The web host restarts at once. The worker finishes its current job, restarts and uses the new token. The items in `blocked-auth` then run again. **Save** tests only the format of the token, so look at a new item to see that the token works.
 
 The saved token wins over `claude.env`, so `SQUIRREL_CLAUDE_TOKEN` on a re-run has no effect while a token is saved. Without a saved token, you can also write the token to `claude.env`: `pct exec <ctid> -- env SQUIRREL_CLAUDE_TOKEN=<token> bash /usr/local/lib/squirrel/squirrel-install.sh`.
 
@@ -639,7 +639,7 @@ The saved token wins over `claude.env`, so `SQUIRREL_CLAUDE_TOKEN` on a re-run h
 No shell is needed on either server.
 
 1. Install Squirrel on the new server (see "Install"), with the same release or a newer one. You do not have to set up a login: the export brings it.
-2. On the old server, sign in as an admin and open Settings. Under "Move or keep a copy", choose a password of at least 12 characters and press "Make the file". Press "Download" when the file is ready. The server deletes the file after the download, or after 1 hour.
+2. On the old server, sign in as an admin and open Settings. Under "Backup and move", choose a password of at least 12 characters and press "Make the file". Press "Download" when the file is ready. The server deletes the file after the download, or after 1 hour.
 3. Open the setup link of the new server, choose "Bring over another Squirrel", and give the file and its password. Keep the page open until it says what arrived.
 4. Stop the old server, so that only one server runs the jobs.
 5. Point nginx to the address of the new server.

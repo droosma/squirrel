@@ -249,9 +249,9 @@ A user has the role `user` or `admin`. A role gives no access to the items of an
 At the first start, the host copies `Auth:AllowedUsers` into the empty user table. The instance owner (`Auth:Owner`, else `Knowledge:Owner`)
 becomes `admin` when the list holds it, else the first entry does. All other entries become `user`.
 
-Every user opens **Settings** in the account menu, behind the avatar at the top right (`/settings.html`). It has **How you sign in** and, when the server has OneDrive, **Obsidian in OneDrive**. A user without the admin role sees only these two.
+Every user opens **Settings** in the account menu, behind the avatar at the top right (`/settings.html`). The page is two short lists of rows. Each row shows its state, and a tap opens it. **You** has **Sign-in** and, when the server has OneDrive, **Obsidian**. **This server** has **Version**, **People**, **Claude**, **Address**, **Audio and video** and **Backup and move**. A user without the admin role sees only **You**. A row that needs you, for example for a request, a missing token or an update, is marked and comes first.
 
-**More than one login.** A user can have one Microsoft and one GitHub login. Under **How you sign in**:
+**More than one login.** A user can have one Microsoft and one GitHub login. Under **Sign-in**:
 
 - **Add Microsoft** or **Add GitHub**: sign in with the other account. After that, both accounts open the same user. The server offers only the providers that it has an app for.
 - **Bring together**: the account that you added is a user of its own here. This moves its links and its other data into your user. It cannot be undone. A blocked or declined user cannot be brought in.
@@ -259,7 +259,7 @@ Every user opens **Settings** in the account menu, behind the avatar at the top 
 
 Nothing is joined on an email address or a name. The steps to move from one account to the other are in [deploy/proxmox/README.md](deploy/proxmox/README.md#move-from-github-to-microsoft).
 
-An admin opens **Settings** in the account menu (`/settings.html`). The avatar and the menu entry show the number of open access requests. There the admin can:
+An admin opens **Settings** in the account menu (`/settings.html`). The avatar and the menu entry show the number of open access requests. There the admin can, under **People**:
 
 - Accept or decline an access request.
 - Add a GitHub user by GitHub name. A Microsoft user cannot be added by name: that user logs in and asks for access.
@@ -303,10 +303,10 @@ On the self-hosted target with PostgreSQL, an admin can save these settings on t
 the Claude Code token, media on or off, and the Azure AI Speech endpoint and key. The names, keys and checks are in [docs/capture-contract.md](docs/capture-contract.md), "Settings".
 
 - **Precedence:** a saved value wins over every other source, environment variables included. Without a saved value, the server configuration counts. So after a save, a change of the same value in an env file has no effect.
-- A field says "set on the server" or "not set" for the server value. For the Claude token and the media settings, the web host cannot read the files of the worker, so it says that a value on the server counts.
+- A field with a server value says "from the server". For the Claude token and the media settings, the web host cannot read the files of the worker: when it does not know whether there is a value, the page says that a value on the server counts.
 - To go back to the server value, empty a field and press **Save**, or choose **Server setting** for media. An empty secret field changes nothing: to remove a saved secret, send `null` for its name with `PUT /api/settings`. The Azure Speech key is removed together with the endpoint.
 - The web host and the worker restart after a save. The worker finishes its current job first, so a long media job delays the change for the worker.
-- **Check** asks Microsoft or GitHub whether the client id and secret are right. For the Claude token it checks only the format. A save that would leave no working login is refused.
+- **Save** first checks the values: it asks Microsoft or GitHub whether the client id and secret are right, and for the Claude token it checks only the format. A wrong value is not saved. When the provider does not answer, the page offers **Save anyway**. A save that would leave no working login is refused.
 - A secret is never shown again. The page shows "set", the date and, for a secret of at least 12 characters, its last 4 characters.
 - The database holds the values encrypted with the key file (`Settings:KeyFile`). Without a usable key file, the server configuration counts and a save is refused. What this means for a restore: [deploy/proxmox/README.md](deploy/proxmox/README.md), "Backups".
 
@@ -439,7 +439,7 @@ When a release changes what Squirrel takes from a link, links that you saved bef
 
 ## Obsidian in OneDrive
 
-Squirrel can write what you saved as linked notes to your OneDrive, to open in Obsidian (self-hosted target with PostgreSQL only). Each user connects their own personal Microsoft account: open **Settings**, then **Connect** under **Obsidian in OneDrive**, and enter the code at Microsoft. The server needs a client id of a Microsoft app: a release carries one, and [deploy/proxmox/README.md](deploy/proxmox/README.md#onedrive) says how to use your own. The worker needs to serve the lane `knowledge` (`Worker:Lanes`).
+Squirrel can write what you saved as linked notes to your OneDrive, to open in Obsidian (self-hosted target with PostgreSQL only). Each user connects their own personal Microsoft account: open **Settings**, then **Connect OneDrive** under **Obsidian**, and enter the code at Microsoft. The server needs a client id of a Microsoft app: a release carries one, and [deploy/proxmox/README.md](deploy/proxmox/README.md#onedrive) says how to use your own. The worker needs to serve the lane `knowledge` (`Worker:Lanes`).
 
 ### What it writes
 

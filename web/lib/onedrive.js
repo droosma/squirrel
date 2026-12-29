@@ -1,4 +1,4 @@
-// The card "Obsidian in OneDrive" of the Settings page (capture contract v28): the calls and the words. No DOM here.
+// The row "Obsidian" of the Settings page (capture contract v28): the calls and the words. No DOM here.
 import { call, ONEDRIVE_URL } from './users.js';
 
 export const SIGN_IN_POLL_MS = 3000;

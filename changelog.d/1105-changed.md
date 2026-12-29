@@ -1,0 +1,1 @@
+- Settings is a short list now: you see the state of everything at a glance, and open only what you need. Save checks a value before it saves it. (#1105)

@@ -1,4 +1,4 @@
-// The section "How you sign in" of the Settings page (capture contract v29, "Logins of a user"): the /api/logins calls
+// The row "Sign-in" of the Settings page (capture contract v29, "Logins of a user"): the /api/logins calls
 // and the texts. No DOM here. All text is set with textContent (D21).
 import { call, LOGINS_URL } from './users.js';
 

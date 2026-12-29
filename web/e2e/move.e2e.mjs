@@ -82,8 +82,9 @@ after(async () => {
 });
 
 async function openSettings() {
-  await p.goto(`${base}/settings.html`);
-  await p.waitFor(`!${byId('move')}.hidden`, { what: 'move section' });
+  await p.goto(`${base}/__mock/blank`);
+  await p.goto(`${base}/settings.html#move`);
+  await p.waitFor(`!${byId('export-form')}.hidden || !${byId('export-download')}.hidden || ${byId('export-result')}.textContent !== ''`, { what: 'the state of the export' });
 }
 
 async function makeExport() {
@@ -156,6 +157,7 @@ test('a failed export says why and what to do, and can be made again', async () 
   await openSettings();
   await makeExport();
   await says(result, 'not enough free disk space: 40 MB needed. Solve this, then make the file again.');
+  assert.equal(await p.evaluate(`document.querySelector('#move .row-state.marked').textContent`), 'File not made');
   assert.equal(await p.evaluate(`${byId('export-form')}.hidden`), false);
 });
 

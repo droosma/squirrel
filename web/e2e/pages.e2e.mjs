@@ -28,7 +28,7 @@ const READY = {
   queue: `document.querySelectorAll('#queue-list li').length > 0`,
   topics: `document.querySelectorAll('#topics li').length > 0`,
   ask: `document.querySelector('#answer-body .squirrel-burying') !== null`,
-  settings: `document.querySelectorAll('#user-list li').length > 0 && !document.getElementById('config').hidden`,
+  settings: `document.querySelectorAll('#user-list li').length > 0 && !document.querySelector('form[data-section="claude"]').hidden`,
   note: `!document.getElementById('share').hidden`,
 };
 
