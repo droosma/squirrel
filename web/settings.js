@@ -417,7 +417,8 @@ function settingFailure(result) {
 
 function busy(value, form) {
   // A save restarts the server: no other section may send meanwhile.
-  for (const button of document.querySelectorAll('form[data-section] .actions button, form[data-app] button.action')) button.disabled = value;
+  const apps = [...panels.values()].flatMap((panel) => [...panel.element.querySelectorAll('button.action')]);
+  for (const button of [...document.querySelectorAll('form[data-section] .actions button'), ...apps]) button.disabled = value;
   for (const input of form.matches('[data-app]') ? form.querySelectorAll('input, select') : inputs(form)) input.disabled = value;
 }
 

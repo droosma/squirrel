@@ -15,9 +15,9 @@ export const callbackUrl = (publicAddress, provider) => callbackUrls(publicAddre
 /** The kind of accounts of a Microsoft app, without a question. `chosen`: what the admin picked under Change app. */
 export function accountsFor({ clientId, settings, oneDriveClientId, chosen }) {
   if (chosen) return chosen;
-  if (oneDriveClientId && clientId.toLowerCase() === oneDriveClientId.toLowerCase()) return 'personal';
   const saved = fieldValue('microsoft.clientId', settings['microsoft.clientId']);
-  return clientId === saved ? fieldValue('microsoft.accounts', settings['microsoft.accounts']) : 'all';
+  if (clientId === saved) return fieldValue('microsoft.accounts', settings['microsoft.accounts']);
+  return oneDriveClientId && clientId.toLowerCase() === oneDriveClientId.toLowerCase() ? 'personal' : 'all';
 }
 
 export const otherAccounts = (accounts) => (accounts === 'personal' ? 'all' : 'personal');
@@ -51,8 +51,9 @@ export function turnOffRefusal(provider) {
 /** The stored names that turning a provider off removes. */
 export function turnOffNames(settings, provider) {
   const key = SETTING_KEYS[provider];
-  const names = [`${key}.clientId`, `${key}.clientSecret`, ...(provider === 'aad' ? ['microsoft.accounts'] : [])];
-  return names.filter((name) => settings[name]?.source === 'stored');
+  const stored = (name) => settings[name]?.source === 'stored';
+  const app = [`${key}.clientId`, `${key}.clientSecret`].filter(stored);
+  return provider === 'aad' && app.length && stored('microsoft.accounts') ? [...app, 'microsoft.accounts'] : app;
 }
 
 export const appExists = (settings, provider) => ['clientId', 'clientSecret']

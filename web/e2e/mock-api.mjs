@@ -69,7 +69,7 @@ export function createMockApi() {
     oneDrive: { available: true, connection: null, signIn: null, answer: 'waiting', failure: null, unreachable: false, syncs: 0, failWith: null, failReads: 0 },
     // Contract v15. `settingsFailure`: [status, body] for the next PUT. After a save /health answers 503 from
     // `restartDelayMs` for `restartMs`, like the host that stops and starts again.
-    settings: {}, checks: null, checkStatus: 0, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
+    settings: {}, checks: null, checkStatus: 0, checkName: null, settingsFailure: null, restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0,
     proxyChange: null, proxyWrong: false,
     // Contract v16. null: setup is closed, so every /setup path answers 404. Else { key, used, expired, wrong, unsaved, publicCheck, checkResult, claimDelay, checks, checkStatus }.
     setup: null,
@@ -229,7 +229,7 @@ export function createMockApi() {
       const checks = {};
       for (const name of Object.keys(body.settings)) checks[name.startsWith('claude') ? 'claude' : name.split('.')[0]] = 'valid';
       for (const key of Object.keys(checks)) if (!['claude', 'github', 'microsoft'].includes(key)) delete checks[key];
-      if (state.checkStatus) return send(res, state.checkStatus, { error: 'test-failure', message: 'Test failure.' });
+      if (state.checkStatus) return send(res, state.checkStatus, { error: 'test-failure', message: 'Test failure.', ...(state.checkName ? { name: state.checkName } : {}) });
       // `state.checks`: the verdicts, or a function of the body that gives the whole answer.
       return send(res, 200, typeof state.checks === 'function' ? state.checks(body.settings) : { checks: state.checks ?? checks });
     }
