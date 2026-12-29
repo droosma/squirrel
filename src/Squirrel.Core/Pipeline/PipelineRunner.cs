@@ -35,8 +35,11 @@ public sealed class PipelineRunner(
     /// Runs the plan for the item. <paramref name="fromStep"/> starts at that step when the content store holds what it needs.
     /// The steps <see cref="PipelineSteps.Follow"/>, <see cref="PipelineSteps.Distil"/>, <see cref="PipelineSteps.Things"/>, <see cref="PipelineSteps.Confirm"/>, <see cref="PipelineSteps.Articles"/>, <see cref="PipelineSteps.Found"/>, <see cref="PipelineSteps.Learnings"/> and <see cref="PipelineSteps.Extracts"/> run only in a job of lane <see cref="QueueLanes.Knowledge"/>: any other run stops before it and returns it as the follow-up step (D83).
     /// </summary>
-    public async Task<PipelineResult> RunAsync(CaptureItem item, string? fromStep, CancellationToken cancellationToken, string? lane = null)
+    public async Task<PipelineResult> RunAsync(CaptureItem item, string? fromStep, CancellationToken cancellationToken, string? lane = null,
+        Func<CancellationToken, Task>? confirmLease = null)
     {
+        confirmLease ??= _ => Task.CompletedTask;
+        await confirmLease(cancellationToken);
         if (await store.UpdatePipelineAsync(item.Id, i => i with { Status = CaptureStatus.Processing }, cancellationToken) is null)
         {
             return Gone;
@@ -57,6 +60,7 @@ public sealed class PipelineRunner(
                 break;
             }
 
+            await confirmLease(cancellationToken);
             if (handler is null)
             {
                 var none = Record(runId, step, null, StepStatus.NeedsExtractor, Now(), null, $"No {step} handler for source type '{item.SourceType}'.");
@@ -80,6 +84,7 @@ public sealed class PipelineRunner(
             {
                 logger.LogWarning("{ItemId} {Step} {Handler} v{Version}: transient failure after {Ms} ms: {Error}",
                     item.Id, step, handler.Name, handler.Version, clock.ElapsedMilliseconds, ex.Message);
+                await confirmLease(cancellationToken);
                 var failed = Record(runId, step, handler, StepStatus.Failed, startedAt, null, ex.Message);
                 return await SaveAsync(item.Id, failed, null, cancellationToken)
                     ? new PipelineResult(RunOutcome.Transient, Error: $"{step}: {ex.Message}")
@@ -89,6 +94,7 @@ public sealed class PipelineRunner(
             logger.LogInformation("{ItemId} {Step} {Handler} v{Version}: {Status} in {Ms} ms{Error}",
                 item.Id, step, handler.Name, handler.Version, outcome.Status, clock.ElapsedMilliseconds, outcome.Error is null ? "" : ": " + outcome.Error);
 
+            await confirmLease(cancellationToken);
             var written = context.TakeWritten();
             var record = Record(runId, step, handler, outcome.Status, startedAt, outcome.Result, outcome.Error);
             if (outcome.Status != StepStatus.Done)
@@ -117,6 +123,7 @@ public sealed class PipelineRunner(
             }
         }
 
+        await confirmLease(cancellationToken);
         if (!plan.Any(p => p.Step == PipelineSteps.Summarise))
         {
             return await SetStatusAsync(item.Id, i => i with { Status = CaptureStatus.Processed }, CaptureStatus.Processed, cancellationToken);

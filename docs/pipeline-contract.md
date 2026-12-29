@@ -102,10 +102,21 @@ The runner sets `progress` to `null` in the same update that sets a final status
 - A transient failure (a handler throws, or a store call of the run throws) abandons the job with back-off: `RetryBaseDelay * 2^(attempt - 1)`, at most `RetryMaxDelay`.
 - One worker loop. It claims from the lanes in `Worker:Lanes` (comma-separated, priority order, `default` is the default lane; default `ask,default,media,knowledge`, D109): the first lane with a visible job wins, so `ask` is polled first, because a person waits for the answer, and `knowledge` last (D83). No parallel jobs. A job in lane `media` can run for an hour and is not preempted, so a web item or an ask that arrives during it waits (D77).
 - While a job runs, the worker renews its lease every third of `Worker:Lease`. When a renewal finds the lease lost, the worker stops the run and leaves the job and the item to the new claimer.
+- A result of a step is stored by the run that holds the lease only. So the run also renews the lease before each write: the status `processing` and `progress`, the artifacts, the step result, the summary and the final status. The renewal gives the write a whole lease, and a write takes less than that. A shutdown and the last allowed attempt renew the lease before they write the status too. The follow-up job needs no renewal: the run queues it after it stored the result, and a second follow-up job is safe. What a handler writes into its own store during the step (knowledge, learnings, extracts, items) is not under this rule; a second run of the step is safe.
 - Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run and `progress` to null (when it is still `processing`), and releases the job (the attempt does not count).
 - A run that ends `blocked-quota` releases the job with `Worker:QuotaDelay`; any other finished run completes it.
 - Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else. On poison the worker sets the item to `failed` before it calls the queue, so a poison that finds the lease lost still leaves the item `failed`. The reason: a poison that throws leaves the job in the queue, and the next claim poisons it again (CQ-6).
 - The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`; `vault-sync` jobs do not count: `IsEmptyExcept(lanes, vault-sync)`). A job in a lane the worker does not serve does not stop the sweep, and the sweep skips items of such a lane (no other worker is known to claim them). Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`. So it never queues a second job for an item that has one. Items stuck during a backlog wait until the backlog is done. The same sweep queues the research runs and chat messages that have no job ("Research", "Run state") and the looks of `looking` questions ("New sources").
+
+`formal/Jobs.tla` is a model of the queue, the lease, the retries, the follow-up job and the sweep. It checks these rules:
+
+| Rule in the model | Sentence of this contract |
+|---|---|
+| `LeaseHolderStores` | "Worker rules": a result of a step is stored by the run that holds the lease only. |
+| `DeletedGetsNothing` | "Worker rules": later writes to a deleted item do nothing; the worker never creates an item again. |
+| `OneLane` | "Queue message", `lane`: a job has one lane; a knowledge step runs in lane `knowledge`, every other job in the lane of its item. |
+| `FollowUpHasResult` | "The distil step and lane `knowledge`" 1: the follow-up job is queued after the run stored its result, so it starts at its step and does not call Claude for the summary again. |
+| `EveryLinkEnds` | "Item status" and "Worker rules": in the end each item that is not deleted is `summarised` with its knowledge steps done, or `needs-extractor` or `failed` with a reason, or `blocked-auth` (waits for a login). A usage limit ends by itself; the sweep and the backfill bring back an item without a job. |
 
 ## Stored settings and restart (D118 to D122, self-hosted only)
 

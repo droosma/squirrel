@@ -127,7 +127,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         PipelineResult result;
         try
         {
-            result = await runner.RunAsync(item, message.FromStep, run.Token, message.Lane);
+            result = await runner.RunAsync(item, message.FromStep, run.Token, message.Lane, lease.ConfirmAsync);
         }
         catch (OperationCanceledException) when (run.IsCancellationRequested)
         {
@@ -171,7 +171,10 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         }
         else if (job.Attempts >= options.MaxAttempts)
         {
-            await PoisonAsync(job, item, result.Error, cancellationToken);
+            if (await HeldAsync(job, "poison", cancellationToken) is { } held)
+            {
+                await PoisonAsync(held, item, result.Error, cancellationToken);
+            }
         }
         else
         {
@@ -273,8 +276,13 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         using var limit = new CancellationTokenSource(StopTimeout);
         try
         {
+            if (await HeldAsync(job, "shutdown", limit.Token) is not { } held)
+            {
+                return;
+            }
+
             await store.UpdatePipelineAsync(job.Message.ItemId, i => i.Status == CaptureStatus.Processing ? i with { Status = statusBefore, Progress = null } : i, limit.Token);
-            await LeaseResultAsync(queue.ReleaseAsync(job, TimeSpan.Zero, limit.Token), job, "release");
+            await LeaseResultAsync(queue.ReleaseAsync(held, TimeSpan.Zero, limit.Token), held, "release");
             logger.LogInformation("{ItemId}: stopped by shutdown; job {JobId} released.", job.Message.ItemId, job.Id);
         }
         catch (Exception ex)
@@ -301,6 +309,18 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         }
     }
 
+    /// <summary>Renews the lease before a write to the item. Null, and logged, when the lease is lost: then nothing is written.</summary>
+    private async Task<QueueJob?> HeldAsync(QueueJob job, string name, CancellationToken cancellationToken)
+    {
+        var held = await queue.RenewAsync(job, options.Lease, cancellationToken);
+        if (held is null)
+        {
+            logger.LogWarning("{ItemId}: {Operation} of job {JobId} found the lease lost; nothing changed.", job.Message.ItemId, name, job.Id);
+        }
+
+        return held;
+    }
+
     /// <summary>Logs a lost lease (then the queue changed nothing).</summary>
     private async Task LeaseResultAsync(Task<bool> operation, QueueJob job, string name)
     {
@@ -315,16 +335,23 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
 }
 
 /// <summary>
-/// Renews the lease of a running job every third of the lease (D29). A renewal that finds the lease lost cancels the run.
-/// A renewal that throws (for example, the database is down for a moment) is logged and tried again at the next interval.
+/// Renews the lease of a running job every third of the lease (D29), and before each write of the run. A renewal that finds the lease lost
+/// cancels the run. A periodic renewal that throws (for example, the database is down for a moment) is logged and tried again at the next interval.
 /// </summary>
 internal sealed class LeaseKeeper
 {
     private readonly CancellationTokenSource stop = new();
+    private readonly SemaphoreSlim turn = new(1, 1);
+    private readonly IProcessingQueue queue;
+    private readonly TimeSpan lease;
+    private readonly CancellationTokenSource run;
     private readonly Task loop;
 
     public LeaseKeeper(IProcessingQueue queue, QueueJob job, TimeSpan lease, TimeProvider time, CancellationTokenSource run, ILogger logger)
     {
+        this.queue = queue;
+        this.lease = lease;
+        this.run = run;
         Job = job;
         loop = Task.Run(async () =>
         {
@@ -333,14 +360,10 @@ internal sealed class LeaseKeeper
                 try
                 {
                     await Task.Delay(lease / 3, time, stop.Token);
-                    if (await queue.RenewAsync(Job, lease, stop.Token) is not { } renewed)
+                    if (!await RenewAsync(stop.Token))
                     {
-                        Lost = true;
-                        await run.CancelAsync();
                         return;
                     }
-
-                    Job = renewed;
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested)
                 {
@@ -359,6 +382,13 @@ internal sealed class LeaseKeeper
 
     public bool Lost { get; private set; }
 
+    /// <summary>Renews now, so the write that follows has a whole lease. Throws <see cref="OperationCanceledException"/> when the lease is lost.</summary>
+    public async Task ConfirmAsync(CancellationToken cancellationToken)
+    {
+        await RenewAsync(cancellationToken);
+        run.Token.ThrowIfCancellationRequested();
+    }
+
     /// <summary>Stops renewing and waits for a renewal in flight. Safe to call twice.</summary>
     public async Task StopAsync()
     {
@@ -368,6 +398,28 @@ internal sealed class LeaseKeeper
         }
 
         await loop;
+    }
+
+    // One renewal at a time: an adapter can give a new lease token with each one.
+    private async Task<bool> RenewAsync(CancellationToken cancellationToken)
+    {
+        await turn.WaitAsync(cancellationToken);
+        try
+        {
+            if (!Lost && await queue.RenewAsync(Job, lease, cancellationToken) is { } renewed)
+            {
+                Job = renewed;
+                return true;
+            }
+
+            Lost = true;
+            await run.CancelAsync();
+            return false;
+        }
+        finally
+        {
+            turn.Release();
+        }
     }
 }
 
