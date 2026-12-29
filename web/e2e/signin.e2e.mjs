@@ -56,7 +56,7 @@ async function open(query = '') {
 
 async function openSteps() {
   await open();
-  await press('Add Microsoft');
+  await press('Set up at Microsoft');
   await shows(`document.querySelector('${form()}') !== null`, 'steps');
 }
 
@@ -94,7 +94,7 @@ after(async () => {
 test('by keyboard from no Microsoft app to signed in with both', async () => {
   await open();
   assert.equal(await state(), 'GitHub');
-  await p.evaluate(`document.querySelector('[aria-label="Add Microsoft"]').focus()`);
+  await p.evaluate(`document.querySelector('[aria-label="Set up at Microsoft"]').focus()`);
   await p.press('Enter');
   await shows(`document.activeElement.id === 'app-aad'`, 'the steps have the focus');
   const reached = [];
@@ -111,7 +111,7 @@ test('by keyboard from no Microsoft app to signed in with both', async () => {
   assert.equal(await focused(), 'f-microsoft-clientSecret');
   await p.type('#f-microsoft-clientSecret', SECRET);
   await p.press('Enter');
-  await says('#logins-result', 'Microsoft added. You can sign in with both.');
+  await says('#logins-result', 'Microsoft connected. You can sign in with both.');
   assert.equal(await state(), 'GitHub and Microsoft');
   assert.deepEqual(puts(), [{ 'microsoft.clientId': APP, 'microsoft.clientSecret': SECRET }]);
   assert.equal(await focused(), 'logins-heading');
@@ -123,7 +123,7 @@ test('the client id of OneDrive gets personal accounts without a question', asyn
   await openSteps();
   await fillIn(ONE_DRIVE);
   await submit();
-  await says('#logins-result', 'Microsoft added.');
+  await says('#logins-result', 'Microsoft connected.');
   assert.deepEqual(puts(), [{ 'microsoft.clientId': ONE_DRIVE, 'microsoft.clientSecret': SECRET, 'microsoft.accounts': 'personal' }]);
 });
 
@@ -170,7 +170,7 @@ test('an app for the other kind of accounts: Squirrel changes it, says so and go
   await openSteps();
   await fillIn();
   await submit();
-  await says('#logins-result', 'Microsoft added. You can sign in with both. Your app is for personal accounts only, so Squirrel set that.');
+  await says('#logins-result', 'Microsoft connected. You can sign in with both. Your app is for personal accounts only, so Squirrel set that.');
   assert.deepEqual(puts(), [{ 'microsoft.clientId': APP, 'microsoft.clientSecret': SECRET, 'microsoft.accounts': 'personal' }]);
 
   mock.state.checks = () => ({ checks: { microsoft: 'wrong-accounts' } });
@@ -189,7 +189,7 @@ test('when the sign-in says the other kind of accounts, Squirrel sets it and goe
   await openSteps();
   await fillIn();
   await submit();
-  await says('#logins-result', 'Microsoft added. You can sign in with both. Your app is for personal accounts only, so Squirrel set that.');
+  await says('#logins-result', 'Microsoft connected. You can sign in with both. Your app is for personal accounts only, so Squirrel set that.');
   assert.deepEqual(puts(), [{ 'microsoft.clientId': APP, 'microsoft.clientSecret': SECRET }, { 'microsoft.accounts': 'personal' }]);
   assert.equal(posts(), 2);
   assert.equal(await p.evaluate(`document.getElementById('signin-refusal')`), null);
@@ -231,7 +231,7 @@ test('back from the provider half way, the steps are there again, also when the 
   await submit();
   await shows(`location.pathname === '/__mock/blank'`, 'at the provider');
   await open();
-  await says('#logins-result', 'You are back without signing in with Microsoft. Nothing was added.');
+  await says('#logins-result', 'You are back without signing in with Microsoft. Nothing was connected.');
   await shows(`document.getElementById('f-microsoft-clientId')?.value === '${APP}'`, 'filled in');
   assert.equal(await value('f-microsoft-clientSecret'), '');
 
@@ -245,12 +245,12 @@ test('an old sign-in asks for a new one before the login is added', async () => 
   await openSteps();
   await fillIn();
   await submit();
-  await shows(`document.getElementById('login-again').checkVisibility()`, 'sign in again');
-  assert.equal(await p.evaluate(`document.querySelector('${form()} [data-result]').textContent`), '');
+  await shows(`document.querySelector('#login-list li[data-provider="aad"] #login-again')?.checkVisibility()`, 'sign in again');
+  assert.equal(await p.evaluate(`document.querySelector('${form()}')`), null, 'the steps are closed');
   await p.evaluate(`window.oldPage = true; document.querySelector('#login-again a.oauth-github').click()`);
-  await shows(`window.oldPage === undefined && document.getElementById('logins-result')?.textContent.includes('Choose Add Microsoft')`, 'back');
+  await shows(`window.oldPage === undefined && document.getElementById('login-row-result')?.textContent.includes('One step left.')`, 'back');
   await p.press('Enter');
-  await says('#logins-result', 'Microsoft added.');
+  await says('#logins-result', 'Microsoft connected.');
 });
 
 test('a restart that takes long is said, and Continue goes on without saving again', async () => {
@@ -265,8 +265,26 @@ test('a restart that takes long is said, and Continue goes on without saving aga
   await says(`${form()} [data-result]`, 'systemctl status squirrel-web squirrel-worker');
   mock.state.downUntil = 0;
   await submit();
-  await says('#logins-result', 'Microsoft added.');
+  await says('#logins-result', 'Microsoft connected.');
   assert.equal(puts().length, 1);
+});
+
+test('a set-up whose restart takes longer than the fresh time asks to sign in again at Connect account', async () => {
+  mock.state.restartDelayMs = 0;
+  mock.state.restartMs = 3_600_000;
+  await openSteps();
+  await fillIn();
+  assert.equal(await p.evaluate(`document.querySelector('${form()} [type="submit"]').textContent`), 'Save and continue');
+  await submit();
+  await says(`${form()} [data-result]`, 'Restarting');
+  await p.evaluate(`{ const real = Date.now; Date.now = () => real() + 700000; }`);
+  await says(`${form()} [data-result]`, 'restart is not done');
+  mock.state.downUntil = 0;
+  mock.state.staleSignIn = true;
+  await submit();
+  await shows(`document.querySelector('#login-list li[data-provider="aad"] #login-again')?.checkVisibility()`, 'at the row');
+  assert.equal(await p.evaluate(`document.querySelector('#login-list li[data-provider="aad"] button[data-add]').textContent`), 'Connect account');
+  assert.equal(await focused(), 'login-again');
 });
 
 test('a provider out of reach offers Save anyway', async () => {
@@ -276,7 +294,7 @@ test('a provider out of reach offers Save anyway', async () => {
   await submit();
   await says(`${form()} [data-result]`, 'could not be checked');
   await button('Save anyway');
-  await says('#logins-result', 'Microsoft added.');
+  await says('#logins-result', 'Microsoft connected.');
 });
 
 test('without a public address step 1 sends to Address', async () => {
@@ -335,12 +353,12 @@ test('turning off a provider takes it away; an app from the server files stays',
   assert.deepEqual(puts(), [{ 'microsoft.clientId': null, 'microsoft.clientSecret': null }]);
   assert.equal(await p.evaluate(`document.querySelector('${form()}')`), null);
 
-  await press('Add Microsoft');
+  await press('Set up at Microsoft');
   await shows(`document.querySelector('${form()}') !== null`, 'steps again');
   await shows(`[...document.querySelectorAll('${form()} button.action')].every((b) => !b.disabled)`, 'buttons that work');
   await fillIn();
   await submit();
-  await says('#logins-result', 'Microsoft added.');
+  await says('#logins-result', 'Microsoft connected.');
 
   await open();
   await press('Change app of GitHub');
@@ -358,7 +376,7 @@ test('a user who is no admin sees only the providers that are on, and no app', a
   mock.state.providers = ['github', 'aad'];
   await p.goto(`${base}/__mock/blank`);
   await p.goto(`${base}/settings.html#logins`);
-  await shows(`document.querySelector('[aria-label="Add Microsoft"]') !== null`, 'Add');
+  await shows(`document.querySelector('[aria-label="Connect account at Microsoft"]') !== null`, 'Connect account');
 });
 
 test('screens of the flow; nothing scrolls sideways', async () => {

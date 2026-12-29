@@ -50,11 +50,13 @@ export function takeAdding(user, storage) {
   }
 }
 
-/** What to say after the user signed in again. */
-export function goOnText({ action, provider }) {
-  const button = { add: `Add ${name(provider)}`, merge: 'Bring together', remove: `Remove ${name(provider)}` }[action];
-  return `You are signed in again. Choose ${button} to go on.`;
+/** Why `action` needs a new sign-in with one of `providers`, and what to choose after it. */
+export function askAgainText(action, providers) {
+  const button = { add: 'Connect account', merge: 'Bring together', remove: 'Remove' }[action];
+  return `First sign in with ${providers.map(name).join(' or ')} again. That keeps your account safe. After that, choose ${button}.`;
 }
+
+export const SIGNED_IN_AGAIN = 'You are signed in again. One step left.';
 
 const usedKey = (login) => `squirrel.login-used:${login.provider}:${login.addedAt}`;
 
@@ -69,7 +71,7 @@ export function wasUsed(login, storage) {
 /** Why Remove of `login` is off, or null. `used` says that a login signed in here, or was just added. */
 export function removeBlock(login, logins, used = wasUsed) {
   const others = logins.filter((other) => other.provider !== login.provider);
-  if (!others.length) return 'This is your only login, so you can not remove it. Add another one first.';
+  if (!others.length) return 'This is your only login, so you can not remove it. Connect another one first.';
   if (!login.removable) return 'You can not remove this login: no other login of yours can take its place now.';
   if (login.current && !others.some((other) => used(other))) return `To remove this one, sign in with ${name(others[0].provider)} once first.`;
   return null;
@@ -94,13 +96,13 @@ const RETURNS = {
   unchanged: 'You have this login already.',
   'not-allowed': 'That account can not be added to yours. Nothing was changed.',
   'has-provider': 'You have a login of this provider already. Nothing was changed.',
-  expired: 'That took too long, so nothing was added. Add the login again.',
+  expired: 'That took too long, so nothing was connected. Choose Connect account again.',
   failed: 'The sign-in did not work. Nothing was changed.',
 };
 
 /** What to say after the return from the provider (`?login=`), or null. `added` is the login that is new. */
 export function returnText(result, added) {
-  if (result === 'added') return added ? `${name(added.provider)} added. You can sign in with both.` : null;
+  if (result === 'added') return added ? `${name(added.provider)} connected. You can sign in with both.` : null;
   return Object.hasOwn(RETURNS, result) ? RETURNS[result] : null;
 }
 
@@ -108,7 +110,7 @@ export function returnText(result, added) {
 export function offerGoneText(added) {
   return added
     ? 'Your accounts are together. You can sign in with both.'
-    : 'The offer has ended. Load this page again. If the account is not in your logins then, add it again.';
+    : 'The offer has ended. Load this page again. If the account is not in your logins then, connect it again.';
 }
 
 /** What to say when an offer is refused, or when a merge failed. */

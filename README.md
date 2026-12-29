@@ -252,10 +252,10 @@ becomes `admin` when the list holds it, else the first entry does. All other ent
 
 Every user opens **Settings** in the account menu, behind the avatar at the top right (`/settings.html`). The page is two short lists of rows. Each row shows its state, and a tap opens it. **You** has **Sign-in** and, when the server has OneDrive, **Obsidian**. **This server** has **Version**, **People**, **Claude**, **Address**, **Audio and video** and **Backup and move**. A user without the admin role sees only **You**. A row that needs you, for example for a request, a missing token or an update, is marked and comes first.
 
-**Sign-in.** The row **Sign-in** is the one place for signing in. It lists GitHub and Microsoft, each with your account or with **Add**. A user can have one login of each:
+**Sign-in.** The row **Sign-in** is the one place for signing in. It lists GitHub and Microsoft, each with your account or with one button for the next step. A user can have one login of each:
 
-- **Add**: sign in with the other account. After that, both accounts open the same user. A user who is no admin sees only the providers that the server has an app for.
-- **Add**, for an admin, at a provider without an app: three steps set the app up first (see "Set up a login provider").
+- **Connect account**: sign in with the other account. After that, both accounts open the same user. A user who is no admin sees only the providers that the server has an app for.
+- **Set up**, for an admin, at a provider without an app: three steps set the app up first (see "Set up a login provider").
 - **Change app** (admin): the client id and secret of the provider, the kind of accounts of a Microsoft app, and **Turn off**.
 - **Bring together**: the account that you added is a user of its own here. This moves its links and its other data into your user. It cannot be undone. A blocked or declined user cannot be brought in.
 - **Remove**: that account has no access any more and cannot ask for it. Your links stay. You cannot remove your only working login.
@@ -335,19 +335,21 @@ Microsoft ids look like `aad:<tenant id>:<object id>` (`tid` and `oid` from the 
 
 ### Set up a login provider
 
-On a running server, an admin does this in the app. Open **Settings**, **Sign-in**, and press **Add** at Microsoft or GitHub. The page shows three steps:
+On a running server, an admin does this in the app. Open **Settings**, **Sign-in**, and press **Set up** at Microsoft or GitHub. The page shows three steps:
 
 1. In your app at the provider, add the address that the page shows (**Copy**). At Microsoft the type is **Web**. The link goes to the page of the provider.
 2. Type the client ID.
 3. Type the client secret. At Microsoft, copy the **Value**, not the **Secret ID**.
 
-**Continue to Microsoft** (or **Continue to GitHub**) checks the client id and secret, saves them, waits for the restart and adds your login. The row then says **GitHub and Microsoft**. A sign-in that is older than 10 minutes asks you to sign in again first. With Microsoft, Squirrel also asks this just after a normal sign-in, because Microsoft can sign you in without a question.
+**Save and continue** checks the client id and secret, saves them, waits for the restart and goes to the provider to connect your account. The row then shows the name of that account. A sign-in that is older than 10 minutes asks you to sign in again first, at the button that you pressed; after that, choose **Connect account**. With Microsoft, Squirrel also asks this just after a normal sign-in, because Microsoft can sign you in without a question.
+
+A provider with a saved app and no account of yours says **Ready. Your account is not connected yet.** and has **Connect account**.
 
 - A wrong value is told at its step. The client id stays filled in; type the secret again.
 - When the provider does not know the address, it shows an error. Go back, and check step 1.
 - Squirrel does not ask which accounts a Microsoft app takes. The client id of the OneDrive app of this server gets personal accounts. Another app gets personal and work accounts. When Microsoft answers that the app is for the other kind, Squirrel changes it, says so and goes on once.
 
-**Change app** at the provider changes the client id, the secret or the kind of accounts. It also has **Turn off**, which is refused when no admin could sign in then. An app that the files on the server give cannot be turned off here.
+**Change app** at the provider changes the client id, the secret or the kind of accounts; **Save** stores them. It also has **Turn off**, which is refused when no admin could sign in then. An app that the files on the server give cannot be turned off here.
 
 To register the app, see the next two parts. Before the first admin exists, the setup page takes the same values.
 
@@ -373,7 +375,7 @@ No API permissions or optional claims are necessary for sign-in: the ID token ha
 1. Open that app at https://entra.microsoft.com → **App registrations**.
 2. **Authentication** → **Add a platform** → **Web**, with the redirect URI `https://<host>/signin-oidc`.
 3. **Certificates & secrets** → **New client secret**. Copy the value and record its expiry date.
-4. Under **Sign-in**, press **Add** at Microsoft and give the client id and the secret. The OneDrive app of the Proxmox guide takes personal accounts only; Squirrel sets that by itself for the client id of this server.
+4. Under **Sign-in**, press **Set up** at Microsoft and give the client id and the secret. The OneDrive app of the Proxmox guide takes personal accounts only; Squirrel sets that by itself for the client id of this server.
 
 Keep the public client flows and the Graph permissions of the app: OneDrive needs them.
 

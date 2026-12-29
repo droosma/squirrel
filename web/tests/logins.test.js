@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { goOnText, keepAdding, keepWanted, markUsed, mergeFailure, offerText, removeBlock, removeQuestion, returnText, takeAdding, takeWanted, wasUsed } from '../lib/logins.js';
+import { askAgainText, keepAdding, keepWanted, markUsed, mergeFailure, offerText, removeBlock, removeQuestion, returnText, takeAdding, takeWanted, wasUsed } from '../lib/logins.js';
 
 const github = { provider: 'github', addedAt: '2026-12-01T10:00:00.000Z', current: true, removable: true };
 const aad = { provider: 'aad', addedAt: '2026-12-02T10:00:00.000Z', current: false, removable: true };
@@ -40,9 +40,15 @@ test('the questions and the answers name the providers and the counts', () => {
     'This Microsoft account has 12 links of its own here. Bring them together with yours? 3 are of the same page; both stay. This can not be undone.');
   assert.equal(offerText({ provider: 'github', items: 0, sameAddress: 0 }),
     'This GitHub account is a user of its own here. Bring it together with yours? This can not be undone.');
-  assert.equal(returnText('added', aad), 'Microsoft added. You can sign in with both.');
+  assert.equal(returnText('added', aad), 'Microsoft connected. You can sign in with both.');
   assert.equal(returnText('added', undefined), null);
   assert.equal(returnText('toString'), null);
+});
+
+test('the request to sign in again names the logins and the button to choose after it', () => {
+  assert.equal(askAgainText('add', ['github']), 'First sign in with GitHub again. That keeps your account safe. After that, choose Connect account.');
+  assert.equal(askAgainText('remove', ['github', 'aad']), 'First sign in with GitHub or Microsoft again. That keeps your account safe. After that, choose Remove.');
+  assert.match(askAgainText('merge', ['aad']), /with Microsoft again.*choose Bring together\.$/);
 });
 
 test('a failed merge says that nothing was changed, except when the server did not answer', () => {
@@ -61,7 +67,6 @@ test('what the user wanted comes back once, and only for the same user', () => {
   keepWanted(wanted, storage);
   assert.equal(takeWanted('github:2', storage), null, 'another user');
   assert.equal(takeWanted('github:1', storage), null, 'forgotten');
-  assert.equal(goOnText(wanted), 'You are signed in again. Choose Add Microsoft to go on.');
 });
 
 test('a browser without storage keeps nothing', () => {

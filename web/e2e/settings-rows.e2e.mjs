@@ -88,7 +88,7 @@ test('at 390 px the closed page is at most 900 px high and every row says its st
   const names = [];
   for (const id of ROWS) names.push(await name(id));
   assert.deepEqual(names, [
-    'Sign-in, GitHub', 'Obsidian, not connected', 'Version, 0.27.0', 'People, 2 people',
+    'Sign-in, GitHub. Microsoft: not connected yet', 'Obsidian, not connected', 'Version, 0.27.0', 'People, 2 people',
     `Claude, valid until ${nextYear.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}`,
     'Address, squirrel.example.com', 'Audio and video, on', 'Backup and move',
   ]);
@@ -189,7 +189,7 @@ test('a state of the export that cannot be read is said, and read again', async 
 });
 
 test('without stored settings an admin gets no way to set up a provider', async () => {
-  const controls = `document.querySelectorAll('#logins .change-app, [data-add="aad"], #logins form').length`;
+  const controls = `document.querySelectorAll('#logins .change-app, [data-setup="aad"], #logins form').length`;
   mock.state.providers = ['github'];
   await visit('/settings.html#logins');
   await shows(`${controls} === 2`, 'Change app and Add');
@@ -220,8 +220,8 @@ test('the name of the own user is shown, not a number', async () => {
 test('each address to register has a copy icon directly after it', async () => {
   mock.state.providers = ['github'];
   await visit('/settings.html#logins');
-  await shows(`document.querySelector('[data-add="aad"][aria-expanded]') !== null && document.querySelector('#logins .change-app') !== null`, 'Add');
-  await p.evaluate(`document.querySelector('[data-add="aad"]').click(); document.querySelector('#logins [aria-label="Change app of GitHub"]').click()`);
+  await shows(`document.querySelector('[data-setup="aad"][aria-expanded]') !== null && document.querySelector('#logins .change-app') !== null`, 'Add');
+  await p.evaluate(`document.querySelector('[data-setup="aad"]').click(); document.querySelector('#logins [aria-label="Change app of GitHub"]').click()`);
   await shows(`document.querySelectorAll('#login-list form .copy').length === 2`, 'addresses');
   await p.evaluate(`navigator.clipboard.writeText = (value) => { window.copied = value; return Promise.resolve(); }`);
   await p.evaluate(`document.querySelector('#app-aad .copy').click()`);

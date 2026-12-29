@@ -216,11 +216,12 @@ export async function waitForRestart({ probe = healthy, wait = sleep, now = () =
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const needs = (text) => ({ text, marked: true });
 
-export function signInState(logins) {
+export function signInState(logins, available = []) {
   const order = ['github', 'aad'];
-  const names = [...logins].sort((a, b) => order.indexOf(a.provider) - order.indexOf(b.provider))
-    .map((login) => PROVIDER_NAMES[login.provider] ?? login.provider);
-  return { text: names.join(' and ') };
+  const names = (providers) => [...providers].sort((a, b) => order.indexOf(a) - order.indexOf(b))
+    .map((provider) => PROVIDER_NAMES[provider] ?? provider);
+  const open = names(available).map((name) => `. ${name}: not connected yet`).join('');
+  return { text: `${names(logins.map((login) => login.provider)).join(' and ')}${open}` };
 }
 
 const TROUBLES = {
