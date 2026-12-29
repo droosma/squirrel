@@ -4,8 +4,6 @@ namespace Squirrel.Core;
 
 public static class TextCut
 {
-    private const int ShortestWordCut = 60;
-
     public static string AtWord(string text, int maxChars, int maxBytes = int.MaxValue)
     {
         var length = Fit(text, maxChars, maxBytes);
@@ -15,13 +13,29 @@ public static class TextCut
         }
 
         var space = length;
-        while (space >= ShortestWordCut && !char.IsWhiteSpace(text[space]))
+        while (space >= 0 && !char.IsWhiteSpace(text[space]))
         {
             space--;
         }
 
-        return TrimEnd(text[..(space >= ShortestWordCut ? space : length)]);
+        var before = space >= 0 && (space == length || Fits(NextWord(text, space + 1), maxChars, maxBytes))
+            ? TrimEnd(text[..space])
+            : string.Empty;
+        return before.Length > 0 ? before : TrimEnd(text[..length]);
     }
+
+    private static string NextWord(string text, int start)
+    {
+        var end = start;
+        while (end < text.Length && !char.IsWhiteSpace(text[end]))
+        {
+            end++;
+        }
+
+        return text[start..end];
+    }
+
+    private static bool Fits(string word, int maxChars, int maxBytes) => Fit(word, maxChars, maxBytes) == word.Length;
 
     public static string TrimEnd(string text)
     {
