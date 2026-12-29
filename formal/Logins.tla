@@ -2,9 +2,15 @@
 \* About docs/capture-contract.md, "Users and access" and "Logins of a user" (v29), and docs/pipeline-contract.md,
 \* "Delete a user" and "Merge two users".
 \* Two persons, each with one browser: p1 holds the accounts a and b, p2 holds the account c. A user has the key of an
-\* account. At the start a (admin) and c are users and b is the second account of p1.
+\* account. At the start a and c are users, the admins are StartAdmins, and b is the second account of p1.
 \* db = the database. seen = the copy that the web host checks access with. data = the persons who wrote what a user has.
 \* gone = the logins that a user removed. It is only for the rules and no action reads it.
+\* The instance owner ("The instance owner") is the key of the account a, and it can move to another user with that login.
+\* It has the rules of an ordinary user for access, role and block. It differs in this: it sees the items with no owner,
+\* it cannot be deleted while such items exist, only its user can add its removed login again, and a merge writes no
+\* setting. Items with no owner exist in each check, and they are of p1: without them the instance owner is an ordinary
+\* user. "Owner backfill" is not an event.
+\* POST /api/users (an admin adds a GitHub user) is not an event either.
 \* Fault is "none", or one planted fault. A check covers each order of the steps with at most MaxChanges started changes (Change).
 \* A comment "step:" above an action gives the words that formal/check.sh prints for it.
 EXTENDS Naturals
@@ -18,6 +24,9 @@ Holder == [x \in Acc |-> IF x = "c" THEN "p2" ELSE "p1"]
 Prov == [x \in Acc |-> IF x = "a" THEN "github" ELSE "aad"]
 None == [k |-> "none"]
 NoRow == [u |-> "-", rem |-> FALSE, ended |-> FALSE]
+\* The admins at the start. A setting can name TwoAdmins: it reaches a case with one change less.
+StartAdmins == {"a"}
+TwoAdmins == {"a", "c"}
 
 \* The lookup of a login ("Sign-in"), as LoginRules does it.
 Shadowed(S, x) == S.row[x] # NoRow /\ S.row[x].u # x /\ S.st[x] # "none"
@@ -37,6 +46,11 @@ Access(S, s) == s # None /\ ~Removed(S, s) /\ S.st[UserOf(S, s)] = "active"
 IsAdmin(S, s) == Access(S, s) /\ S.adm[UserOf(S, s)]
 LastAdmin(S, u) == S.st[u] = "active" /\ S.adm[u] /\ \A v \in Acc \ {u} : ~(S.st[v] = "active" /\ S.adm[v])
 
+\* The setting of the instance owner names the login a, stored or not.
+Inst(S) == IF S.row["a"] # NoRow THEN S.row["a"].u ELSE "a"
+Held(S, x, u) == x = "a" /\ S.row[x] # NoRow /\ S.row[x].rem /\ S.row[x].u # x /\ S.row[x].u # u
+IsOwner(S, u) == Inst(S) = u
+
 \* A merge or a delete refuses new requests of its user ("POST /api/logins/merge", "DELETE /api/users"). They run one at a
 \* time: Deleting is a delete that has its turn.
 Deleting == dop # None /\ dop.pc \in {"wait", "row", "reload"}
@@ -50,7 +64,7 @@ Me(p) == UserOf(seen, sess[p])
 DeleteUser(S, u) == [S EXCEPT !.st[u] = "none", !.adm[u] = FALSE, !.row = [x \in Acc |-> IF S.row[x].u = u THEN NoRow ELSE S.row[x]]]
 
 Init == /\ db = [st |-> [x \in Acc |-> IF x = "b" THEN "none" ELSE "active"],
-                 adm |-> [x \in Acc |-> x = "a"],
+                 adm |-> [x \in Acc |-> x \in StartAdmins],
                  row |-> [x \in Acc |-> NoRow]]
         /\ seen = db
         /\ data = [x \in Acc |-> IF x = "a" THEN {"p1"} ELSE IF x = "c" THEN {"p2"} ELSE {}]
@@ -170,7 +184,7 @@ Look == LET x == adding.x
         IN
     /\ adding # None /\ adding.pc = "look"
     /\ IF f.u = u /\ ~f.rem THEN adding' = None /\ UNCHANGED offer
-       ELSE IF other /\ (has \/ (f.rem /\ f.u = x) \/ (~f.rem /\ db.st[f.u] \in {"blocked", "declined"})) THEN adding' = None /\ UNCHANGED offer
+       ELSE IF other /\ (has \/ (f.rem /\ (f.u = x \/ Held(db, x, u))) \/ (~f.rem /\ db.st[f.u] \in {"blocked", "declined"})) THEN adding' = None /\ UNCHANGED offer
        ELSE IF other /\ ~f.rem /\ db.st[f.u] # "requested" THEN MakeOffer(f.u) /\ adding' = None
        ELSE IF other /\ ~f.rem /\ data[f.u] # {} THEN MakeOffer(f.u) /\ adding' = None
        ELSE adding' = [adding EXCEPT !.pc = IF other /\ ~f.rem THEN "drop" ELSE "write"] /\ UNCHANGED offer
@@ -190,7 +204,7 @@ Write == LET x == adding.x
              u == adding.u
              f == Find(db, x)
              refused == \/ db.st[u] = "none"
-                        \/ f # NoRow /\ f.u # u /\ (~f.rem \/ f.u = x)
+                        \/ f # NoRow /\ f.u # u /\ (~f.rem \/ f.u = x \/ Held(db, x, u))
                         \/ \E y \in Live(db, u) \ {x} : Prov[y] = Prov[x]
              other == {y \in Acc \ {x} : db.row[y].u = u /\ Prov[y] = Prov[x]}
          IN
@@ -269,7 +283,7 @@ MergeEnd == /\ mop # None /\ mop.pc = "reload" /\ seen' = db /\ mop' = None
 \* step: An admin deletes a user, and the host first blocks that user
 DeleteBlock == \E p \in Person, v \in Acc :
     /\ dop = None
-    /\ Lets(p) /\ IsAdmin(seen, sess[p]) /\ db.st[v] # "none" /\ ~LastAdmin(db, v)
+    /\ Lets(p) /\ IsAdmin(seen, sess[p]) /\ db.st[v] # "none" /\ ~LastAdmin(db, v) /\ ~IsOwner(seen, v)
     /\ db' = [db EXCEPT !.st[v] = "blocked"]
     /\ dop' = [k |-> "delete", pc |-> "read", u |-> v]
     /\ Change
@@ -284,9 +298,15 @@ DeleteTurn == /\ dop # None /\ dop.pc = "all" /\ (Fault = "delete-during-merge" 
               /\ dop' = [dop EXCEPT !.pc = "wait"]
               /\ UNCHANGED <<db, seen, data, gone, sess, req, asking, rm, ticket, adding, offer, mop, n>>
 
+\* step: The host finds that the user is now the instance owner, and does not delete
+DeleteRefused == /\ dop # None /\ dop.pc = "wait" /\ Fault # "owner-check-before-turn" /\ IsOwner(seen, dop.u)
+                 /\ dop' = None
+                 /\ UNCHANGED <<db, seen, data, gone, sess, req, asking, rm, ticket, adding, offer, mop, n>>
+
 \* step: The host deletes everything of the user
 DeleteAll == /\ dop # None /\ dop.pc = "wait"
              /\ Fault = "delete-without-wait" \/ Drained(dop.u)
+             /\ Fault = "owner-check-before-turn" \/ ~IsOwner(seen, dop.u)
              /\ data' = [data EXCEPT ![dop.u] = {}]
              /\ dop' = [dop EXCEPT !.pc = "row"]
              /\ UNCHANGED <<db, seen, gone, sess, req, asking, rm, ticket, adding, offer, mop, n>>
@@ -306,11 +326,12 @@ Next == \/ Reload \/ SignIn \/ Enter \/ Save \/ Patch \/ Ask \/ Asked
         \/ RemoveLogin \/ RemoveCheck \/ RemoveWrite
         \/ Ticket \/ Return \/ Look \/ Drop \/ Write
         \/ MergeStart \/ MergeCheck \/ MergeReadEarly \/ MergeRefused \/ MergeMove \/ MergeEnd
-        \/ DeleteBlock \/ DeleteRead \/ DeleteTurn \/ DeleteAll \/ DeleteRow \/ DeleteEnd
+        \/ DeleteBlock \/ DeleteRead \/ DeleteTurn \/ DeleteRefused \/ DeleteAll \/ DeleteRow \/ DeleteEnd
 Spec == Init /\ [][Next]_vars
 
 \* A session shows only the data of the user that the login points to, and that is data of its own person.
-OwnDataOnly == \A p \in Person : Access(seen, sess[p]) => data[Me(p)] \subseteq {p}
+OwnDataOnly == \A p \in Person : Access(seen, sess[p]) =>
+    data[Me(p)] \cup (IF IsOwner(seen, Me(p)) THEN {"p1"} ELSE {}) \subseteq {p}
 \* A removed login has no access, from the next read of the users.
 RemovedHasNoAccess == seen = db => \A p \in Person : Access(seen, sess[p]) => <<sess[p].login, Me(p)>> \notin gone
 \* A user keeps a login.
@@ -318,6 +339,8 @@ UserKeepsALogin == \A u \in Acc : db.st[u] \in {"active", "blocked", "declined"}
 \* There is an admin.
 ThereIsAnAdmin == \E u \in Acc : db.st[u] = "active" /\ db.adm[u]
 \* Nothing belongs to a user that is gone.
-NothingWithoutUser == \A x \in Acc : /\ data[x] # {} => db.st[x] # "none"
-                                     /\ db.row[x] # NoRow => db.st[db.row[x].u] # "none"
+NothingWithoutUser ==
+    /\ db.st[Inst(db)] # "none"
+    /\ \A x \in Acc : /\ data[x] # {} => db.st[x] # "none"
+                      /\ db.row[x] # NoRow => db.st[db.row[x].u] # "none"
 ====

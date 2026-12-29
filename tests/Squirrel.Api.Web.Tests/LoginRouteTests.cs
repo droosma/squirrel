@@ -695,6 +695,31 @@ public sealed class LoginRouteTests : LoginHost
     }
 
     [Fact]
+    public async Task A_user_who_becomes_the_instance_owner_while_the_delete_waits_is_not_deleted()
+    {
+        var host = Merging(owner: "aad:90");
+        await Reload(host);
+        await AddUser(host, Other);
+        var items = host.Services.GetRequiredService<ICaptureStore>();
+        await items.CreateIfAbsentAsync(new CaptureItem("old", 2, "https://example.com/old", null, null, null, "web", CaptureStatus.Summarised,
+            "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-12-01T00:00:00.000Z"), default);
+        var (other, _) = await SignInWithCookie(host, "88");
+        var body = new SlowContent("""{"schemaVersion":2,"id":"a2b3c4d5-0000-4000-8000-000000000009","url":"https://example.com/slow","capturedAt":"2026-12-28T11:00:00.000Z","client":"pwa/1"}""");
+        var running = other.PostAsync("/api/captures", body);
+        await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var delete = Own(host).DeleteAsync("/api/users/github/88");
+        Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(500)));
+
+        Assert.Equal(LoginChange.Done, await store.AddAsync(new UserLogin("aad", "90", Other, null, time.GetUtcNow(), false), default));
+        body.Finish.SetResult();
+        await running;
+
+        await AssertError(delete.WaitAsync(TimeSpan.FromSeconds(10)), HttpStatusCode.Conflict, "owns-legacy-items");
+        Assert.Contains(await store.ListAsync(default), u => u.UserId == "88" && u.Status == UserStatus.Blocked);
+        Assert.NotNull(await items.GetAsync(new OwnerScope(Other, true), "old", default));
+    }
+
+    [Fact]
     public async Task A_delete_of_a_user_waits_for_a_merge_that_runs()
     {
         var host = Merging();
