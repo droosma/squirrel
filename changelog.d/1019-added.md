@@ -1,1 +1,0 @@
-- Settings has a card "Obsidian in OneDrive" for every user: connect with a code, see how many notes are written, write now, and disconnect. A user without the admin role gets the Settings link when the server has OneDrive. (#1019)

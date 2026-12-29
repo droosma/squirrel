@@ -1,1 +1,0 @@
-- A self-hosted server now has the API to sign in with a second account: add a Microsoft or GitHub login to your user, remove one, or merge the user of another account of yours into your own. The app has no page for it yet. (#1034)

@@ -1,1 +1,0 @@
-- With a connected OneDrive, Squirrel writes your links, learnings, topics, people and names as notes for Obsidian, and keeps them up to date within a few minutes. What you write below the line in a note stays. (#1017)

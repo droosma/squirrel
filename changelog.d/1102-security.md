@@ -1,1 +1,0 @@
-- Adding a login, bringing two users together and removing a login now ask you to sign in again when your last sign-in is more than 10 minutes old. GitHub can sign you in again without a password. (#1102)

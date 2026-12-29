@@ -1,1 +1,0 @@
-- Settings is now in the menu of your account, at the top right. The number of open access requests shows on your avatar. (#1104)

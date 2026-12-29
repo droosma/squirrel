@@ -1,1 +1,0 @@
-- Links that you saved before now get new versions of what Squirrel takes from them by themselves, at most 50 a day and after new links. Settings shows how many are left. (#1064)

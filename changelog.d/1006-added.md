@@ -1,1 +1,0 @@
-- On your own server, `squirrel-try` runs one step (summary, distil, articles or learnings) on your saved links and shows the result, without changing anything. You can try a changed prompt file and compare several runs, or a new run with what is stored. (#1006)
