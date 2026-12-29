@@ -190,7 +190,7 @@ public abstract class VaultStoreContract
         var store = await ConnectedAsync();
         var pending = Note(Link("b"), "B");
         var written = new WrittenVaultNote(new VaultNode(VaultNodes.Entity, "a"), "People", "Ada", "item-id", "etag", 2, VaultNoteStates.Yours,
-            new VaultHashes("p", "c"), Now, null, true, true, "The file");
+            new VaultHashes("p", "c"), Now, null, true, true, "The file", "read,files");
         Assert.True(await store.ChangeNotesAsync(Me, "tid:oid", Now, [], [pending, written], Ct));
         Assert.Equal([written, pending], await store.ListNotesAsync(Me, "tid:oid", Ct));
 

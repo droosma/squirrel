@@ -16,6 +16,9 @@ public static class VaultNoteStates
     public const string Synced = "synced";
     public const string Yours = "yours";
     public const string Gone = "gone";
+
+    /// <summary>A delete that waits for its answer.</summary>
+    public const string Deleting = "deleting";
 }
 
 public sealed record VaultNode(string Type, string Id);
@@ -26,7 +29,8 @@ public sealed record VaultHashes(string Part, string Content);
 /// <summary>
 /// One note in the list of a user and an account. <paramref name="ItemId"/> is the OneDrive id, null until a write is confirmed.
 /// <paramref name="Sending"/> is the pending write. <paramref name="FileName"/> is the name of the file while it differs from
-/// <paramref name="Name"/>, because a merge of two users gave the note another one.
+/// <paramref name="Name"/>, because a merge of two users gave the note another one. <paramref name="Searched"/> names the files
+/// that runs read while they looked for a pending new note.
 /// </summary>
 public sealed record WrittenVaultNote(
     VaultNode Node,
@@ -41,7 +45,8 @@ public sealed record WrittenVaultNote(
     VaultHashes? Sending,
     bool LookedSinceGone,
     bool NotThere,
-    string? FileName = null);
+    string? FileName = null,
+    string? Searched = null);
 
 /// <summary>
 /// The connection of a user to OneDrive. <paramref name="Token"/> is null when the stored token cannot be read; the trouble is

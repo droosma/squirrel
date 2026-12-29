@@ -1397,6 +1397,10 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("own_hash");
 
+                    b.Property<string>("Searched")
+                        .HasColumnType("text")
+                        .HasColumnName("searched");
+
                     b.Property<string>("SendingContentHash")
                         .HasColumnType("text")
                         .HasColumnName("sending_content_hash");

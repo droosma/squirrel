@@ -11,6 +11,8 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
     public const int MaxWrites = 200;
     public const int MaxRestarts = 3;
     public const int MaxFailuresInARow = 3;
+    public const int MaxAsks = 3;
+    public const int MaxUnknownReads = 50;
     public static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(15);
 
     private const string Extension = ".md";
@@ -54,6 +56,55 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
     private static VaultNode NodeOf(VaultNote note) => new(note.NodeType, note.NodeId);
 
+    private static string Stem(string fileName) =>
+        fileName.EndsWith(Extension, StringComparison.OrdinalIgnoreCase) ? fileName[..^Extension.Length] : fileName;
+
+    private static string Key(OneDriveItem file) => Hash($"{file.Id}\n{file.ETag}")[..16];
+
+    private static bool IsPendingPart(ReadOnlySpan<byte> file, VaultHashes pending)
+    {
+        var start = VaultNote.LineStart(file);
+        return start >= 0 && Hash(file[..start]) == pending.Part;
+    }
+
+    private static bool Fits(WrittenVaultNote row, byte[] file)
+    {
+        if (IsPendingPart(file, row.Sending!))
+        {
+            return true;
+        }
+
+        var (kind, id) = VaultNote.Identity(file);
+        return row.Node.Type switch
+        {
+            VaultNodes.Home => kind == "home" && StartsWith(file, row.Sending!.Part),
+            VaultNodes.Entity => kind is "creator" or "name" && id == row.Node.Id,
+            _ => kind == row.Node.Type && id == row.Node.Id,
+        };
+    }
+
+    private static bool StartsWith(byte[] file, string part)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        for (var start = 0; start < file.Length;)
+        {
+            var length = file.AsSpan(start).IndexOf((byte)'\n');
+            var end = length < 0 ? file.Length : start + length + 1;
+            hash.AppendData(file.AsSpan(start, end - start));
+            if (Convert.ToHexStringLower(hash.GetCurrentHash()) == part)
+            {
+                return true;
+            }
+
+            start = end;
+        }
+
+        return false;
+    }
+
+    private static WrittenVaultNote Deleted(WrittenVaultNote row) =>
+        row with { NotThere = true, Written = row.Sending ?? row.Written, Sending = null };
+
     private sealed class Disconnected : Exception;
 
     private sealed record Plan(
@@ -69,6 +120,8 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         private readonly ItemOwner owner = connection.Owner;
         private readonly Dictionary<string, string> folders = [];
         private Dictionary<VaultNode, WrittenVaultNote> rows = [];
+        private readonly HashSet<string> inside = new(StringComparer.Ordinal);
+        private readonly HashSet<VaultNode> searching = [];
         private OneDriveAppFolder? appFolder;
         private int writes;
         private int left;
@@ -202,7 +255,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
         private static bool IsDue(Plan plan, VaultNode node, WrittenVaultNote? row)
         {
-            if (row is null || row.Sending is not null)
+            if (row is null || row.Sending is not null || row.State == VaultNoteStates.Deleting)
             {
                 return true;
             }
@@ -213,7 +266,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             }
 
             return RenameWaits(row)
-                || !(row.State == VaultNoteStates.Gone || (row.State == VaultNoteStates.Yours && row.LookedSinceGone));
+                || !(row.NotThere || row.State == VaultNoteStates.Gone || (row.State == VaultNoteStates.Yours && row.LookedSinceGone));
         }
 
         private static bool RenameWaits(WrittenVaultNote row) => row is { FileName: not null, NotThere: false };
@@ -238,7 +291,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         {
             appFolder = await job.Drive.GetAppFolderAsync(connection, ct);
             var files = new Dictionary<string, OneDriveItem>(StringComparer.Ordinal);
-            var all = new HashSet<string>(StringComparer.Ordinal) { appFolder.Id };
+            inside.Add(appFolder.Id);
             var open = new Queue<string>([appFolder.Id]);
             while (open.TryDequeue(out var folder))
             {
@@ -250,7 +303,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                         continue;
                     }
 
-                    if (all.Add(item.Id))
+                    if (inside.Add(item.Id))
                     {
                         open.Enqueue(item.Id);
                     }
@@ -262,9 +315,9 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 }
             }
 
-            await ReadNamesAsync(files, all);
+            await ReadNamesAsync(files);
             var mine = rows.Values.Select(r => r.ItemId).OfType<string>().ToHashSet(StringComparer.Ordinal);
-            await FindPendingAsync(files.Values.Where(f => !mine.Contains(f.Id)).ToList(), mine);
+            await FindPendingAsync(files.Values.Where(f => !mine.Contains(f.Id) && f.Name.EndsWith(Extension, StringComparison.OrdinalIgnoreCase)).ToList(), mine);
             List<string> foreign = [.. files.Values.Where(f => !mine.Contains(f.Id) && f.Name.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
                 .Select(f => f.Name[..^Extension.Length])];
             await NameAgainAsync(foreign);
@@ -284,7 +337,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             }
         }
 
-        private async Task ReadNamesAsync(Dictionary<string, OneDriveItem> files, HashSet<string> inside)
+        private async Task ReadNamesAsync(Dictionary<string, OneDriveItem> files)
         {
             var next = new Dictionary<VaultNode, WrittenVaultNote>();
             foreach (var row in rows.Values.Where(r => r.ItemId is not null))
@@ -295,7 +348,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                     try
                     {
                         var found = await job.Drive.GetAsync(connection, row.ItemId!, ct);
-                        file = found.ParentId is { } parent && inside.Contains(parent) ? found : null;
+                        file = Inside(found) ? found : null;
                     }
                     catch (OneDriveException e) when (e.Failure == OneDriveFailure.Missing)
                     {
@@ -308,7 +361,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                     continue;
                 }
 
-                var name = file.Name.EndsWith(Extension, StringComparison.OrdinalIgnoreCase) ? file.Name[..^Extension.Length] : file.Name;
+                var name = Stem(file.Name);
                 var seen = name == row.FileName ? row : row with { Name = name, FileName = null };
                 if (row.NotThere)
                 {
@@ -344,27 +397,137 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             }
         }
 
-        private async Task FindPendingAsync(List<OneDriveItem> others, HashSet<string> mine)
+        private bool Inside(OneDriveItem file) => file.ParentId is { } parent && inside.Contains(parent);
+
+        private async Task FindPendingAsync(List<OneDriveItem> unknown, HashSet<string> mine)
         {
-            foreach (var row in rows.Values.Where(r => r.ItemId is null && r.Sending is not null).ToList())
+            var pending = rows.Values.Where(r => r.ItemId is null && r.Sending is not null).Select(r => r.Node).ToList();
+            if (pending.Count == 0)
             {
-                var folder = row.Folder.Length == 0 ? appFolder!.Id : folders.GetValueOrDefault(row.Folder);
-                var file = others.FirstOrDefault(f => f.ParentId == folder && f.Name.Equals((row.FileName ?? row.Name) + Extension, StringComparison.OrdinalIgnoreCase));
-                if (file is null)
+                return;
+            }
+
+            var names = pending.Select(n => (rows[n].FileName ?? rows[n].Name) + Extension).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var searched = pending.ToDictionary(n => n, n => (rows[n].Searched?.Split(',') ?? []).ToHashSet(StringComparer.Ordinal));
+            var next = unknown.Where(f => searched.Values.Any(read => !read.Contains(Key(f))))
+                .OrderByDescending(f => names.Contains(f.Name))
+                .ThenByDescending(f => f.Modified)
+                .ThenBy(f => f.Id, StringComparer.Ordinal)
+                .Take(MaxUnknownReads);
+            var read = new List<(OneDriveItem File, byte[] Content)>();
+            var inARow = 0;
+            foreach (var file in next)
+            {
+                try
                 {
+                    read.Add((file, await job.Drive.ReadAsync(connection, file.Id, ct)));
+                    inARow = 0;
+                }
+                catch (OneDriveException e) when (e.Failure == OneDriveFailure.Missing)
+                {
+                    unknown.Remove(file);
+                }
+                catch (OneDriveException e) when (e.Failure == OneDriveFailure.OutOfReach)
+                {
+                    unreachable = true;
+                    if (++inARow >= MaxFailuresInARow)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            foreach (var node in pending)
+            {
+                var row = rows[node];
+                var fitting = read.Where(f => !mine.Contains(f.File.Id) && Fits(row, f.Content))
+                    .OrderByDescending(f => IsPendingPart(f.Content, row.Sending!)).ToList();
+                if (fitting.Count > 0)
+                {
+                    mine.Add(fitting[0].File.Id);
+                    await ChangeAsync([], [Found(row, fitting[0].File, fitting[0].Content)]);
                     continue;
                 }
 
-                var bytes = await job.Drive.ReadAsync(connection, file.Id, ct);
-                var start = VaultNote.LineStart(bytes);
-                if (start >= 0 && Hash(bytes.AsSpan(0, start)) == row.Sending!.Part)
+                searched[node].UnionWith(read.Select(f => Key(f.File)));
+                if (unknown.Any(f => !mine.Contains(f.Id) && !searched[node].Contains(Key(f))))
                 {
-                    mine.Add(file.Id);
-                    await ChangeAsync([], [Confirmed(row, file, row.Sending)]);
+                    searching.Add(node);
+                    await ChangeAsync([], [row with { Searched = string.Join(',', searched[node].Order(StringComparer.Ordinal)) }]);
                 }
-                else
+                else if (unknown.Any(f => !mine.Contains(f.Id) && f.Name.Equals((row.FileName ?? row.Name) + Extension, StringComparison.OrdinalIgnoreCase)))
                 {
-                    await ChangeAsync([row.Node], []);
+                    await ChangeAsync([node], []);
+                }
+                else if (row.Searched is not null)
+                {
+                    await ChangeAsync([], [row with { Searched = null }]);
+                }
+            }
+        }
+
+        private WrittenVaultNote Found(WrittenVaultNote row, OneDriveItem file, byte[] content)
+        {
+            var stem = Stem(file.Name);
+            var named = stem == row.FileName || rows.Values.Any(r => r.Node != row.Node && VaultNames.Comparer.Equals(r.Name, stem))
+                ? row
+                : row with { Name = stem, FileName = null };
+            return IsPendingPart(content, row.Sending!)
+                ? Confirmed(named, file, row.Sending!)
+                : named with { ItemId = file.Id, ETag = file.ETag, Searched = null };
+        }
+
+        private async Task<T?> AskAsync<T>(Func<Task<T?>> ask)
+            where T : class
+        {
+            for (var attempt = 0; attempt < MaxAsks; attempt++)
+            {
+                try
+                {
+                    return await ask();
+                }
+                catch (OneDriveException e) when (e.Failure == OneDriveFailure.OutOfReach)
+                {
+                }
+                catch (OneDriveException e) when (e.Failure == OneDriveFailure.Missing)
+                {
+                    break;
+                }
+            }
+
+            return null;
+        }
+
+        private async Task<OneDriveItem> ReplaceAsync(OneDriveItem item, byte[] content, VaultHashes hashes)
+        {
+            try
+            {
+                return await job.Drive.ReplaceAsync(connection, item.Id, item.ETag, content, ct);
+            }
+            catch (OneDriveException e) when (e.Failure == OneDriveFailure.OutOfReach)
+            {
+                var stored = await AskAsync(async () =>
+                    await ReadFileAsync(item.Id) is { } file && IsPendingPart(file.Content, hashes) ? file.Item : null);
+                if (stored is null)
+                {
+                    throw;
+                }
+
+                return stored;
+            }
+        }
+
+        private async Task DeleteAsync(OneDriveItem item)
+        {
+            try
+            {
+                await job.Drive.DeleteAsync(connection, item.Id, item.ETag, ct);
+            }
+            catch (OneDriveException e) when (e.Failure == OneDriveFailure.OutOfReach)
+            {
+                if (await AskAsync(async () => await ReadFileAsync(item.Id) is null ? "gone" : null) is null)
+                {
+                    throw;
                 }
             }
         }
@@ -376,6 +539,12 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 if (writes >= MaxWrites)
                 {
                     return true;
+                }
+
+                if (searching.Contains(node))
+                {
+                    left++;
+                    continue;
                 }
 
                 await CheckAsync();
@@ -410,8 +579,16 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         {
             row ??= new WrittenVaultNote(NodeOf(note), note.Folder, note.Name, null, null, VaultWriter.FormatVersion, VaultNoteStates.Synced,
                 null, null, null, false, false);
+            if (row.State == VaultNoteStates.Deleting)
+            {
+                row = row.NotThere
+                    ? row with { ItemId = null, ETag = null, NotThere = false, Written = null, Sending = null, State = VaultNoteStates.Synced }
+                    : row with { State = VaultNoteStates.Synced };
+            }
+
             if (row.NotThere)
             {
+                row = Deleted(row);
                 if (row.Written is { } written && (row.Format != VaultWriter.FormatVersion || written.Content == hashes.Content))
                 {
                     await ChangeAsync([], [row with { Written = hashes, Sending = null, Format = VaultWriter.FormatVersion, LookedSinceGone = false }]);
@@ -458,7 +635,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
                     await ChangeAsync([], [row with { Sending = hashes }]);
                     await CheckAsync();
-                    var stored = await job.Drive.ReplaceAsync(connection, item.Id, item.ETag, merged, ct);
+                    var stored = await ReplaceAsync(item, merged, hashes);
                     writes++;
                     await ChangeAsync([], [Confirmed(synced, stored, hashes)]);
                     return;
@@ -485,12 +662,16 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 {
                     known = (await job.Drive.EnsureFolderAsync(connection, appFolder.Id, row.Folder, ct)).Id;
                     folders[row.Folder] = known;
+                    inside.Add(known);
                 }
 
                 folder = known;
             }
 
-            var pending = row with { Sending = hashes, State = VaultNoteStates.Synced, Format = VaultWriter.FormatVersion, FileName = null };
+            var pending = row with
+            {
+                Sending = hashes, State = VaultNoteStates.Synced, Format = VaultWriter.FormatVersion, FileName = null, Searched = null,
+            };
             await ChangeAsync([], [pending]);
             await CheckAsync();
             try
@@ -504,13 +685,39 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             {
                 left++;
             }
+            catch (OneDriveException e) when (e.Failure == OneDriveFailure.OutOfReach)
+            {
+                var found = await AskAsync(async () =>
+                {
+                    if (await job.Drive.FindAsync(connection, folder, row.Name + Extension, ct) is not { } file)
+                    {
+                        return null;
+                    }
+
+                    var content = await job.Drive.ReadAsync(connection, file.Id, ct);
+                    return Fits(pending, content) ? Found(pending, file, content) : null;
+                });
+                if (found is null)
+                {
+                    throw;
+                }
+
+                writes++;
+                await ChangeAsync([], [found]);
+            }
         }
 
         private async Task WriteGoneAsync(WrittenVaultNote row)
         {
-            if (row.ItemId is null || row.NotThere)
+            if (row.ItemId is null)
             {
                 await ChangeAsync([row.Node], []);
+                return;
+            }
+
+            if (row.NotThere)
+            {
+                await LostAsync(row);
                 return;
             }
 
@@ -518,7 +725,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             {
                 if (await ReadFileAsync(row.ItemId) is not { } file)
                 {
-                    await ChangeAsync([row.Node], []);
+                    await LostAsync(row);
                     return;
                 }
 
@@ -531,7 +738,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                         await RenameAsync(row, item);
                         await ChangeAsync([], [row with
                         {
-                            State = VaultNoteStates.Yours, Sending = null, Format = VaultWriter.FormatVersion, LookedSinceGone = true,
+                            State = VaultNoteStates.Yours, Written = row.Sending ?? row.Written, Sending = null, Format = VaultWriter.FormatVersion, LookedSinceGone = true,
                             FileName = null,
                         }]);
                         return;
@@ -539,8 +746,18 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
                     if (!VaultNote.UserWrote(bytes.AsSpan(start)))
                     {
+                        await ChangeAsync([], [row with { State = VaultNoteStates.Deleting }]);
                         await CheckAsync();
-                        await job.Drive.DeleteAsync(connection, item.Id, item.ETag, ct);
+                        try
+                        {
+                            await DeleteAsync(item);
+                        }
+                        catch (OneDriveException e) when (e.Failure is OneDriveFailure.Changed or OneDriveFailure.Missing)
+                        {
+                            await ChangeAsync([], [row.State == VaultNoteStates.Deleting ? row with { State = VaultNoteStates.Synced } : row]);
+                            throw;
+                        }
+
                         writes++;
                         await ChangeAsync([row.Node], []);
                         return;
@@ -559,8 +776,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
                     await ChangeAsync([], [row with { Sending = hashes }]);
                     await CheckAsync();
-                    var stored = await job.Drive.ReplaceAsync(connection, item.Id, item.ETag,
-                        [.. Encoding.UTF8.GetBytes(marked), .. bytes.AsSpan(start)], ct);
+                    var stored = await ReplaceAsync(item, [.. Encoding.UTF8.GetBytes(marked), .. bytes.AsSpan(start)], hashes);
                     writes++;
                     await ChangeAsync([], [Confirmed(gone, stored, hashes)]);
                     return;
@@ -570,13 +786,16 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 }
                 catch (OneDriveException e) when (e.Failure == OneDriveFailure.Missing)
                 {
-                    await ChangeAsync([row.Node], []);
+                    await LostAsync(row);
                     return;
                 }
             }
 
             left++;
         }
+
+        private Task LostAsync(WrittenVaultNote row) =>
+            row.State == VaultNoteStates.Deleting ? ChangeAsync([row.Node], []) : ChangeAsync([], [Deleted(row)]);
 
         private async Task<OneDriveItem> RenameAsync(WrittenVaultNote row, OneDriveItem file)
         {
@@ -595,7 +814,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             try
             {
                 var item = await job.Drive.GetAsync(connection, id, ct);
-                return (item, await job.Drive.ReadAsync(connection, id, ct));
+                return Inside(item) ? (item, await job.Drive.ReadAsync(connection, id, ct)) : null;
             }
             catch (OneDriveException e) when (e.Failure == OneDriveFailure.Missing)
             {
@@ -604,12 +823,12 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         }
 
         private WrittenVaultNote Confirmed(WrittenVaultNote row, OneDriveItem file, VaultHashes hashes) =>
-            row with { ItemId = file.Id, ETag = file.ETag, Written = hashes, WrittenAt = job.Time.GetUtcNow(), Sending = null };
+            row with { ItemId = file.Id, ETag = file.ETag, Written = hashes, WrittenAt = job.Time.GetUtcNow(), Sending = null, Searched = null };
 
         private async Task SettleAsync(Plan plan)
         {
             var changed = rows.Values
-                .Where(r => !IsDue(plan, r.Node, r)
+                .Where(r => !IsDue(plan, r.Node, r) && (!r.NotThere || plan.Notes.ContainsKey(r.Node))
                     && (r.Format != VaultWriter.FormatVersion || (r.LookedSinceGone && plan.Notes.ContainsKey(r.Node))))
                 .Select(r => r with
                 {
@@ -618,11 +837,9 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                     LookedSinceGone = r.LookedSinceGone && !plan.Notes.ContainsKey(r.Node),
                 })
                 .ToList();
-            var lost = rows.Values.Where(r => r.NotThere && r.Sending is null && !plan.Notes.ContainsKey(r.Node)).Select(r => r.Node).ToList();
-            changed.RemoveAll(r => lost.Contains(r.Node));
-            if (changed.Count > 0 || lost.Count > 0)
+            if (changed.Count > 0)
             {
-                await job.Store.ChangeNotesAsync(owner, connection.AccountId, connection.SavedAt, lost, changed, ct);
+                await job.Store.ChangeNotesAsync(owner, connection.AccountId, connection.SavedAt, [], changed, ct);
             }
         }
 
