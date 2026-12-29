@@ -34,6 +34,12 @@ const media = (features) => browser.send('Emulation.setEmulatedMedia', { feature
 const art = () => p.evaluate(`(() => { const img = ${DIALOG}.querySelector('img'); return img ? [new URL(img.src).pathname, img.naturalWidth > 0] : null; })()`);
 const token = () => p.evaluate(`document.querySelector('[data-section="claude"] [data-result]').textContent`);
 const minuteIsOver = () => p.evaluate(`{ const real = Date.now; Date.now = () => real() + 61000; }`);
+// Try again probes /health once before its new 60 seconds start: the second probe shows that they run.
+async function tryAgain() {
+  await p.evaluate(`performance.clearResourceTimings()`);
+  await pop.press('Try again');
+  await p.waitFor(`performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/health')).length >= 2`, { what: 'probes of the new wait' });
+}
 const sideways = () => p.evaluate(`document.documentElement.scrollWidth > innerWidth || ${DIALOG}.scrollWidth > ${DIALOG}.clientWidth`);
 
 async function shot(name) {
@@ -130,7 +136,7 @@ test('not back in time: what to do, Try again waits once more and finds the serv
   assert.deepEqual(await art(), ['/art/1/stuck.webp', true]);
   assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Try again');
   await shot('setting-lost');
-  await pop.press('Try again');
+  await tryAgain();
   await pop.says(WAITING);
   await minuteIsOver();
   await pop.says('Squirrel is not back');
