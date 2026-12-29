@@ -9,6 +9,7 @@ Before you change a prompt or add a kind of extract, read `docs/extraction.md`.
 - Business logic (Core, pipeline handlers, contract, PWA) must not depend on a deployment target. Target differences live only in hosts, adapters selected by configuration, and infrastructure code (DESIGN.md D24–D28).
 - Every store or queue adapter must pass the shared adapter test suite. Do not add behavior to one adapter that the suite does not define.
 - Implement `docs/capture-contract.md` and `docs/pipeline-contract.md` exactly. Change the contract first, then the code.
+- A contract with states that more than one process or person changes has a model in `formal/`, with planted faults. Change the model together with the contract.
 - Azure is a capture-only target (DESIGN.md D47): no pipeline, content store or step store work for Cosmos or the Functions host.
 - Identity enters shared code only as `(provider, userId)` from the host. Only the Functions host may read `x-ms-client-principal`. Authorize on immutable ids, never on email or user name.
 

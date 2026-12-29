@@ -637,18 +637,7 @@ The command stores the token in the Claude Code config (scope `local` by default
 
 ## Models of the rules
 
-`formal/` holds TLA+ models of rules of the contracts. `formal/check.sh` checks all of them, `formal/check.sh VaultWrite` one. It needs Java 17 or later, or else Docker. The first run downloads TLC (a fixed version with a fixed SHA-256) to `~/.cache/squirrel-tla`.
-
-- `formal/<name>.tla`: the model. It names the section of the contract that it is about. A comment `\* step: ...` above an action gives the words for that step.
-- `formal/<name>.<case>.cfg`: a setting that must pass.
-- `formal/<name>.planted-<Rule>[-<what>].cfg`: a setting with a planted fault. It must break the invariant or property `<Rule>`, else the check fails. A setting that checks a property (something that must happen in the end) names one property on one line: `PROPERTY <Rule>`.
-
-`formal/Jobs.tla` covers one link, two workers and at most `MaxEvents` events (a delete, a reprocess, a failure, a lease that ends, and so on).
-`formal/Logins.tla` covers at most `MaxChanges` changes that a user or an admin starts, so that the check ends in a few minutes.
-
-CI runs the check when `formal/`, `docs/*-contract.md` or `.github/workflows/ci.yml` changes.
-
-The classes `*OrderTests` run random orders of the events of `Jobs`, `VaultSync` (with `VaultWrite`) and `Logins` against the real code, on the in-memory and the Postgres adapters, and check rules of the model after each event. An order comes from its number. `SQUIRREL_ORDERS` sets how many numbers run (default 200; the nightly workflow `orders` runs 5000). A failure prints its number and the shortest order that still fails; `SQUIRREL_ORDER=<number>` runs that one again. The runner is `tests/Squirrel.Adapters.Tests/EventOrders.cs`.
+[formal/README.md](formal/README.md) explains the TLA+ models of rules of the contracts: how to read, run and change them, and what they do not prove.
 
 ## Releases
 
