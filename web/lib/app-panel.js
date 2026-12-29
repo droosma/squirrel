@@ -14,6 +14,13 @@ const el = (tag, className, value) => {
   return node;
 };
 
+/** Shows that a press was heard, also when the words stay the same. */
+export function emphasize(node) {
+  node.classList.remove('pressed-again');
+  void node.offsetWidth; // starts the animation anew
+  node.classList.add('pressed-again');
+}
+
 const SECRET_HINTS = { aad: 'Copy the Value, not the Secret ID.', github: '' };
 
 /**
@@ -253,6 +260,7 @@ export function createAppPanel(provider, deps) {
       await task();
     } finally {
       deps.busy(false);
+      if (status.textContent) emphasize(status);
       const lost = document.activeElement === document.body;
       if (target) target.focus();
       else if (lost && pressed?.checkVisibility()) pressed.focus();

@@ -317,6 +317,9 @@ test('Change app has the choice of accounts, and saves a new one', async () => {
   assert.equal(await p.evaluate(`document.querySelector('${form()} [type="submit"]').textContent`), 'Save');
   await submit();
   await says(`${form()} [data-result]`, 'Nothing changed.');
+  await p.evaluate(`document.querySelector('${form()} [data-result]').classList.remove('pressed-again')`);
+  await submit();
+  await shows(`document.querySelector('${form()} [data-result]').classList.contains('pressed-again')`, 'a second press is shown');
   await p.evaluate(`{ const s = document.getElementById('f-microsoft-accounts'); s.value = 'personal';
     for (const type of ['input', 'change']) s.dispatchEvent(new Event(type, { bubbles: true })); }`);
   assert.equal(await value('f-microsoft-accounts'), 'personal');
