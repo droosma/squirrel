@@ -206,5 +206,5 @@ export async function applySettings({ probe = healthy, ...options } = {}) {
       return up;
     },
   });
-  return { ok: back || !down, status, body };
+  return { ok: back || !down, down, status, body };
 }

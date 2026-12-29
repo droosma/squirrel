@@ -956,6 +956,7 @@ export function createMockApi() {
       return setupApi(req, res, url, body);
     }
     if (state.artDown && url.pathname.startsWith('/art/')) return req.socket.destroy();
+    if (state.artDelayMs && url.pathname.endsWith('/holding.webp')) await new Promise((resolve) => { setTimeout(resolve, state.artDelayMs); });
     if (url.pathname === '/health') {
       const down = Date.now() >= state.downFrom && Date.now() < state.downUntil;
       return send(res, down ? 503 : 200, { status: down ? 'unhealthy' : 'healthy' });

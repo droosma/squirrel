@@ -73,6 +73,8 @@ test('apply goes on after a restart or when nothing restarts, and stops when the
   assert.equal((await apply(202, [true, false, true])).ok, true);
   assert.equal((await apply(202, [true])).ok, true);
   assert.equal((await apply(202, [true, false])).ok, false);
+  assert.equal((await apply(202, [true, false])).down, true);
+  assert.equal((await apply(202, [true])).down, false);
   assert.equal((await apply(409, [true])).ok, false);
 });
 

@@ -369,6 +369,36 @@ async function toFinish() {
   await p.waitFor(`${signInLinks}.length === 1`, { what: 'sign-in link' });
 }
 
+test('a restart that is not done: Close says what to do, Try again finds the server that is back', async () => {
+  const { restartDelayMs, restartMs } = mock.state;
+  Object.assign(mock.state, { restartDelayMs: 0, restartMs: 3_600_000 });
+  const minuteIsOver = () => p.evaluate(`{ const real = Date.now; Date.now = () => real() + 61000; }`);
+  const lost = () => popup(p).says('Squirrel is not back', 'On the server, run: systemctl status');
+  await open();
+  await toCheck();
+  await next('check');
+  await popup(p).says(WAITING);
+  await minuteIsOver();
+  await lost();
+  await popup(p).press('Close');
+  await popup(p).gone();
+  await says(inStep('check', '[data-result]'), 'The restart is not done after 60 seconds.');
+  assert.equal(await current(), 'check');
+  assert.equal(await disabled('check'), false);
+
+  await next('check');
+  await popup(p).says(WAITING);
+  await minuteIsOver();
+  await lost();
+  mock.state.downUntil = 0;
+  mock.state.requests.length = 0;
+  await popup(p).press('Try again');
+  await on('finish', { timeout: 20000 });
+  await popup(p).gone();
+  assert.deepEqual(writes().filter(([, path]) => path === '/setup/apply'), []);
+  Object.assign(mock.state, { restartDelayMs, restartMs });
+});
+
 test('a login that was changed and not restarted yet restarts from the finish step', async () => {
   await toFinish();
   for (const [step, before] of [['finish', 'check'], ['check', 'media'], ['media', 'claude'], ['claude', 'signin']]) {
