@@ -68,25 +68,43 @@ models=("$dir"/*.tla)
 if [ $# -gt 0 ]; then models=("$dir/$1.tla"); fi
 if [ ${#models[@]} -eq 0 ] || [ ! -f "${models[0]}" ]; then die "no model ${1:-in $dir}"; fi
 
-faults=0
+# The settings run side by side, at most 4 at a time for the memory of their JVMs. The report keeps their order.
+slots=$(getconf _NPROCESSORS_ONLN)
+[ "$slots" -le 4 ] || slots=4
+
+run() {
+  local started=$SECONDS status=0
+  tlc "$1" "$2" >"$meta/${1%.cfg}.out" 2>&1 || status=$?
+  echo "$status $((SECONDS - started))" >"$meta/${1%.cfg}.status"
+}
+
 for model in "${models[@]}"; do
   name=$(basename "$model" .tla)
   cfgs=("$dir/$name".*.cfg)
   [ ${#cfgs[@]} -gt 0 ] || die "$name has no setting ($name.<case>.cfg)"
   for cfg in "${cfgs[@]}"; do
+    while [ "$(jobs -rp | wc -l)" -ge "$slots" ]; do sleep 1; done
+    run "$(basename "$cfg")" "$name.tla" &
+  done
+done
+wait
+
+faults=0
+for model in "${models[@]}"; do
+  name=$(basename "$model" .tla)
+  cfgs=("$dir/$name".*.cfg)
+  for cfg in "${cfgs[@]}"; do
     case_name=$(basename "$cfg" .cfg)
     case_name=${case_name#"$name".}
-    started=$SECONDS
-    status=0
-    tlc "$(basename "$cfg")" "$name.tla" >"$meta/out" 2>&1 || status=$?
-    seconds=$((SECONDS - started))
-    situations=$(sed -n 's/.* \([0-9][0-9,]*\) distinct states found.*/\1/p' "$meta/out" | tail -n1)
-    broken=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated.*/\1/p' "$meta/out" | head -n1)
-    if [ -z "$broken" ] && grep -q '^Error: Temporal properties were violated' "$meta/out"; then
+    out=$meta/$name.$case_name.out
+    read -r status seconds <"$meta/$name.$case_name.status"
+    situations=$(sed -n 's/.* \([0-9][0-9,]*\) distinct states found.*/\1/p' "$out" | tail -n1)
+    broken=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated.*/\1/p' "$out" | head -n1)
+    if [ -z "$broken" ] && grep -q '^Error: Temporal properties were violated' "$out"; then
       broken=$(sed -n 's/^PROPERTY \([A-Za-z0-9_]*\)$/\1/p' "$cfg")
     fi
     passed=false
-    if [ "$status" -eq 0 ] && grep -q 'No error has been found' "$meta/out"; then passed=true; fi
+    if [ "$status" -eq 0 ] && grep -q 'No error has been found' "$out"; then passed=true; fi
 
     fault=
     if [[ $case_name == planted-* ]]; then
@@ -112,11 +130,11 @@ for model in "${models[@]}"; do
 
     echo "$name.$case_name: ${situations:-0} situations, $seconds s, $result"
     if [ -n "$broken" ]; then
-      steps "$model" "$meta/out"
+      steps "$model" "$out"
     fi
     if [ -n "$fault" ]; then
       faults=$((faults + 1))
-      if [ -z "$broken" ] && ! $passed; then tail -n 20 "$meta/out"; fi
+      if [ -z "$broken" ] && ! $passed; then tail -n 20 "$out"; fi
     fi
   done
 done
