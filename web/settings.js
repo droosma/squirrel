@@ -28,7 +28,7 @@ import {
   acceptOffer, askAgainText, keepAdding, keepWanted, leaveOffer, markUsed, mergeFailure, offerGoneText, offerText, PROVIDER_NAMES, readLogins,
   readOffer, removeBlock, removeLogin, removeQuestion, returnText, SIGNED_IN_AGAIN, startLogin, takeAdding, takeWanted,
 } from './lib/logins.js';
-import { createAppPanel } from './lib/app-panel.js';
+import { createAppPanel, emphasize } from './lib/app-panel.js';
 import { accountsNote, ADDRESS_HINT, appExists } from './lib/signin.js';
 
 const $ = (id) => document.getElementById(id);
@@ -997,13 +997,6 @@ function renderLogins() {
 }
 
 const inRow = (provider, selector) => $('login-list').querySelector(`li[data-provider="${provider}"] ${selector}`);
-
-/** Says something again where it already stands, so that a second press is not met with silence. */
-function emphasize(node) {
-  node.classList.remove('pressed-again');
-  void node.offsetWidth; // starts the animation anew
-  node.classList.add('pressed-again');
-}
 
 /** Says `words` at the pressed button: in the row of a provider, or in the offer. */
 function sayAt(place, words) {
