@@ -102,10 +102,16 @@ function subjectWords(subjects, own) {
 
 /** The articles and papers that this link presents. */
 export function subjectsOf(item) {
-  const subjects = list(item?.related).filter((r) => r.id && r.relation === 'mentions' && ARTICLES.has(r.sourceType));
+  const things = new Set(list(item?.things).map((t) => t.itemId));
+  const subjects = list(item?.related).filter((r) => r.id && r.relation === 'mentions' && ARTICLES.has(r.sourceType) && !things.has(r.id));
   if (!subjects.length) return null;
   const own = kindOf(item.sourceType, item.url);
   return { heading: `This ${own} is about ${subjectWords(subjects, own)}`, cards: subjects.map(subjectCard) };
+}
+
+export function sightingsOf(item) {
+  return list(item?.related).filter((r) => r.id && r.relation === 'mentioned-by')
+    .map((r) => ({ ...card(r), said: textOr(r.said, null), rating: textOr(r.rating, null) }));
 }
 
 /** The links that talk about this one, and the link that Squirrel found it in. */

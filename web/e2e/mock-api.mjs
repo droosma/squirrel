@@ -52,7 +52,7 @@ export const LEARNINGS_FIXTURE = [
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [], learningFailures: 0 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, answerFailure: 0, making: [], messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [], learningFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
     // Contract v29 logins of the signed-in user, of the providers in `providers`. `loginTicket`: the ticket of the last POST.
@@ -764,7 +764,26 @@ export function createMockApi() {
     const item = state.items.get(id);
     if (req.method === 'GET' && id && url.pathname.split('/').length === 4) {
       if (state.itemFailures > 0) { state.itemFailures--; return send(res, 500, { error: 'server-error', message: 'Test failure.' }); }
+      for (const made of [...state.making]) {
+        if (--made.reads > 0) continue;
+        state.making.splice(state.making.indexOf(made), 1);
+        made.thing.itemId = `made-${made.thing.name.toLowerCase().replaceAll(' ', '-')}`;
+        seed([{ id: made.thing.itemId, url: made.thing.url, title: made.thing.name, status: 'summarised' }]);
+      }
       return item ? send(res, 200, fullItem(item)) : send(res, 404, { error: 'not-found', message: 'No such item.' });
+    }
+    if (req.method === 'POST' && id && url.pathname.endsWith('/things/answer')) {
+      if (state.answerFailure) return send(res, state.answerFailure, { error: 'test-failure', message: 'Test failure.' });
+      const thing = item?.things?.find((t) => t.status === 'guess' && t.url === body.url && t.kind === body.kind && t.name === body.name);
+      if (!item) return send(res, 404, { error: 'not-found', message: 'No such item.' });
+      if (!thing) return send(res, 409, { error: 'no-guess', message: 'The item has no such guess.' });
+      if (body.answer === 'yes') {
+        thing.status = 'confirmed';
+        state.making.push({ thing, reads: 2 });
+      } else {
+        Object.assign(thing, { status: 'none', url: null, title: null });
+      }
+      return send(res, 200, item);
     }
     if (req.method === 'POST' && id && url.pathname.endsWith('/reprocess')) {
       return item ? send(res, 202, { id, status: 'captured', fromStep: body.fromStep }) : send(res, 404, { error: 'not-found', message: 'No such item.' });

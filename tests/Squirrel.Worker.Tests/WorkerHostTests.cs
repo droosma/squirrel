@@ -361,6 +361,8 @@ public class WorkerHostTests
             Assert.IsType<FoundItems>(last.Handler);
             Assert.Equal("enabled=False\nmaxPerItem=2\nmaxPerDay=3", last.Handler!.Configuration);
         }
+
+        Assert.Equal(registered, host.Services.GetServices<IKindJob>().Any(k => k.Kind == JobKinds.ThingAnswer));
     }
 
     [Theory]

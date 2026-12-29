@@ -5,6 +5,8 @@ namespace Squirrel.Core;
 /// <summary>The values of <see cref="ProcessingMessage.Kind"/> besides the pipeline run (null). Topic digest and distil backfill run in lane <see cref="QueueLanes.Knowledge"/> (D93, D94); owner backfill runs in the default lane (D98).</summary>
 public static class JobKinds
 {
+    public const string ThingAnswer = "thing-answer";
+
     /// <summary><c>ItemId</c> is the digest run id.</summary>
     public const string TopicDigest = "topic-digest";
 

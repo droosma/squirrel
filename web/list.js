@@ -7,7 +7,7 @@ import { isHttpUrl, normalizeNote, resolveUrl, STATE, summaryOf } from './lib/ca
 import { deleteRecord, listAll, putRecord } from './lib/db.js';
 import { showAccessRequest } from './lib/access-request.js';
 import { createDraft, draftKeys } from './lib/draft.js';
-import { foundViaOf, linksBesideTools, relatedOf, toolsOf } from './lib/found.js';
+import { foundViaOf, linksBesideThings, relatedOf } from './lib/found.js';
 import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, matchesFilters, parseFilters, queueItem, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { focusTarget, SHOW_MS } from './lib/remove-item.js';
@@ -732,16 +732,14 @@ function applyItem(li, item) {
 }
 
 // What follows the text of a row: the parts of showFound, its run box, its suggestions or its tail. The first match is the insert point.
-const BELOW_SUMMARY = ':scope > :is(.learn-line, .tools, .links, .related, .run-art, .run-progress, .item-suggestions, .row-tail)';
-const TOOLS_SHOWN = 4; // the list folds the rest behind "Show all"; the page of one item shows all
+const BELOW_SUMMARY = ':scope > :is(.learn-line, .links, .related, .run-art, .run-progress, .item-suggestions, .row-tail)';
 
-// Contract v17: the "found via" badge, then Tools, the other links and (on the page of one item) Related.
-// A part that did not change stays, so a poll does not fold an opened list again or take the focus away.
+// Contract v17: the "found via" badge, then the links and (on the page of one item) Related.
+// A part that did not change stays, so a poll does not take the focus away.
 function showFound(li, item) {
   li.related = item.related; // a PATCH response has no `related` (see patchedItem)
   showFoundVia(li, item);
   const parts = [
-    ['tools', toolsSection(item)],
     ['links', linksList(item)],
     ['related', itemId === null ? null : relatedSection(item)],
   ];
@@ -753,7 +751,6 @@ function showFound(li, item) {
       continue;
     }
     if (node?.dataset.key !== fresh.dataset.key) {
-      if (node?.classList.contains('unfolded')) unfold(fresh);
       if (node) node.replaceWith(fresh);
       else if (previous) previous.after(fresh);
       else li.insertBefore(fresh, li.querySelector(BELOW_SUMMARY)); // the row of serverItem has a tail already
@@ -797,35 +794,6 @@ function section(className, heading, rows, data) {
   return box;
 }
 
-function toolsSection(item) {
-  const tools = toolsOf(item);
-  if (tools.length === 0) return null;
-  const rows = tools.map((tool, i) => {
-    const row = line('tool', '', 'li');
-    row.append(line('tool-name', tool.name, 'span'));
-    if (tool.url) row.append(' ', externalLink(tool.url, tool.title));
-    if (tool.guess) row.append(' ', line('tool-guess', 'possible match', 'span'));
-    row.hidden = itemId === null && i >= TOOLS_SHOWN;
-    return row;
-  });
-  const box = section('tools', 'Tools', rows, tools);
-  if (rows.some((row) => row.hidden)) {
-    box.append(button('Show all', 'link show-all', () => {
-      const first = box.querySelector('li[hidden]');
-      unfold(box);
-      first.tabIndex = -1; // the button is gone: the focus goes to the first new name
-      first.focus();
-    }));
-  }
-  return box;
-}
-
-function unfold(box) {
-  box.classList.add('unfolded');
-  for (const row of box.querySelectorAll('li[hidden]')) row.hidden = false;
-  box.querySelector('.show-all')?.remove();
-}
-
 function relatedSection(item) {
   const related = relatedOf(item);
   if (related.length === 0) return null;
@@ -842,7 +810,7 @@ const patchedItem = (li, body) => serverItem({ related: li.related, ...body });
 
 /** CaptureItem.links (D59): a confirmed link is shown as found, a guess is labeled as a guess. Text only; only https links become anchors. */
 function linksList(item) {
-  const links = linksBesideTools(item);
+  const links = linksBesideThings(item);
   if (links.length === 0) return null;
   const ul = document.createElement('ul');
   ul.className = 'links';

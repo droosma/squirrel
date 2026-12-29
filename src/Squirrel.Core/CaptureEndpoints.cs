@@ -132,6 +132,37 @@ public sealed class CaptureEndpoints(CaptureService service, IAccessPolicy polic
         return await service.ReprocessAsync(owners.ScopeFor(caller!), id, fromStep, cancellationToken) is { } response ? new EndpointResult(202, response) : NotFound(id);
     }
 
+    public async Task<EndpointResult> AnswerThingAsync(CallerIdentity? caller, string id, string body, CancellationToken cancellationToken)
+    {
+        if (policy.Deny(caller, logger) is { } denied)
+        {
+            return denied;
+        }
+
+        ThingAnswerRequest? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<ThingAnswerRequest>(body, SquirrelJson.Options);
+        }
+        catch (JsonException)
+        {
+            request = null;
+        }
+
+        if (request is not { Kind.Length: > 0, Name.Length: > 0, Url.Length: > 0, Answer: ThingAnswer.Yes or ThingAnswer.No })
+        {
+            return new EndpointResult(400, new ErrorResponse("invalid-body", "The body needs kind, name, url and answer (yes or no)."));
+        }
+
+        var scope = owners.ScopeFor(caller!);
+        return await service.AnswerThingAsync(scope, id, request, cancellationToken) switch
+        {
+            ThingAnswerOutcome.NoGuess => new EndpointResult(409, new ErrorResponse("no-guess", "The item has no such guess.")),
+            ThingAnswerOutcome.Answered when await service.GetAsync(scope, id, cancellationToken) is { } item => new EndpointResult(200, item),
+            _ => NotFound(id),
+        };
+    }
+
     /// <summary>GET /api/tags: every tag in use with counts. Query parameters are ignored.</summary>
     public async Task<EndpointResult> ListTagsAsync(CallerIdentity? caller, CancellationToken cancellationToken)
     {

@@ -158,9 +158,11 @@ public static class WorkerSetup
                     sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>());
             });
             var found = config.GetSection("Found").Get<FoundOptions>() ?? new FoundOptions();
-            services.AddSingleton<IHandler>(sp => new FoundItems(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
+            services.AddSingleton(sp => new FoundItems(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
                 sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<IKnowledgeStore>(), Owner(sp),
                 found, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<FoundItems>>(), thingKinds));
+            services.AddSingleton<IHandler>(sp => sp.GetRequiredService<FoundItems>());
+            services.AddSingleton<IKindJob, ThingAnswerJob>();
             services.AddSingleton<IHandler>(sp => new ItemLearnings(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<ILearningStore>(),
                 sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IStepStore>(),
                 Owner(sp), sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<IExtractStore>(), sp.GetRequiredService<ExtractKinds>(),

@@ -15,6 +15,30 @@ public sealed record ThingLabels(IReadOnlyDictionary<string, string> ByKind);
 /// <summary>The artifact <c>thing</c>: the text of a thing that stands for the page of its item. <c>Made</c> says that Squirrel made the text.</summary>
 public sealed record ThingContent(string Kind, string Text, bool Made);
 
+public sealed record ThingAnswer(string Kind, string Name, string? Maker, string Url, string? Title, string Answer)
+{
+    public const string Yes = "yes";
+    public const string No = "no";
+
+    public static IReadOnlyList<ThingAnswer> Of(CaptureStep? answers)
+    {
+        if (answers is not { Result: { ValueKind: JsonValueKind.Object } root }
+            || !root.TryGetProperty("answers", out var array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        string? Text(JsonElement element, string name) =>
+            element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+        return array.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object)
+            .Select(e => Text(e, "kind") is { } kind && Text(e, "name") is { } name && Text(e, "url") is { } url && Text(e, "answer") is Yes or No
+                ? new ThingAnswer(kind, name, Text(e, "maker"), url, Text(e, "title"), Text(e, "answer")!)
+                : null)
+            .OfType<ThingAnswer>().ToList();
+    }
+}
+
 /// <summary>A thing of a stored <c>things</c> result, or of an old <c>repos</c> result.</summary>
 public sealed record StoredThing(string Kind, string Name, string? Maker, string? Said, string? Rating, IReadOnlyList<string> Seen,
     string Status, string? Url, string? Title, IReadOnlyDictionary<string, JsonElement> Details, string? Search, string? Text)
@@ -31,11 +55,30 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
     public bool Is(string kind, string name, string? maker) =>
         Kind == kind && Key(Name) == Key(name) && (Maker is null || maker is null || Key(Maker) == Key(maker));
 
+    private StoredThing With(IReadOnlyList<ThingAnswer> answers)
+    {
+        var mine = answers.Where(a => Is(a.Kind, a.Name, a.Maker)).ToList();
+        if (Status != ToolStatus.Confirmed && mine.LastOrDefault(a => a.Answer == ThingAnswer.Yes) is { } yes)
+        {
+            return this with { Status = ToolStatus.Confirmed, Url = yes.Url, Title = yes.Title };
+        }
+
+        return mine.Any(a => a.Answer == ThingAnswer.No && a.Url == Url)
+            ? this with { Status = ToolStatus.None, Url = Search, Title = null, Text = null, Details = new Dictionary<string, JsonElement>() }
+            : this;
+    }
+
     /// <summary>
     /// The things of the latest <c>things</c> result, else the tools of the latest <c>repos</c> result. Stored data is checked again:
     /// a name, a known status, and an https URL unless the status is <c>none</c>.
     /// </summary>
-    public static IReadOnlyList<StoredThing> Of(CaptureStep? things, CaptureStep? repos)
+    public static IReadOnlyList<StoredThing> Of(CaptureStep? things, CaptureStep? repos, CaptureStep? answers = null)
+    {
+        var answered = ThingAnswer.Of(answers);
+        return Stored(things, repos).Select(t => t.With(answered)).ToList();
+    }
+
+    private static IReadOnlyList<StoredThing> Stored(CaptureStep? things, CaptureStep? repos)
     {
         if (things is { Status: StepStatus.Done, Result: { ValueKind: JsonValueKind.Object } root }
             && root.TryGetProperty("things", out var array) && array.ValueKind == JsonValueKind.Array)

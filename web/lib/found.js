@@ -1,28 +1,17 @@
-// What a post presents and what belongs together (contract v17): the tools of an item, its source and its related items.
+// What belongs together (contract v17): the links of an item beside its things, its source and its related items.
 // Data only; list.js draws it with textContent.
-import { isHttpUrl, linksOf } from './capture.js';
+import { linksOf } from './capture.js';
+import { siteOf, thingsOf } from './things.js';
 
 const isObject = (value) => value !== null && typeof value === 'object';
 const textOr = (value, fallback) => (typeof value === 'string' && value ? value : fallback);
-const httpsUrl = (url) => (typeof url === 'string' && url.startsWith('https://') && isHttpUrl(url) ? url : null);
 
-/** `tools` as rows. A row without an https url, or with status `none`, is only the name. */
-export function toolsOf(item) {
-  if (!Array.isArray(item?.tools)) return [];
-  return item.tools
-    .filter((t) => isObject(t) && typeof t.name === 'string' && t.name)
-    .map((t) => {
-      const url = t.status === 'confirmed' || t.status === 'guess' ? httpsUrl(t.url) : null;
-      return { name: t.name, url, title: url && textOr(t.title, url), guess: Boolean(url) && t.status === 'guess' };
-    });
-}
-
-/** The links of the item that no tool shows already; a confirmed tool also hides each guess. GitHub names ignore case, so the comparison does too. */
-export function linksBesideTools(item) {
+/** The links of the item that no thing shows already; a confirmed repository also hides each guess. GitHub names ignore case, so the comparison does too. */
+export function linksBesideThings(item) {
   const key = (url) => url.toLowerCase().replace(/\/+$/, '');
-  const tools = toolsOf(item).filter((t) => t.url);
-  const shown = new Set(tools.map((t) => key(t.url)));
-  const confirmed = tools.some((t) => !t.guess);
+  const things = thingsOf(item).filter((t) => t.url);
+  const shown = new Set(things.map((t) => key(t.url)));
+  const confirmed = things.some((t) => t.status === 'confirmed' && siteOf(t.url) === 'GitHub');
   return linksOf(item).filter((l) => !shown.has(key(l.url)) && !(confirmed && l.status === 'guess'));
 }
 

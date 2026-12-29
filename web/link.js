@@ -1,12 +1,16 @@
 // link.html?id=<item>: the page of one link with what it teaches (capture contract v23).
 // Every value from the API is set with textContent (D21).
 import { isHttpUrl, summaryOf } from './lib/capture.js';
-import { byOf, creatorOf, dayOf, extractsOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, subjectsOf } from './lib/learnings.js';
+import { byOf, creatorOf, dayOf, extractsOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, sightingsOf, subjectsOf } from './lib/learnings.js';
 import { learningRow } from './lib/learning-row.js';
 import { anchor, el, renderAuthLink, setUpBack, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { isProblem, toneFor } from './lib/row-rules.js';
 import { mountAir } from './lib/scene.js';
+import { factsOf, siteOf, thingsOf } from './lib/things.js';
+import { focusRow, thingsSection } from './lib/things-view.js';
 
+const ITEM_DELAY_MS = 2000;
+const ITEM_TRIES = 15;
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
 
@@ -56,14 +60,17 @@ async function show(item) {
   const shared = el('div', 'link-part');
   const creator = creatorOf(item);
   const subjects = subjectsOf(item);
-  const found = foundThroughOf(item);
+  const found = item.thing ? [] : foundThroughOf(item);
   const score = scoreSheet(item);
   $('link').replaceChildren(...[
     heading,
     metaLine(item),
     score,
     subjects && el('section', 'item', el('p', 'eyebrow', subjects.heading), cardList(subjects.cards, false)),
+    thingFacts(item),
     summarySheet(item),
+    thingsSection(thingsOf(item), thingActions(item)),
+    sawSection(item),
     ...learningParts(item, score !== null),
     extractSection(item),
     found.length ? part('Found through', found) : null,
@@ -95,7 +102,7 @@ function metaLine(item) {
   stone.setAttribute('aria-hidden', 'true');
   const gem = el('span', tone ? `gem tone-${tone}` : 'gem', stone, el('span', 'gem-word', String(item.status)));
   const by = byOf(item);
-  const meta = el('p', 'meta', gem, el('span', '', kindOf(item.sourceType, item.url)), by && el('span', '', by));
+  const meta = el('p', 'meta', gem, item.thing ? '' : el('span', '', kindOf(item.sourceType, item.url)), by && el('span', '', by));
   const day = dayOf(item.capturedAt);
   if (day) {
     const time = el('time', '', day);
@@ -119,13 +126,91 @@ function summarySheet(item) {
   const summary = summaryOf(item);
   const actions = el('div', 'pair');
   if (isHttpUrl(item.url)) {
-    const open = anchor(item.url, 'key', 'Open it');
+    const open = anchor(item.url, 'key', item.thing ? `Open at ${siteOf(item.url)}` : 'Open it');
     open.target = '_blank';
     open.rel = 'noopener noreferrer';
     actions.append(open);
   }
   actions.append(anchor(`/index.html?item=${encodeURIComponent(item.id)}&menu=1`, 'key quiet', 'More'));
   return el('section', 'item', summary ? el('p', 'summary', summary) : null, actions);
+}
+
+function thingFacts(item) {
+  const facts = factsOf(item.thing);
+  return facts.length ? el('div', 'thing-facts', ...facts.map((fact) => el('p', 'quiet-text', fact))) : null;
+}
+
+function sawSection(item) {
+  if (!item.thing) return null;
+  const posts = sightingsOf(item);
+  if (!posts.length) return null;
+  return el('section', 'link-part saw-in', el('h2', '', 'You saw this in'), el('ul', 'link-cards', ...posts.map((post) => el('li', 'item', anchor(post.href, 'link-card',
+    el('b', '', post.title), el('small', '', post.about),
+    post.said ? el('q', 'said', post.said) : null,
+    post.rating ? el('span', 'reason', `Their rating: ${post.rating}`) : null)))));
+}
+
+const openKinds = new Set();
+
+function thingActions(item) {
+  return { open: openKinds, onAnswer: (thing, answer, li) => sendAnswer(item, thing, answer, li) };
+}
+
+function drawThings(item, focusIndex = null) {
+  const shown = $('link').querySelector('.in-post');
+  const fresh = thingsSection(thingsOf(item), thingActions(item));
+  if (!shown || !fresh) return;
+  const focused = shown.contains(document.activeElement) ? document.activeElement.closest('li')?.dataset.index : null;
+  shown.replaceWith(fresh);
+  const index = focusIndex ?? focused;
+  if (index != null) focusRow(fresh.querySelector(`li[data-index="${index}"]`));
+}
+
+async function sendAnswer(item, thing, answer, li) {
+  const keys = li.querySelectorAll('button');
+  const problem = li.querySelector('.thing-problem');
+  const index = li.dataset.index;
+  keys.forEach((key) => { key.disabled = true; });
+  problem.textContent = '';
+  let res;
+  try {
+    res = await fetch(`/api/captures/${encodeURIComponent(item.id)}/things/answer`, {
+      method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...thing.answer, answer }),
+    });
+  } catch {
+    res = null;
+  }
+  if (res && (res.status === 401 || res.status === 403 || res.type === 'opaqueredirect')) {
+    await showAuthProblem($('banner'));
+  }
+  let fresh = res?.ok ? await res.json().catch(() => null) : null;
+  if (res?.status === 409) fresh = await getItem(item.id);
+  if (!fresh) {
+    keys.forEach((key) => { key.disabled = false; });
+    problem.textContent = res ? `Your answer was not saved (HTTP ${res.status}).` : 'Offline. Your answer was not saved.';
+    return;
+  }
+  drawThings(fresh, index);
+  if (res.status === 409) return;
+  $('link-status').textContent = answer === 'yes' ? `Saved. Squirrel makes a link of ${thing.name}.` : `Saved. Squirrel keeps that address of ${thing.name} away.`;
+  if (answer === 'yes') await waitForItem(item.id, thing);
+}
+
+async function waitForItem(itemId, thing) {
+  for (let tries = 0; tries < ITEM_TRIES; tries++) {
+    const item = await getItem(itemId);
+    if (item && thingsOf(item).some((t) => t.itemId && t.kind === thing.kind && t.name === thing.name && t.maker === thing.maker)) return drawThings(item);
+    await new Promise((resolve) => setTimeout(resolve, ITEM_DELAY_MS));
+  }
+}
+
+async function getItem(itemId) {
+  try {
+    const res = await get(`/api/captures/${encodeURIComponent(itemId)}`);
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A summary of more than 5 lines is folded to 4 (learnings.css), so the learnings come sooner. The whole text stays in the page. */
