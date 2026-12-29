@@ -338,27 +338,6 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Equal(Landing("expired"), await Return(me, state, "77"));
     }
 
-    /// <summary>Another session of the own login of the user, with the time of its sign-in.</summary>
-    private HttpClient SignedInNow(WebApplicationFactory<Program> host) => SignedInNow(host, Me, Me);
-
-    private HttpClient SignedInNow(WebApplicationFactory<Program> host, ItemOwner user, ItemOwner login)
-    {
-        var principal = SquirrelAuth.Principal(user.Provider, user.UserId, "new");
-        ((ClaimsIdentity)principal.Identity!).AddClaims(
-        [
-            new Claim("squirrel/login-provider", login.Provider),
-            new Claim("squirrel/login-uid", login.UserId),
-            new Claim("squirrel/signed-in", time.GetUtcNow().UtcTicks.ToString(CultureInfo.InvariantCulture)),
-            new Claim("squirrel/fresh", time.GetUtcNow().UtcTicks.ToString(CultureInfo.InvariantCulture)),
-        ]);
-        var options = CookieOptions(host);
-        var properties = new AuthenticationProperties { IssuedUtc = time.GetUtcNow(), ExpiresUtc = time.GetUtcNow() + SquirrelAuth.CookieLifetime };
-        var ticket = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
-        var client = Client(host);
-        client.DefaultRequestHeaders.Add("Cookie", $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}");
-        return client;
-    }
-
     [Fact]
     public async Task The_return_tells_unchanged_has_provider_and_failed()
     {

@@ -16,7 +16,7 @@ public class VaultSyncJobTests(ITestOutputHelper output)
     private static readonly CancellationToken Ct = CancellationToken.None;
     private const string Below = "My own words.";
 
-    private sealed class Clock : TimeProvider
+    internal sealed class Clock : TimeProvider
     {
         public DateTimeOffset Now = new(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
 
@@ -41,7 +41,7 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         }
     }
 
-    private sealed class Router(IReadOnlyList<FakeMicrosoft> accounts) : HttpMessageHandler
+    internal sealed class Router(IReadOnlyList<FakeMicrosoft> accounts) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {

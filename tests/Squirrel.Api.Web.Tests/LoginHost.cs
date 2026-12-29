@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Net;
 using System.Net.WebSockets;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using AspNet.Security.OAuth.GitHub;
@@ -75,6 +77,27 @@ public abstract class LoginHost : IDisposable
     {
         var client = Client(host);
         client.DefaultRequestHeaders.Add("Cookie", CookieOfPreviousRelease(host));
+        return client;
+    }
+
+    /// <summary>Another session of the own login of the user, with the time of its sign-in.</summary>
+    protected HttpClient SignedInNow(WebApplicationFactory<Program> host) => SignedInNow(host, Me, Me);
+
+    protected HttpClient SignedInNow(WebApplicationFactory<Program> host, ItemOwner user, ItemOwner login)
+    {
+        var principal = SquirrelAuth.Principal(user.Provider, user.UserId, "new");
+        ((ClaimsIdentity)principal.Identity!).AddClaims(
+        [
+            new Claim("squirrel/login-provider", login.Provider),
+            new Claim("squirrel/login-uid", login.UserId),
+            new Claim("squirrel/signed-in", time.GetUtcNow().UtcTicks.ToString(CultureInfo.InvariantCulture)),
+            new Claim("squirrel/fresh", time.GetUtcNow().UtcTicks.ToString(CultureInfo.InvariantCulture)),
+        ]);
+        var options = CookieOptions(host);
+        var properties = new AuthenticationProperties { IssuedUtc = time.GetUtcNow(), ExpiresUtc = time.GetUtcNow() + SquirrelAuth.CookieLifetime };
+        var ticket = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
+        var client = Client(host);
+        client.DefaultRequestHeaders.Add("Cookie", $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}");
         return client;
     }
 

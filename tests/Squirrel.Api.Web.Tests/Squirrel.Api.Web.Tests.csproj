@@ -8,6 +8,9 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Compile Include="..\Squirrel.Adapters.Tests\FakeMicrosoft.cs" Link="FakeMicrosoft.cs" />
+    <Compile Include="..\Squirrel.Adapters.Tests\TestServers.cs" Link="TestServers.cs" />
+    <Compile Include="..\Squirrel.Adapters.Tests\EventOrders.cs" Link="EventOrders.cs" />
+    <Compile Include="..\Squirrel.Adapters.Tests\OrderStores.cs" Link="OrderStores.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -23,6 +26,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.11.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="Testcontainers.Azurite" Version="4.17.0" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
