@@ -290,6 +290,19 @@ public sealed class UserAccessTests
         public Task<UserChange> SetRoleAsync(string provider, string userId, UserRole role, CancellationToken ct) => inner.SetRoleAsync(provider, userId, role, ct);
         public Task<UserChange> SetStatusAsync(string provider, string userId, UserStatus status, CancellationToken ct) => inner.SetStatusAsync(provider, userId, status, ct);
         public Task<UserChange> DeleteAsync(string provider, string userId, CancellationToken ct) => inner.DeleteAsync(provider, userId, ct);
+
+        /// <summary>Runs before an access request is deleted.</summary>
+        public Func<Task>? OnDeleteRequested { get; set; }
+
+        public async Task<bool> DeleteRequestedAsync(string provider, string userId, CancellationToken ct)
+        {
+            if (OnDeleteRequested is { } before)
+            {
+                await before();
+            }
+
+            return await inner.DeleteRequestedAsync(provider, userId, ct);
+        }
     }
 
     private sealed class LogList : ILogger<UserAccess>

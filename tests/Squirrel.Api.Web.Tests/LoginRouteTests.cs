@@ -28,13 +28,15 @@ public sealed class LoginRouteTests : LoginHost
 
     private bool failMerge;
 
+    private Func<Task>? beforeMerge;
+
     /// <summary>The host with a user data store that really merges, on the user store of these tests.</summary>
     private WebApplicationFactory<Program> Merging(string owner = "aad:tid:oid") => Host(owner, services =>
         services.AddSingleton<IUserDataStore>(sp => new FailingMerge(new InMemoryUserDataStore(sp.GetRequiredService<InMemoryCaptureStore>(),
             sp.GetRequiredService<InMemoryKnowledgeStore>(), (InMemoryReadingQueueStore)sp.GetRequiredService<IReadingQueueStore>(),
             (InMemoryAskStore)sp.GetRequiredService<IAskStore>(), (InMemoryResearchStore)sp.GetRequiredService<IResearchStore>(),
             (InMemoryAccessTokenStore)sp.GetRequiredService<IAccessTokenStore>(), (InMemoryLearningStore)sp.GetRequiredService<ILearningStore>(),
-            (InMemoryVaultStore)sp.GetRequiredService<IVaultStore>(), null, store.Inner, time), () => failMerge)));
+            (InMemoryVaultStore)sp.GetRequiredService<IVaultStore>(), null, store.Inner, time), () => failMerge, () => beforeMerge?.Invoke() ?? Task.CompletedTask)));
 
     private async Task AddUser(WebApplicationFactory<Program> host, ItemOwner key, UserRole role = UserRole.User, UserStatus status = UserStatus.Active)
     {
@@ -622,6 +624,88 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Equal(3, (await store.ListAsync(default)).Count);
     }
 
+    [Theory]
+    [InlineData("88", HttpStatusCode.Conflict)]
+    [InlineData("tid:oid", HttpStatusCode.Forbidden)]
+    public async Task A_user_who_is_blocked_after_the_last_check_is_not_merged(string blocked, HttpStatusCode status)
+    {
+        var host = Merging();
+        await Reload(host);
+        await AddUser(host, Other);
+        await AddUser(host, new ItemOwner("github", "89"), UserRole.Admin);
+        var me = Own(host);
+        Assert.Equal(Landing("offer"), await Add(me, "88"));
+        var key = blocked == Me.UserId ? Me : Other;
+        beforeMerge = async () => Assert.Equal(UserChange.Done, await store.SetStatusAsync(key.Provider, key.UserId, UserStatus.Blocked, default));
+
+        var answer = await me.PostAsync("/api/logins/merge", null);
+
+        Assert.Equal(status, answer.StatusCode);
+        Assert.Equal(3, (await store.ListAsync(default)).Count);
+        Assert.True(await IsLoginOf("88", Other));
+    }
+
+    [Fact]
+    public async Task A_request_that_is_accepted_while_it_is_deleted_stays_and_is_offered()
+    {
+        var host = Merging();
+        await Reload(host);
+        await AddUser(host, Other, status: UserStatus.Requested);
+        var me = Own(host);
+        store.OnDeleteRequested = async () => Assert.Equal(UserChange.Done, await store.SetStatusAsync("github", "88", UserStatus.Active, default));
+
+        Assert.Equal(Landing("offer"), await Add(me, "88"));
+
+        Assert.Contains(await store.ListAsync(default), u => u.UserId == "88" && u.Status == UserStatus.Active);
+        Assert.True(await IsLoginOf("88", Other));
+    }
+
+    [Fact]
+    public async Task A_request_for_access_stores_nothing_when_the_account_became_a_login_meanwhile()
+    {
+        var host = Merging();
+        await Reload(host);
+        var (stranger, _) = await SignInWithCookie(host, "88");
+        Assert.Equal(LoginChange.Done, await store.AddAsync(new UserLogin("github", "88", Me, null, time.GetUtcNow(), false), default));
+
+        var asked = await Post(stranger, "/api/access-request", "{}");
+
+        Assert.Equal(HttpStatusCode.NoContent, asked.StatusCode);
+        Assert.Equal([Me.UserId], (await store.ListAsync(default)).Select(u => u.UserId));
+    }
+
+    [Fact]
+    public async Task A_delete_of_a_user_waits_for_the_requests_of_the_user_that_run()
+    {
+        var host = Merging();
+        await Reload(host);
+        await AddUser(host, Other);
+        var me = Own(host);
+        var (other, _) = await SignInWithCookie(host, "88");
+        var body = new SlowContent("""{"schemaVersion":2,"id":"a2b3c4d5-0000-4000-8000-000000000007","url":"https://example.com/slow","capturedAt":"2026-12-28T11:00:00.000Z","client":"pwa/1"}""");
+        var running = other.PostAsync("/api/captures", body);
+        await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var delete = me.DeleteAsync("/api/users/github/88");
+
+        Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(500)));
+        body.Finish.SetResult();
+        Assert.Equal(HttpStatusCode.Forbidden, (await running).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await delete).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_admin_can_delete_their_own_user()
+    {
+        var host = Merging(owner: "github:89");
+        await Reload(host);
+        await AddUser(host, new ItemOwner("github", "89"), UserRole.Admin);
+
+        var deleted = await Own(host).DeleteAsync($"/api/users/{Me.Provider}/{Uri.EscapeDataString(Me.UserId)}").WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+    }
+
     [Fact]
     public async Task An_offer_is_for_the_session_that_made_it_for_ten_minutes_and_can_be_forgotten()
     {
@@ -757,13 +841,16 @@ public sealed class LoginRouteTests : LoginHost
         }
     }
 
-    private sealed class FailingMerge(IUserDataStore inner, Func<bool> fails) : IUserDataStore
+    private sealed class FailingMerge(IUserDataStore inner, Func<bool> fails, Func<Task> before) : IUserDataStore
     {
         public Task DeleteAllAsync(ItemOwner owner, CancellationToken ct) => inner.DeleteAllAsync(owner, ct);
 
         public Task<MergeCounts> CountAsync(ItemOwner from, ItemOwner into, CancellationToken ct) => inner.CountAsync(from, into, ct);
 
-        public Task MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct) =>
-            fails() ? throw new InvalidOperationException("merge failed") : inner.MergeAsync(from, into, ct);
+        public async Task<bool> MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct)
+        {
+            await before();
+            return fails() ? throw new InvalidOperationException("merge failed") : await inner.MergeAsync(from, into, ct);
+        }
     }
 }

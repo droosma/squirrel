@@ -67,6 +67,18 @@ public abstract class UserLoginsContract
     }
 
     [Fact]
+    public async Task No_access_request_is_stored_for_the_login_of_another_user()
+    {
+        var (users, logins) = await StoresWithAsync(Me);
+        Assert.Equal(LoginChange.Done, await logins.AddAsync(Aad("a", Me), Ct));
+        var request = User(new ItemOwner("aad", "a")) with { Status = UserStatus.Requested };
+
+        Assert.False(await users.AddAsync(request, Ct));
+        Assert.Equal([User(Me)], await users.ListAsync(Ct));
+        Assert.True(await users.AddAsync(request with { UserId = "b" }, Ct));
+    }
+
+    [Fact]
     public async Task An_added_login_opens_the_user()
     {
         var (_, logins) = await StoresWithAsync(Me);

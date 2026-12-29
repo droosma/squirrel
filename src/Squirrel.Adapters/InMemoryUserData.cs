@@ -30,13 +30,20 @@ public sealed class InMemoryUserDataStore(InMemoryCaptureStore captures, InMemor
         return Task.FromResult(new MergeCounts(items, learnings.CountOwner(new KnowledgeOwner(from.Provider, from.UserId)), sameAddress));
     }
 
-    public async Task MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct)
+    public async Task<bool> MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct)
     {
         MergeRules.RequireTwoUsers(from, into);
         await knowledge.HoldGate.WaitAsync(ct);
         try
         {
-            Merge(from, into, await vault.MovedTokenAsync(from, into, ct));
+            var token = await vault.MovedTokenAsync(from, into, ct);
+            if (users is null)
+            {
+                Merge(from, into, token);
+                return true;
+            }
+
+            return users.MergeIfAllowed(from, into, () => Merge(from, into, token));
         }
         finally
         {

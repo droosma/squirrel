@@ -50,6 +50,7 @@ public interface IUserStore
     /// <summary>
     /// Stores a new user and returns true. False when the key exists: the stored user does not change, except that an active
     /// <paramref name="user"/> makes a requested or declined one active. The stored role, names and time stay.
+    /// A requested user is not stored when the account is a stored login of another user; the check and the write are one atomic step.
     /// </summary>
     Task<bool> AddAsync(AppUser user, CancellationToken cancellationToken);
 
@@ -67,6 +68,11 @@ public interface IUserStore
 
     /// <summary>Removes the user row only, not the data that the user owns.</summary>
     Task<UserChange> DeleteAsync(string provider, string userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes the user and the logins only while the status is requested, as one atomic step. False when nothing was deleted.
+    /// </summary>
+    Task<bool> DeleteRequestedAsync(string provider, string userId, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -94,9 +100,11 @@ public interface IUserDataStore
     /// Brings everything of <paramref name="from"/> to <paramref name="into"/>, in one step: it does all of it or nothing. No item,
     /// learning or research is thrown away, and the data of other users stays. The logins of <paramref name="from"/> point to
     /// <paramref name="into"/>, which is an admin when one of the two is, and the user row of <paramref name="from"/> goes.
+    /// False and no change unless <paramref name="into"/> is active and <paramref name="from"/> is active or requested; no change of
+    /// a user runs between this check and the merge.
     /// </summary>
     /// <exception cref="ArgumentException">The two are one user.</exception>
-    Task MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct);
+    Task<bool> MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct);
 }
 
 /// <summary>
