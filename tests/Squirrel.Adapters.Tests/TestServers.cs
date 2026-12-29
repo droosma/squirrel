@@ -19,6 +19,7 @@ public static class TestServers
     private static readonly Lazy<Task<string>> Postgres = new(StartPostgresAsync);
     private static readonly Lazy<Task<string>> Cosmos = new(StartCosmosAsync);
     private static readonly Lazy<Task<string>> Azurite = new(StartAzuriteAsync);
+    private static PostgreSqlContainer? postgresContainer;
 
     /// <summary>A new, empty database on the shared server. Returns its connection string.</summary>
     public static async Task<string> NewPostgresDatabaseAsync()
@@ -33,6 +34,22 @@ public static class TestServers
         }
 
         return new NpgsqlConnectionStringBuilder(server) { Database = name }.ConnectionString;
+    }
+
+    /// <summary>
+    /// A new database with the dump of another one, made as squirrel-export makes it and restored as squirrel-import does.
+    /// Needs the container of this run, so not SQUIRREL_TEST_POSTGRES.
+    /// </summary>
+    public static async Task<string> ExportAndImportPostgresDatabaseAsync(string connectionString)
+    {
+        var target = await NewPostgresDatabaseAsync();
+        var container = postgresContainer ?? throw new InvalidOperationException("Export and import need the Postgres container of the tests.");
+        var from = new NpgsqlConnectionStringBuilder(connectionString);
+        var to = new NpgsqlConnectionStringBuilder(target);
+        var result = await container.ExecAsync(["sh", "-c",
+            $"pg_dump -U {from.Username} --format=custom --exclude-table-data=public.onedrive_connections --file=/tmp/{to.Database}.dump {from.Database}"
+            + $" && pg_restore -U {to.Username} --no-owner --exit-on-error -d {to.Database} /tmp/{to.Database}.dump"]);
+        return result.ExitCode == 0 ? target : throw new InvalidOperationException(result.Stderr);
     }
 
     public static IDbContextFactory<SquirrelDbContext> Contexts(string connectionString, params IInterceptor[] interceptors)
@@ -58,6 +75,7 @@ public static class TestServers
         // Each test database has its own connection pool, so the whole run comes close to the default limit of 100.
         var container = new PostgreSqlBuilder("postgres:16").WithCommand("-c", "max_connections=300").Build();
         await container.StartAsync();
+        postgresContainer = container;
         return container.GetConnectionString();
     }
 

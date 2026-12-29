@@ -22,7 +22,7 @@ public sealed class MicrosoftLoginTests : IDisposable
     private const string ObjectId = "00000000-0000-0000-0000-000000000001";
     private const string ClientId = "11111111-1111-1111-1111-111111111111";
 
-    private readonly StandIn microsoft = new();
+    private readonly FakeMicrosoftSignIn microsoft = new(ClientId, ObjectId);
     private readonly Logs logs = new();
     private readonly List<IDisposable> disposables = [];
 
@@ -164,65 +164,6 @@ public sealed class MicrosoftLoginTests : IDisposable
         var response = await Callback(client, await Challenge(client), ("error", "access_denied"), ("error_description", description));
 
         Assert.Equal("/", response.Headers.Location!.OriginalString);
-    }
-
-    /// <summary>The discovery document, the keys and the token endpoint. The code of a sign-in is "tenant|nonce".</summary>
-    private sealed class StandIn : HttpMessageHandler
-    {
-        private readonly RSA rsa = RSA.Create(2048);
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var url = request.RequestUri!.AbsoluteUri;
-            var segment = request.RequestUri.Segments[1].TrimEnd('/');
-            var root = $"https://login.microsoftonline.com/{segment}";
-            var issuer = $"https://login.microsoftonline.com/{(segment == "consumers" ? PersonalTenant : "{tenantid}")}/v2.0";
-            object answer;
-            if (url.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
-            {
-                answer = new
-                {
-                    issuer,
-                    authorization_endpoint = $"{root}/oauth2/v2.0/authorize",
-                    token_endpoint = $"{root}/oauth2/v2.0/token",
-                    jwks_uri = $"{root}/discovery/v2.0/keys",
-                };
-            }
-            else if (url.EndsWith("/keys", StringComparison.Ordinal))
-            {
-                var key = rsa.ExportParameters(false);
-                answer = new
-                {
-                    keys = new[] { new { kty = "RSA", use = "sig", kid = "k1", n = Base64UrlEncoder.Encode(key.Modulus), e = Base64UrlEncoder.Encode(key.Exponent), issuer } },
-                };
-            }
-            else
-            {
-                var code = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(cancellationToken))["code"].ToString().Split('|');
-                var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
-                {
-                    Issuer = $"https://login.microsoftonline.com/{code[0]}/v2.0",
-                    Audience = ClientId,
-                    Claims = new Dictionary<string, object> { ["tid"] = code[0], ["oid"] = ObjectId, ["sub"] = "s", ["nonce"] = code[1] },
-                    IssuedAt = DateTime.UtcNow,
-                    Expires = DateTime.UtcNow.AddMinutes(5),
-                    SigningCredentials = new SigningCredentials(new RsaSecurityKey(rsa) { KeyId = "k1" }, SecurityAlgorithms.RsaSha256),
-                });
-                answer = new { token_type = "Bearer", access_token = "access", id_token = token };
-            }
-
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(answer), Encoding.UTF8, "application/json") };
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                rsa.Dispose();
-            }
-
-            base.Dispose(disposing);
-        }
     }
 
     private sealed class Logs : ILoggerProvider, ILogger

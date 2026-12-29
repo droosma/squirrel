@@ -18,6 +18,7 @@
     <Compile Include="..\Squirrel.Adapters.Tests\FakeMicrosoft.cs" Link="FakeMicrosoft.cs" />
     <!-- The web host of the tests of the API, for the end-to-end test of research. -->
     <Compile Include="..\Squirrel.Api.Web.Tests\WebHostFactory.cs" Link="WebHostFactory.cs" />
+    <Compile Include="..\Squirrel.Api.Web.Tests\LoginStandIns.cs" Link="LoginStandIns.cs" />
   </ItemGroup>
 
   <ItemGroup>

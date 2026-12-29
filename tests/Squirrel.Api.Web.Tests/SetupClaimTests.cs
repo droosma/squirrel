@@ -401,17 +401,6 @@ public sealed class SetupClaimTests : IDisposable
     }
 
     /// <summary>The code of the callback is the user id of the person who signs in.</summary>
-    internal sealed class FakeGitHub : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var json = request.Method == HttpMethod.Post
-                ? $$"""{"access_token":"{{QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(cancellationToken))["code"]}}","token_type":"bearer"}"""
-                : $$"""{"id":{{request.Headers.Authorization!.Parameter}},"login":"octocat","name":"The Octocat"}""";
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
-        }
-    }
-
     private sealed class Logs : ILoggerProvider, ILogger
     {
         private readonly ConcurrentQueue<string> lines = new();

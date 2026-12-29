@@ -55,7 +55,7 @@ public abstract class LoginHost : IDisposable
             // The in-memory setup store needs the in-memory user store itself; these tests do not use setup.
             services.AddSingleton<ISetupStore>(new Squirrel.Adapters.InMemorySetupStore(time, new(), new()));
             services.PostConfigure<GitHubAuthenticationOptions>("github", options =>
-                options.Backchannel = new HttpClient(new SetupClaimTests.FakeGitHub()));
+                options.Backchannel = new HttpClient(new FakeGitHub()));
             configure?.Invoke(services);
         }));
         disposables.Add(factory);
