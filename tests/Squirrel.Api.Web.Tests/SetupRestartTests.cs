@@ -56,7 +56,7 @@ public sealed class SetupRestartTests : IAsyncLifetime
         {
             services.AddSingleton<IStartupFilter, SetupTests.PeerFilter>();
             services.PostConfigure<GitHubAuthenticationOptions>("github",
-                options => options.Backchannel = new HttpClient(new SetupClaimTests.FakeGitHub()));
+                options => options.Backchannel = new HttpClient(new FakeGitHub()));
         }));
         var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("http://127.0.0.1"), HandleCookies = false });
         disposables.AddRange([factory, host, client]);

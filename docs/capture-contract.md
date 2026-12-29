@@ -1543,7 +1543,7 @@ Starts adding a login. It gives a ticket that works once, for 10 minutes, for th
 
 In the table below, an account that signs in as its own user by rule 4 of "Sign-in" is a login of that user, not of the user of the stored login.
 
-`GET /.auth/login/{provider}?add=<ticket>` sends the browser to the provider. The ticket goes in the protected login state, as the setup ticket does (D127), not in a cookie. The server checks the ticket before it sends the browser to the provider and again on the return: it must be unused, not expired, for this provider, and of the user and session of the browser. The return never signs the browser in as the account of the provider: the session stays that of the caller. The server then redirects to `/settings.html?login=<result>#logins`:
+`GET /.auth/login/{provider}?add=<ticket>` sends the browser to the provider. The ticket goes in the protected login state, as the setup ticket does (D127), not in a cookie. The server checks the ticket before it sends the browser to the provider and again on the return: it must be unused, not expired, for this provider, and of the user and session of the browser. The return never signs the browser in as the account of the provider: the session stays that of the caller. The server then redirects to `/settings.html?login=<result>#logins`. The server asks the provider to show its account picker (`prompt=select_account`), so that an account that the browser is still signed in to is not added without a choice:
 
 | `result` | When | What happens |
 |---|---|---|

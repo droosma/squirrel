@@ -602,6 +602,22 @@ public sealed class LoginRouteTests : LoginHost
 
         Assert.Equal("login.example", response.Headers.Location!.Host);
         Assert.Equal(mode, QueryHelpers.ParseQuery(response.Headers.Location.Query)["response_mode"].ToString());
+        Assert.Equal(add ? "select_account" : "", QueryHelpers.ParseQuery(response.Headers.Location.Query)["prompt"].ToString());
+    }
+
+    [Theory]
+    [InlineData(true, "select_account")]
+    [InlineData(false, "")]
+    public async Task GitHub_lets_the_user_choose_the_account_only_when_a_login_is_added(bool add, string prompt)
+    {
+        var host = Host();
+        await Reload(host);
+        var me = Own(host);
+
+        var response = await me.GetAsync(add ? await Ticket(me) : "/.auth/login/github");
+
+        Assert.Equal("github.com", response.Headers.Location!.Host);
+        Assert.Equal(prompt, QueryHelpers.ParseQuery(response.Headers.Location.Query)["prompt"].ToString());
     }
 
 #if DEBUG

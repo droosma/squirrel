@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Validators;
 using Squirrel.Core;
@@ -20,6 +21,7 @@ public static class SquirrelAuth
     public const string GitHubProvider = "github";
     public static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(90);
 
+    private const string PickAccount = "select_account";
     private const string ProviderClaim = "squirrel/provider";
     private const string UserIdClaim = "squirrel/uid";
     private const string NameClaim = "squirrel/name";
@@ -86,6 +88,7 @@ public static class SquirrelAuth
                     if (context.Properties.Items.ContainsKey(LoginEndpoints.Parameter))
                     {
                         context.ProtocolMessage.ResponseMode = OpenIdConnectResponseMode.Query;
+                        context.ProtocolMessage.Prompt = PickAccount;
                     }
 
                     return Task.CompletedTask;
@@ -103,6 +106,13 @@ public static class SquirrelAuth
                     context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value,
                     context.Principal?.FindFirst(ClaimTypes.Name)?.Value);
                 options.Events.OnRemoteFailure = LoginFailed;
+                options.Events.OnRedirectToAuthorizationEndpoint = context =>
+                {
+                    context.Response.Redirect(context.Properties.Items.ContainsKey(LoginEndpoints.Parameter)
+                        ? QueryHelpers.AddQueryString(context.RedirectUri, "prompt", PickAccount)
+                        : context.RedirectUri);
+                    return Task.CompletedTask;
+                };
             });
         }
     }

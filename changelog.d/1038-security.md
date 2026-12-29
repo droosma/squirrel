@@ -1,0 +1,1 @@
+- **Add Microsoft** and **Add GitHub** now ask the provider to let you choose the account, so that an account that the browser is still signed in to is not added by itself. (#1038)
