@@ -360,7 +360,12 @@ public partial class LearningsStepTests(ITestOutputHelper log)
         var into = new ItemOwner("github", "2");
         var article = Tests.Items.New("article", url: ArticleUrl) with { Summary = "A summary.", Status = CaptureStatus.Summarised, Owner = from };
         await rig.Items.CreateIfAbsentAsync(article, Ct);
-        await rig.Get<IUserDataStore>().MergeAsync(from, into, Ct);
+        foreach (var user in new[] { from, into })
+        {
+            await rig.Get<IUserStore>().AddAsync(new AppUser(user.Provider, user.UserId, null, null, UserRole.User, UserStatus.Active, DateTimeOffset.UtcNow), Ct);
+        }
+
+        Assert.True(await rig.Get<IUserDataStore>().MergeAsync(from, into, Ct));
 
         await rig.Step.RunAsync(new PipelineContext(article) { Text = "ARTICLE" }, Ct);
 

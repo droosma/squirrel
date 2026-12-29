@@ -304,7 +304,7 @@ public sealed class UsersTests : IDisposable
     {
         public Task<MergeCounts> CountAsync(ItemOwner from, ItemOwner into, CancellationToken ct) => throw new NotSupportedException();
 
-        public Task MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct) => throw new NotSupportedException();
+        public Task<bool> MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct) => throw new NotSupportedException();
 
         public bool Fail { get; set; } = true;
 

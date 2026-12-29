@@ -1358,6 +1358,7 @@ The server always keeps at least one admin once it has one. A change that would 
 - An admin accepts it with `status` `active` and declines it with `status` `declined`.
 - A declined request is final for the caller: asking again changes nothing, and the row stays `declined`. Only an admin changes it: with `PATCH` to `active`, with `POST /api/users` (GitHub), or with `DELETE`, after which the person can ask again.
 - A blocked user cannot ask to be unblocked: asking changes nothing.
+- **(v29)** An account that is a stored login of another user gets no request row, also when the login is added at the same moment as the request. Nothing is stored.
 - At most 100 rows have the status `requested`.
 
 ### Checks on the users routes
@@ -1425,7 +1426,7 @@ PATCH /api/users/github/12345678 { "role": "user" }
 
 ### DELETE /api/users/{provider}/{userId} (v14)
 
-Deletes the user with their items and everything else they own (see "Block and delete"). No request body. A refused delete (404 or 409) changes nothing. Else the server first blocks the user, then deletes. When the delete then fails, it answers 500, the user stays `blocked` and the call can be repeated. One exception to "changes nothing": when other requests make the blocked user the last admin while the delete runs, it answers 409 `last-admin` after the user's data is deleted, and the user row stays.
+Deletes the user with their items and everything else they own (see "Block and delete"). No request body. A refused delete (404 or 409) changes nothing. Else the server first blocks the user, then deletes. **(v29)** After the block the server refuses new requests of that user and lets the ones that run end before it deletes, so nothing is written for the user after the delete. A delete and a merge run one at a time. When the delete then fails, it answers 500, the user stays `blocked` and the call can be repeated. One exception to "changes nothing": when other requests make the blocked user the last admin while the delete runs, it answers 409 `last-admin` after the user's data is deleted, and the user row stays.
 
 | Status | When | Body |
 |---|---|---|
@@ -1462,7 +1463,7 @@ Asks for access for the caller (see "Access requests"). No request body: the ser
 
 | Status | When | Body |
 |---|---|---|
-| 204 | The request is stored, or the caller already has a row without access (`requested`, `declined`, `blocked`), which does not change | none |
+| 204 | The request is stored, or the caller already has a row without access (`requested`, `declined`, `blocked`), which does not change. **(v29)** Also when the account became a login of another user at that moment: nothing is stored | none |
 | 401 | Not logged in | none |
 | 403 | The request is from another site | `{ "error": "forbidden-origin", "message": "<text>" }` |
 | 409 | The caller has access | `{ "error": "has-access", "message": "<text>" }` |
@@ -1558,7 +1559,7 @@ In the table below, an account that signs in as its own user by rule 4 of "Sign-
 
 | `result` | When | What happens |
 |---|---|---|
-| `added` | The account is no login and has no user; or it is a removed login of the caller; or a removed login of another user that is not its first one and is not held; or it has a user with status `requested` that owns no data | The login points to the caller. The request row, when there is one, goes. When the login cannot be stored, the request row stays. |
+| `added` | The account is no login and has no user; or it is a removed login of the caller; or a removed login of another user that is not its first one and is not held; or it has a user with status `requested` that owns no data | The login points to the caller. The request row, when there is one, goes, but only while its status is still `requested`: when an admin accepted it at that moment, the server looks again and answers for the new status. When the login cannot be stored, the request row stays. |
 | `unchanged` | The account is a login of the caller already | Nothing |
 | `offer` | The account is a login of another user, also the key of another user without a stored login | No login moves. The server makes an offer to merge. |
 | `not-allowed` | That other user is `blocked` or `declined`; or the account is a removed first login of another user; or it is a held login of another user, also when it has its own user | No login moves and there is no offer. |

@@ -20,7 +20,7 @@ public sealed class PostgresUserDataStore(
             await items.CountAsync(c => theirs.Any(o => o.Url == c.Url), ct));
     }
 
-    public async Task MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct)
+    public async Task<bool> MergeAsync(ItemOwner from, ItemOwner into, CancellationToken ct)
     {
         MergeRules.RequireTwoUsers(from, into);
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -28,6 +28,14 @@ public sealed class PostgresUserDataStore(
 
         // The users first, then the locks in the order of DeleteAllAsync: the items (which waits for the holds on them), then the learnings by id.
         await PostgresUserLogins.LockUsersAsync(db, ct);
+        // Every change of a status takes the same lock, so both stay as they are until the commit.
+        if (!await db.Users.AnyAsync(u => u.Provider == into.Provider && u.UserId == into.UserId && u.Status == UserStatus.Active, ct)
+            || !await db.Users.AnyAsync(u => u.Provider == from.Provider && u.UserId == from.UserId
+                && (u.Status == UserStatus.Active || u.Status == UserStatus.Requested), ct))
+        {
+            return false;
+        }
+
         await db.Database.ExecuteSqlAsync($"SELECT id FROM captures WHERE (owner_provider = {from.Provider} AND owner_user_id = {from.UserId}) OR (owner_provider = {into.Provider} AND owner_user_id = {into.UserId}) FOR UPDATE", ct);
         await db.Database.ExecuteSqlAsync($"""SELECT id FROM learnings WHERE (owner_provider = {from.Provider} AND owner_user_id = {from.UserId}) OR (owner_provider = {into.Provider} AND owner_user_id = {into.UserId}) ORDER BY id COLLATE "C" FOR UPDATE""", ct);
 
@@ -45,6 +53,7 @@ public sealed class PostgresUserDataStore(
         await MergeUserRowsAsync(db, from, into, ct);
 
         await transaction.CommitAsync(ct);
+        return true;
     }
 
     private async Task EndDigestRunsAsync(SquirrelDbContext db, ItemOwner from, ItemOwner into, CancellationToken ct)

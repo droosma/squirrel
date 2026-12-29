@@ -723,6 +723,22 @@ public sealed class InMemoryUserStore(TimeProvider time) : IUserStore, IUserLogi
         }
     }
 
+    /// <summary>Runs <paramref name="merge"/> while no user changes, only when the two users can be merged.</summary>
+    internal bool MergeIfAllowed(ItemOwner from, ItemOwner into, Action merge)
+    {
+        lock (gate)
+        {
+            if (users.GetValueOrDefault((into.Provider, into.UserId)) is not { Status: UserStatus.Active }
+                || users.GetValueOrDefault((from.Provider, from.UserId)) is not { Status: UserStatus.Active or UserStatus.Requested })
+            {
+                return false;
+            }
+
+            merge();
+            return true;
+        }
+    }
+
     /// <summary>The logins and the user rows of a merge of two users.</summary>
     internal void Merge(ItemOwner from, ItemOwner into, DateTimeOffset now)
     {
@@ -773,6 +789,13 @@ public sealed class InMemoryUserStore(TimeProvider time) : IUserStore, IUserLogi
     {
         lock (gate)
         {
+            var account = new ItemOwner(user.Provider, user.UserId);
+            if (user.Status == UserStatus.Requested && logins.TryGetValue(account, out var login) && login.User != account
+                && users.ContainsKey((login.User.Provider, login.User.UserId)))
+            {
+                return Task.FromResult(false);
+            }
+
             if (users.TryAdd((user.Provider, user.UserId), user))
             {
                 return Task.FromResult(true);
@@ -836,6 +859,20 @@ public sealed class InMemoryUserStore(TimeProvider time) : IUserStore, IUserLogi
 
     public Task<UserChange> DeleteAsync(string provider, string userId, CancellationToken cancellationToken) =>
         Change(provider, userId, _ => null);
+
+    public Task<bool> DeleteRequestedAsync(string provider, string userId, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            if (!users.TryGetValue((provider, userId), out var user) || user.Status != UserStatus.Requested)
+            {
+                return Task.FromResult(false);
+            }
+
+            _ = Change(provider, userId, _ => null);
+            return Task.FromResult(true);
+        }
+    }
 
     /// <summary>Applies <paramref name="change"/> (null: delete) unless it removes the last admin.</summary>
     private Task<UserChange> Change(string provider, string userId, Func<AppUser, AppUser?> change)

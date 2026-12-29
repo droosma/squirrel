@@ -139,6 +139,20 @@ public abstract class UserStoreContract
         }
     }
 
+    [Theory]
+    [InlineData(UserStatus.Requested, true)]
+    [InlineData(UserStatus.Active, false)]
+    [InlineData(UserStatus.Blocked, false)]
+    [InlineData(UserStatus.Declined, false)]
+    public async Task Only_an_open_request_is_deleted_as_a_request(UserStatus status, bool deleted)
+    {
+        var store = await StoreWithAsync(Admin("1"), User("2", status: status));
+
+        Assert.Equal(deleted, await store.DeleteRequestedAsync("github", "2", CancellationToken.None));
+        Assert.Equal(deleted ? [Admin("1")] : [Admin("1"), User("2", status: status)], await ListAsync(store));
+        Assert.False(await store.DeleteRequestedAsync("github", "3", CancellationToken.None));
+    }
+
     [Fact]
     public async Task A_store_without_an_admin_accepts_changes()
     {

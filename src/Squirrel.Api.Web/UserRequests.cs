@@ -3,12 +3,13 @@ using Squirrel.Core;
 namespace Squirrel.Api.Web;
 
 /// <summary>
-/// The requests that run for each user, so a merge can refuse the ones of the user that goes and wait for those that run
-/// (capture contract v29, "POST /api/logins/merge"). One <see cref="CloseAsync"/> at a time.
+/// The requests that run for each user, so a merge or a delete can refuse the ones of the user that goes and wait for those that run
+/// (capture contract v29, "POST /api/logins/merge" and "DELETE /api/users"). Merges and deletes run one at a time.
 /// </summary>
 public sealed class UserRequests
 {
     private readonly Lock gate = new();
+    private readonly SemaphoreSlim one = new(1, 1);
     private readonly Dictionary<ItemOwner, int> running = [];
     private ItemOwner? closed;
     private TaskCompletionSource? drained;
@@ -29,9 +30,13 @@ public sealed class UserRequests
         return new Release(() => Leave(user));
     }
 
-    /// <summary>Refuses new requests of the user until the result is disposed, and returns when none runs.</summary>
+    /// <summary>
+    /// Waits for another close to end, refuses new requests of the user until the result is disposed, and returns when none runs.
+    /// A request that calls this releases its own entry first.
+    /// </summary>
     public async Task<IDisposable> CloseAsync(ItemOwner user, CancellationToken ct)
     {
+        await one.WaitAsync(ct);
         var open = new Release(Open);
         Task wait;
         lock (gate)
@@ -60,6 +65,8 @@ public sealed class UserRequests
         {
             (closed, drained) = (null, null);
         }
+
+        one.Release();
     }
 
     private void Leave(ItemOwner user)

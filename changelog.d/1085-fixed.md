@@ -1,0 +1,1 @@
+- Squirrel now holds its account rules when two things happen at the same moment. A user who is blocked or deleted can no longer merge or be merged. An access request that an admin accepts while you add that account as a login stays, and you get an offer to merge. A request for access can no longer make a second user for an account that is already your login. (#1085)

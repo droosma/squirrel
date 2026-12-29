@@ -182,14 +182,24 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
             }
 
             var counts = await data.CountAsync(offer.Other, session.User, ct);
+            bool done;
             try
             {
-                await data.MergeAsync(offer.Other, session.User, CancellationToken.None);
+                done = await data.MergeAsync(offer.Other, session.User, CancellationToken.None);
             }
             catch (Exception e)
             {
                 logger.LogError(e, "The merge of {Provider}:{UserId} failed.", offer.Other.Provider, offer.Other.UserId);
                 return new EndpointResult(500, null);
+            }
+
+            // A user was blocked or deleted after the checks above.
+            if (!done)
+            {
+                await access.ReloadAsync(CancellationToken.None);
+                return access.Check(caller) != Access.Allowed
+                    ? new EndpointResult(403, null)
+                    : (await ReadOfferAsync(session, ct)).Refusal ?? Error(409, "not-allowed", "That user cannot be merged.");
             }
 
             Forget(offer.Other);
@@ -333,7 +343,12 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
                         return "offer";
                     }
 
-                    await store.DeleteAsync(other.Provider, other.UserId, ct);
+                    // An admin can accept the request after the read above: then the user stays, and the next round offers a merge.
+                    if (!await store.DeleteRequestedAsync(other.Provider, other.UserId, ct))
+                    {
+                        continue;
+                    }
+
                     request = other;
                 }
             }

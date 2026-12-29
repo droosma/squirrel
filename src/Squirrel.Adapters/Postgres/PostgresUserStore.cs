@@ -39,6 +39,18 @@ public sealed class PostgresUserStore(IDbContextFactory<SquirrelDbContext> facto
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var row = Utc(user);
+        if (row.Status == UserStatus.Requested)
+        {
+            // The lock of every change of logins: the account cannot become a login between this check and the insert.
+            await PostgresUserLogins.LockUsersAsync(db, cancellationToken);
+            if (await db.UserLogins.AnyAsync(l => l.Provider == row.Provider && l.LoginId == row.UserId
+                && (l.UserProvider != row.Provider || l.UserId != row.UserId)
+                && db.Users.Any(u => u.Provider == l.UserProvider && u.UserId == l.UserId), cancellationToken))
+            {
+                return false;
+            }
+        }
+
         var added = await db.Database.ExecuteSqlAsync($"""
             INSERT INTO users (provider, user_id, login, name, role, status, created_at)
             VALUES ({row.Provider}, {row.UserId}, {row.Login}, {row.Name}, {Text(row.Role)}, {Text(row.Status)}, {row.CreatedAt})
@@ -71,6 +83,22 @@ public sealed class PostgresUserStore(IDbContextFactory<SquirrelDbContext> facto
 
     public Task<UserChange> DeleteAsync(string provider, string userId, CancellationToken cancellationToken) =>
         ChangeAsync(provider, userId, _ => null, cancellationToken);
+
+    public async Task<bool> DeleteRequestedAsync(string provider, string userId, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await PostgresUserLogins.LockUsersAsync(db, cancellationToken);
+        if (await db.Users.Where(u => u.Provider == provider && u.UserId == userId && u.Status == UserStatus.Requested)
+            .ExecuteDeleteAsync(cancellationToken) == 0)
+        {
+            return false;
+        }
+
+        await db.UserLogins.Where(l => l.UserProvider == provider && l.UserId == userId).ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
 
     /// <summary>The stored text of a role or status (D113).</summary>
     internal static string Text<T>(T value)

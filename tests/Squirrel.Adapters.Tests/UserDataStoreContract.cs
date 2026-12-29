@@ -250,6 +250,13 @@ public abstract class UserDataStoreContract
     private static Task AddUserAsync(UserDataStores stores, ItemOwner owner, UserRole role = UserRole.User) =>
         stores.Users.AddAsync(new AppUser(owner.Provider, owner.UserId, "login-" + owner.Provider, null, role, UserStatus.Active, DateTimeOffset.UnixEpoch), Ct);
 
+    private static async Task MergeUsersAsync(UserDataStores stores)
+    {
+        await AddUserAsync(stores, Gone);
+        await AddUserAsync(stores, Stays);
+        Assert.True(await stores.UserData.MergeAsync(Gone, Stays, Ct));
+    }
+
     private static async Task<int> UnreadAsync(UserDataStores stores, ItemOwner owner) =>
         (await stores.ReadingQueue.ListAsync(owner, new QueueQuery(QueueQuery.Newest, null, null, null, 10), Ct)).UnreadCount;
 
@@ -282,7 +289,7 @@ public abstract class UserDataStoreContract
         var stored = (await stores.Vault.GetConnectionAsync(Gone, Ct))!.StoredToken;
         ChangeSettingsKey([.. Enumerable.Repeat((byte)1, 32)]);
 
-        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+        await MergeUsersAsync(stores);
 
         var connection = (await stores.Vault.GetConnectionAsync(Stays, Ct))!;
         Assert.Equal((null, VaultTrouble.SignedOut), (connection.Token, connection.Trouble));
@@ -298,7 +305,7 @@ public abstract class UserDataStoreContract
         await ConnectAsync(stores, Gone, "account", Written(VaultNodes.Link, "a", "Alpha") with { NotThere = true },
             Written(VaultNodes.Link, "b", "Beta"));
 
-        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+        await MergeUsersAsync(stores);
 
         Assert.Equal([0, 0], (await stores.Vault.ListNotesAsync(Stays, "account", Ct)).Select(n => n.Format));
     }
@@ -311,7 +318,7 @@ public abstract class UserDataStoreContract
             Written(VaultNodes.Home, "home@github:1", "Old"), Written(VaultNodes.Home, "home@github:1:2", "Older"));
         await ConnectAsync(stores, Gone, "account", Written(VaultNodes.Home, VaultNodes.Home, "Newest"));
 
-        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+        await MergeUsersAsync(stores);
 
         Assert.Equal(new (string, string, string, string?)[]
         {
@@ -337,7 +344,7 @@ public abstract class UserDataStoreContract
             Written(VaultNodes.Topic, theirs.Id, "Rust (2)"), Written(VaultNodes.Topic, other.Id, "go"),
             Written(VaultNodes.Entity, same.Id, "Ada"), Written(VaultNodes.Link, "a", "beta"), Written(VaultNodes.Link, "b", "Beta (2)"));
 
-        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+        await MergeUsersAsync(stores);
 
         Assert.Equal(new (string, string, string, string?)[]
         {
@@ -366,7 +373,7 @@ public abstract class UserDataStoreContract
         await ConnectAsync(stores, Stays, "account", Written(VaultNodes.Link, "b", "Same"));
         await ConnectAsync(stores, Gone, "other", Written(VaultNodes.Link, "a", "Same"));
 
-        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+        await MergeUsersAsync(stores);
 
         var connection = (await stores.Vault.GetConnectionAsync(Stays, Ct))!;
         Assert.Equal(("account", "token-of-aad"), (connection.AccountId, connection.Token));
@@ -386,7 +393,7 @@ public abstract class UserDataStoreContract
         Assert.True(await stores.Vault.SaveRunAsync((await stores.Vault.GetConnectionAsync(owner, Ct))!,
             new VaultRunResult(VaultTrouble.Full, null, "Apps/Squirrel", "folder", Now, 3), Ct));
 
-        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+        await MergeUsersAsync(stores);
 
         var connection = (await stores.Vault.GetConnectionAsync(Stays, Ct))!;
         Assert.Equal(("account", "name", "token-of-" + owner.Provider, Now, VaultTrouble.Full, "Apps/Squirrel", "folder", 3),
@@ -408,7 +415,7 @@ public abstract class UserDataStoreContract
         await AddItemAsync(stores, "same", "https://example.com/" + into.ItemId, Gone);
 
         Assert.Equal(new MergeCounts(2, stores.Learnings is null ? 0 : 1, 1), await stores.UserData.CountAsync(Gone, Stays, Ct));
-        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+        await MergeUsersAsync(stores);
 
         var graph = Graph(Stays);
         foreach (var id in new[] { from.ItemId, into.ItemId, "same" })
@@ -490,7 +497,7 @@ public abstract class UserDataStoreContract
         Assert.True(await knowledge.AddLinkAsync(into, new KnowledgeLink("entity-topic", theirs.Id, kept.Id, "model"), Ct));
         Assert.True(await knowledge.AddLinkAsync(from, new KnowledgeLink("related", other.Id, alone.Id, "owner"), Ct));
 
-        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+        await MergeUsersAsync(stores);
 
         var topics = (await knowledge.ListTopicsAsync(into, null, Ct)).ToDictionary(t => t.Topic.Id);
         Assert.Equal(new[] { kept.Id, alone.Id, apart.Id }.Order(), topics.Keys.Order());
@@ -522,7 +529,7 @@ public abstract class UserDataStoreContract
         Assert.True(await stores.ReadingQueue.AddAsync(Stays, "free", Ct));
         Assert.True(await stores.ReadingQueue.MarkDoneAsync(Stays, "free", Ct));
 
-        await stores.UserData.MergeAsync(Gone, Stays, Ct);
+        await MergeUsersAsync(stores);
 
         Assert.Equal(1, await UnreadAsync(stores, Stays));
         Assert.Equal(0, await UnreadAsync(stores, Gone));
@@ -595,7 +602,7 @@ public abstract class UserDataStoreContract
         var hold = await stores.Knowledge.HoldItemAsync(from.ItemId, Ct);
         Assert.Equal(Gone, hold!.Owner);
 
-        var merge = Task.Run(() => stores.UserData.MergeAsync(Gone, Stays, Ct));
+        var merge = Task.Run(() => MergeUsersAsync(stores));
         Assert.NotSame(merge, await Task.WhenAny(merge, Task.Delay(TimeSpan.FromMilliseconds(500))));
         var topic = (await stores.Knowledge.CreateTopicAsync(Graph(Gone), "late", "topic", "proposed", null, null, Ct))!;
         Assert.True(await stores.Knowledge.AddLinkAsync(Graph(Gone), new KnowledgeLink("item-topic", from.ItemId, topic.Id, "model", from.ItemId), Ct));
@@ -605,6 +612,31 @@ public abstract class UserDataStoreContract
         Assert.NotNull(await stores.Knowledge.GetTopicAsync(Graph(Stays), topic.Id, Ct));
         await using var next = await stores.Knowledge.HoldItemAsync(from.ItemId, Ct);
         Assert.Equal(Stays, next!.Owner);
+    }
+
+    [Theory]
+    [InlineData(UserStatus.Blocked, UserStatus.Active)]
+    [InlineData(null, UserStatus.Active)]
+    [InlineData(UserStatus.Active, UserStatus.Blocked)]
+    [InlineData(UserStatus.Active, UserStatus.Declined)]
+    [InlineData(UserStatus.Active, null)]
+    public async Task A_merge_of_a_user_without_access_changes_nothing(UserStatus? into, UserStatus? from)
+    {
+        var stores = await EmptyStoresAsync();
+        foreach (var (owner, status, role) in new[] { (Stays, into, UserRole.User), (Gone, from, UserRole.Admin) })
+        {
+            if (status is { } stored)
+            {
+                await stores.Users.AddAsync(new AppUser(owner.Provider, owner.UserId, null, null, role, stored, DateTimeOffset.UnixEpoch), Ct);
+            }
+        }
+
+        await AddItemAsync(stores, "a2b3c4d5-0000-4000-8000-000000000099", "https://example.com/x", Gone);
+        var before = await stores.Users.ListAsync(Ct);
+
+        Assert.False(await stores.UserData.MergeAsync(Gone, Stays, Ct));
+        Assert.Equal(before, await stores.Users.ListAsync(Ct));
+        Assert.Equal(1, (await stores.UserData.CountAsync(Gone, Stays, Ct)).Items);
     }
 
     [Fact]

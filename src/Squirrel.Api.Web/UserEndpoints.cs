@@ -18,7 +18,7 @@ public sealed record UserView(string Provider, string UserId, string? Login, str
 /// (<see cref="RequestGuards.WithApiGuards"/>), so each caller here is an admin.
 /// </summary>
 public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptureStore captures, OwnerPolicy owners, IGitHubUsers gitHub,
-    UserAccess access, LoginEndpoints logins, IUserLogins userLogins, ProvidersOn providersOn, TimeProvider time, ILogger<UserEndpoints> logger)
+    UserAccess access, LoginEndpoints logins, UserRequests requests, IUserLogins userLogins, ProvidersOn providersOn, TimeProvider time, ILogger<UserEndpoints> logger)
 {
     public async Task<EndpointResult> ListAsync(CallerIdentity caller, CancellationToken cancellationToken)
     {
@@ -112,7 +112,8 @@ public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptur
     }
 
     /// <summary>Blocks the user, deletes their data, then the user row (D116). A failure leaves the user blocked, and the call can be repeated.</summary>
-    public async Task<EndpointResult> DeleteAsync(CallerIdentity caller, string provider, string userId, CancellationToken cancellationToken)
+    /// <param name="ownRequest">The entry of this request in <see cref="UserRequests"/>, released before the wait: an admin can delete itself.</param>
+    public async Task<EndpointResult> DeleteAsync(CallerIdentity caller, string provider, string userId, IDisposable? ownRequest, CancellationToken cancellationToken)
     {
         if (!(await store.ListAsync(cancellationToken)).Any(u => u.Provider == provider && u.UserId == userId))
         {
@@ -136,6 +137,9 @@ public sealed class UserEndpoints(IUserStore store, IUserDataStore data, ICaptur
 
         // Not the request's token from here on: a client that goes away must not leave the delete half done.
         await access.ReloadAsync(CancellationToken.None);
+        // A request of the user that runs now would write after the delete. A client that goes away here leaves the user blocked.
+        ownRequest?.Dispose();
+        using var closed = await requests.CloseAsync(owner, cancellationToken);
         await data.DeleteAllAsync(owner, CancellationToken.None);
         if (await store.DeleteAsync(provider, userId, CancellationToken.None) == UserChange.LastAdmin)
         {
