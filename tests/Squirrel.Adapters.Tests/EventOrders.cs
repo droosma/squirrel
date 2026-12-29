@@ -111,9 +111,9 @@ public static class EventOrders
             {
                 await world.DisposeAsync();
             }
-            catch when (failure is not null)
+            catch (Exception e)
             {
-                // The first failure is the one to report: a world that broke can also fail to close.
+                failure ??= (done, e);
             }
 
             return failure;

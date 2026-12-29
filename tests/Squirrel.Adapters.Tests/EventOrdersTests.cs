@@ -76,4 +76,17 @@ public class EventOrdersTests
         Assert.Equal(["fail"], failure.Order);
         Assert.IsType<HttpRequestException>(failure.InnerException);
     }
+
+    [Fact]
+    public async Task A_world_that_cannot_close_fails_the_order_with_its_number()
+    {
+        OrderEvent<BrokenWorld>[] events = [new("pass", w => Task.FromResult(w.Broke = true))];
+
+        var failure = await Assert.ThrowsAsync<OrderFailedException>(() => EventOrders.CheckAsync(
+            () => Task.FromResult(new BrokenWorld()), events, 3, _ => Task.CompletedTask, numbers: [7]));
+
+        Assert.Equal(7, failure.Number);
+        Assert.Equal(["pass"], failure.Order);
+        Assert.IsType<InvalidOperationException>(failure.InnerException);
+    }
 }
