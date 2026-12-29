@@ -212,6 +212,28 @@ export async function waitForRestart({ probe = healthy, wait = sleep, now = () =
   return false;
 }
 
+/**
+ * A waitForRestart() that can run once more: a server that stopped and answers again is back, also when it did so
+ * between two waits. `down`: it is already known that the server stopped.
+ */
+export function restartWait({ down = false, probe = healthy, ...options } = {}) {
+  let stopped = down;
+  const seen = async () => {
+    const up = await probe();
+    stopped ||= !up;
+    return up;
+  };
+  return async () => (stopped && await probe()) || waitForRestart({ ...options, probe: seen });
+}
+
+/** What the end of followUpdate() means for the pop-up (lib/restart-dialog.js). */
+export function updateOutcome({ status, body }) {
+  if (status === 401 || status === 403) return 'stop';
+  return status === 0 || body?.state === 'failed' ? 'lost' : 'back';
+}
+
+export const NO_ANSWER = 'The server has not answered for 5 minutes. Load this page again later.';
+
 // The state of each row of the page: { text, marked?, act? }. `marked`: the row needs the user, and comes first.
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const needs = (text) => ({ text, marked: true });

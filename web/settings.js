@@ -15,8 +15,8 @@ import {
 } from './lib/users.js';
 import {
   changedSettings, checkSettings, fieldValue, readSettings, saveSettings, SECRETS, STATUS_COMMAND,
-  backfillText, stateText, tokenWarning, waitForRestart, EXPORT_FILE_URL, passwordProblem, readExport, sentence, sizeText, startExport,
-  followUpdate, readUpdate, startUpdate, versionView, followProxy,
+  backfillText, stateText, tokenWarning, EXPORT_FILE_URL, passwordProblem, readExport, sentence, sizeText, startExport,
+  followUpdate, readUpdate, startUpdate, versionView, followProxy, restartWait, updateOutcome, NO_ANSWER,
   addressState, claudeState, exportState as exportRow, mediaState, obsidianState, peopleState, signInState, versionState,
 } from './lib/settings.js';
 import {
@@ -29,6 +29,7 @@ import {
   readOffer, removeBlock, removeLogin, removeQuestion, returnText, SIGNED_IN_AGAIN, startLogin, takeAdding, takeWanted,
 } from './lib/logins.js';
 import { createAppPanel, emphasize } from './lib/app-panel.js';
+import { keepFocus, WAITING_NOTE, whileRestarting } from './lib/restart-dialog.js';
 import { accountsNote, ADDRESS_HINT, appExists } from './lib/signin.js';
 
 const $ = (id) => document.getElementById(id);
@@ -397,21 +398,30 @@ function showSettingsRows(shown) {
 
 let followsProxy = false;
 
-async function watchProxy(address, earlier) {
+/** `popUp`: the save of this page restarts the server now, so the pop-up waits with the user. */
+async function watchProxy(address, earlier, { popUp = false } = {}) {
   const form = document.querySelector('[data-section="nginx"]');
   const out = form.querySelector('[data-result]');
   followsProxy = true;
   busy(true, form);
   setRow('address', { text: 'Checking nginx' });
   out.textContent = `Checking ${address}\u2026 When it does not work, the old address comes back within 10 minutes.`;
-  const outcome = await followProxy(address, { earlier });
+  const follow = () => followProxy(address, { earlier });
+  const unknown = `The server did not answer. It puts the old address back when ${address} does not work.`;
+  const outcome = await (popUp
+    ? whileRestarting(follow, {
+      note: `${out.textContent} Your links are safe.`,
+      outcome: (end) => (end === 'unknown' ? 'lost' : 'back'),
+      lost: () => ({ text: `${unknown} On the server, run: ${STATUS_COMMAND}.` }),
+    })
+    : follow());
   if (outcome !== 'unknown') await loadSettings([form]);
   busy(false, form);
   followsProxy = false;
   out.textContent = {
     kept: `${address} works.`,
     reverted: `${address} did not work. The old address is back.`,
-    unknown: `The server did not answer. It puts the old address back when ${address} does not work.`,
+    unknown,
   }[outcome];
   if (outcome !== 'kept') setRow('address', { text: outcome === 'reverted' ? 'Old address is back' : 'No answer', marked: true });
 }
@@ -479,6 +489,7 @@ async function save(form, anyway = false) {
     out.textContent = 'Nothing changed.';
     return;
   }
+  const refocus = keepFocus();
   busy(true, form);
   if (!anyway && !await checked(form, changes)) {
     busy(false, form);
@@ -491,17 +502,17 @@ async function save(form, anyway = false) {
     out.textContent = settingFailure(result);
     return;
   }
-  if (result.body?.proxyTrial) return watchProxy(changes.proxyAddress, proxyChange?.until);
+  if (result.body?.proxyTrial) return watchProxy(changes.proxyAddress, proxyChange?.until, { popUp: true });
   for (const input of inputs(form)) if (SECRETS.has(input.dataset.setting)) input.value = '';
   // After a new public address this page's own address can stop working.
   const moved = changes.publicAddress ? ` If this page does not come back, open ${changes.publicAddress}.` : '';
-  out.textContent = `Restarting\u2026 this takes up to a minute.${moved}`;
-  const back = await waitForRestart();
+  out.textContent = '';
+  const late = `Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.${moved}`;
+  const back = await whileRestarting(restartWait(), { note: `${WAITING_NOTE}${moved}`, lost: () => ({ text: late }) });
   if (back) await loadSettings([form]);
   busy(false, form);
-  out.textContent = back
-    ? 'Saved and restarted. The worker uses the change after its current job.'
-    : `Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.${moved}`;
+  refocus();
+  out.textContent = back ? 'Saved and restarted. The worker uses the change after its current job.' : late;
 }
 
 function showVersion({ text, reason = '', offer = false }, notesUrl, row) {
@@ -525,22 +536,34 @@ async function loadVersion() {
   if (status !== 200 || !body?.state) return showVersion(versionView({ state: 'idle' }), undefined, { text: 'Could not check' });
   if (!body.current) return showRow('version', false); // not installed from a release: nothing to say
   showUpdate(body);
-  if (body.state === 'running') watchUpdate();
+  if (body.state === 'running') watchUpdate(body.to);
 }
 
-async function watchUpdate() {
+function updateLost({ status, body }) {
+  const run = `On the server, run: ${STATUS_COMMAND}.`;
+  if (status === 0) return { text: `${NO_ANSWER} ${run}` };
+  const { text, reason } = versionView(body);
+  return { title: 'Squirrel was not updated', text: [text, reason, run].filter(Boolean).join(' ') };
+}
+
+async function watchUpdate(version) {
   const run = ++updateRun;
-  const { status, body } = await followUpdate();
+  const { status, body } = await whileRestarting(followUpdate, {
+    title: 'Updating Squirrel',
+    note: version ? `Version ${version}. ${WAITING_NOTE}` : WAITING_NOTE,
+    outcome: updateOutcome,
+    lost: updateLost,
+  });
   if (run !== updateRun) return;
   if (status === 401) {
     showRow('version', false);
     return showAuthProblem($('banner'));
   }
   if (status === 403) return adminOnly();
-  if (status === 0) return showVersion({ text: 'The server has not answered for 5 minutes. Load this page again later.' }, undefined, { text: 'No answer', marked: true });
+  if (status === 0) return showVersion({ text: NO_ANSWER }, undefined, { text: 'No answer', marked: true });
   if (body.state !== 'done') return showUpdate(body);
-  const version = body.to ?? body.current;
-  showVersion({ text: `Updated to ${version}` }, undefined, { text: version });
+  const installed = body.to ?? body.current;
+  showVersion({ text: `Updated to ${installed}` }, undefined, { text: installed });
   setTimeout(() => location.reload(), RELOAD_MS);
 }
 
@@ -564,7 +587,7 @@ async function update() {
   }
   showUpdate({ state: 'running' });
   $('version-heading').focus(); // the button is gone
-  watchUpdate();
+  watchUpdate(response.body?.to);
 }
 
 function showExport(state, { size, message } = {}) {
@@ -1039,13 +1062,14 @@ async function changeAccounts(value) {
   $('signin-refusal')?.remove();
   forgetReturn();
   const note = accountsNote(value);
-  say('logins-result', `${note} Restarting\u2026 this takes up to a minute.`);
+  say('logins-result', note);
   $('logins-heading').focus();
   const result = await saveSettings({ 'microsoft.accounts': value });
+  const late = `Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.`;
   if (result.status !== 202) {
     say('logins-result', failureText(result));
-  } else if (!await waitForRestart()) {
-    say('logins-result', `Saved, but the restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.`);
+  } else if (!await whileRestarting(restartWait(), { note: `${note} ${WAITING_NOTE}`, lost: () => ({ text: late }), leaves: true })) {
+    say('logins-result', late);
   } else {
     await loadSettings([]);
     await loadLogins();

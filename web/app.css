@@ -628,3 +628,13 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .setup .choices input { width: 1.25rem; height: 1.25rem; flex: none; accent-color: var(--accent); }
 .setup .field input[type="file"] { overflow: hidden; }
 .setup progress { width: min(100%, 20rem); vertical-align: middle; accent-color: var(--accent); }
+
+/* The pop-up while Squirrel restarts (#1134). */
+.restart-dialog { text-align: center; }
+.restart-dialog:focus { outline: none; }
+.restart-dialog .restart-seconds { text-align: center; }
+.restart-dialog h2 { margin-top: 0.5rem; }
+.restart-dialog p { overflow-wrap: anywhere; }
+.restart-art img { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+.restart-dialog .actions { justify-content: center; }
+.restart-dialog .actions[hidden] { display: none; }

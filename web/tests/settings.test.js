@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backfillText, passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, fieldValue, followUpdate, versionView, UPDATE_SILENCE_MS, followProxy,
+import { backfillText, passwordProblem, sentence, sizeText, callbackUrls, changedSettings, stateText, tokenWarning, waitForRestart, restartWait, updateOutcome, fieldValue, followUpdate, versionView, UPDATE_SILENCE_MS, followProxy,
   addressState, claudeState, exportState, mediaState, obsidianState, peopleState, signInState, versionState } from '../lib/settings.js';
 
 const stored = (extra) => ({ source: 'stored', isSet: true, updatedAt: '2026-12-23T12:00:00.000Z', ...extra });
@@ -220,4 +220,25 @@ test('the line of the older links says why they wait, with the time of this brow
   assert.equal(backfillText({ left: 120, wait: null }), 'Older links get the new version: 120 left');
   assert.equal(backfillText({ left: 120, wait: { for: 'limit', until } }), 'Older links wait for Claude until 1 January, 3:00');
   assert.equal(backfillText({ left: 120, wait: { for: 'login', until: null } }), 'Older links wait for Claude to log in again');
+});
+
+test('restartWait: a second wait finds a server that stopped and came back in between', async () => {
+  let clock = 0;
+  let up = false;
+  const wait = restartWait({ probe: async () => up, wait: async (ms) => { clock += ms; }, now: () => clock });
+  assert.equal(await wait(), false);
+  up = true;
+  assert.equal(await wait(), true);
+});
+
+test('restartWait: a server that never stopped is not back, also the second time', async () => {
+  let clock = 0;
+  const wait = restartWait({ probe: async () => true, wait: async (ms) => { clock += ms; }, now: () => clock });
+  assert.equal(await wait(), false);
+  assert.equal(await wait(), false);
+});
+
+test('updateOutcome: done is back, no answer and failed are lost, a refusal stops', () => {
+  const of = (status, state) => updateOutcome({ status, body: state ? { state } : null });
+  assert.deepEqual([of(200, 'done'), of(200, 'idle'), of(200, 'failed'), of(0), of(401), of(403)], ['back', 'back', 'lost', 'lost', 'stop', 'stop']);
 });

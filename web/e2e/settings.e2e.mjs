@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { launch } from './browser.mjs';
 import { createMockApi } from './mock-api.mjs';
+import { popup, WAITING } from './restart-popup.mjs';
 
 let mock;
 let base;
@@ -347,7 +348,7 @@ test('Save sends only the changed names, waits for the restart and shows the new
   await type('#f-speech-endpoint', 'x'); // typed in another section: the save must not take or lose it
   await type('#f-claude-token', TOKEN);
   await save('claude');
-  await says('claude', 'Restarting');
+  await popup(p).says(WAITING);
   assert.equal(await value('f-claude-token'), '');
   await says('claude', 'Saved and restarted', { timeout: 20000 });
   assert.deepEqual(writes(), [['POST', '/api/settings/check', { settings: { 'claude.token': TOKEN } }], ['PUT', '/api/settings', { settings: { 'claude.token': TOKEN } }]]);
@@ -444,8 +445,11 @@ test('a restart that takes longer than 60 seconds names the status command', asy
     await openConfig();
     await type('#f-claude-token', TOKEN);
     await save('claude');
-    await says('claude', 'Restarting');
+    await popup(p).says(WAITING);
     await p.evaluate(`{ const real = Date.now; Date.now = () => real() + 61000; }`); // the minute is over
+    await popup(p).says('Squirrel is not back', 'systemctl status squirrel-web squirrel-worker');
+    await popup(p).press('Close');
+    await popup(p).gone();
     await says('claude', 'systemctl status squirrel-web squirrel-worker');
   } finally {
     mock.state.restartDelayMs = 1200;
@@ -463,7 +467,7 @@ test('proof shots of the Restarting state at 390 px and 1280 px; nothing scrolls
     await shot('settings', w);
     await type('#f-claude-token', TOKEN);
     await save('claude');
-    await says('claude', 'Restarting');
+    await popup(p).says(WAITING);
     assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= ${w}`), true, `${w}`);
     await shot('restarting', w);
     await says('claude', 'Saved and restarted', { timeout: 20000 });
