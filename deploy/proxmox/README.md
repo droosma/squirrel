@@ -572,7 +572,7 @@ Each user does the other steps:
 3. Open **Settings**. Under **Sign-in**, press **Add Microsoft** and sign in with your Microsoft account. You have 10 minutes.
 4. Read the result:
    - **Microsoft added**: go to step 5.
-   - A question whether to bring the two together: that Microsoft account is a user of its own here. Press **Bring together** when its links must join yours. It cannot be undone. Two links of the same page both stay. That user is removed, and its OneDrive connection too: its notes stay in its OneDrive, and the links are written to yours. When you had no connection, connect again under **Obsidian in OneDrive**.
+   - A question whether to bring the two together: that Microsoft account is a user of its own here. Press **Bring together** when its links must join yours. It cannot be undone. Two links of the same page both stay. That user is removed, and its OneDrive connection too: its notes stay in its OneDrive, and the links are written to yours. When you had no connection, connect again under **Obsidian**.
    - **That account can not be added to yours. Nothing was changed.**: the other user is blocked or declined, or the account was the removed first login of another user. An admin can unblock or delete that user. A delete removes its links.
 5. Log out and sign in with **Microsoft**. Check that your links are there.
 6. To stop the GitHub account: open **Settings** and press **Remove** at GitHub. From then on only Microsoft opens your user. Without this step, both accounts work.
@@ -599,7 +599,7 @@ The token is valid for one year. Replace it in the app:
 2. Log in to Squirrel as an admin and open **Settings** (`https://<host>/settings.html`).
 3. Under **Claude**, paste the token and press **Save**.
 
-The web host restarts at once. The worker finishes its current job, restarts and uses the new token. The items in `blocked-auth` then run again. **Save** tests only the format of the token, so look at a new item to see that the token works.
+The web host restarts at once. The worker finishes its current job, restarts and uses the new token. The items in `blocked-auth` then run again. **Check** and **Save** test only the format of the token, so look at a new item to see that the token works.
 
 The saved token wins over `claude.env`, so `SQUIRREL_CLAUDE_TOKEN` on a re-run has no effect while a token is saved. Without a saved token, you can also write the token to `claude.env`: `pct exec <ctid> -- env SQUIRREL_CLAUDE_TOKEN=<token> bash /usr/local/lib/squirrel/squirrel-install.sh`.
 

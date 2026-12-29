@@ -75,7 +75,7 @@ export function createMockApi() {
     setup: null,
     // Contract v21 export. `exportServed: false`: a host without the routes. `exported`: null or { state, size, message, readyAt, then }.
     // A new export runs for `exportMs` and then becomes `exportOutcome`.
-    exportServed: true, exported: null, exportMs: 1500, exportOutcome: { state: 'ready', size: 12_300_000, message: null },
+    exportServed: true, exportFailure: 0, exported: null, exportMs: 1500, exportOutcome: { state: 'ready', size: 12_300_000, message: null },
     // /api/export and /setup/import drop the connection until this time, like a server that restarts.
     awayUntil: 0,
     // Contract v20 update. `update: null`: a host without the routes. Else the update shape. A POST runs for `updateMs`, then
@@ -111,6 +111,7 @@ export function createMockApi() {
   function exportApi(req, res, url, body) {
     if (!state.exportServed) return send(res, 404);
     if (!state.admin) return send(res, 403);
+    if (state.exportFailure) return send(res, state.exportFailure, { error: 'test-failure', message: 'Test failure.' });
     const none = () => send(res, 404, { error: 'no-export', message: 'There is no export.' });
     if (state.exported?.state === 'running' && Date.now() >= state.exported.readyAt) state.exported = { ...state.exportOutcome };
     if (url.pathname === '/api/export/file') {

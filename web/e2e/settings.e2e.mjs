@@ -358,6 +358,31 @@ test('Save sends only the changed names, waits for the restart and shows the new
 const anyway = (section) => `${form(section)}.querySelector('[data-anyway]')`;
 const offered = (section) => p.evaluate(`!${anyway(section)}.hidden`);
 
+const check = (section) => p.evaluate(`${form(section)}.querySelector('[data-check]').click()`);
+
+test('Check tests the values and stores nothing', async () => {
+  await openConfig();
+  await check('claude');
+  assert.equal(await result('claude'), 'Change a value first.');
+  assert.deepEqual(writes(), []);
+  for (const [section, field, words] of [
+    ['address', '#f-publicAddress', 'The format is right.'],
+    ['signin', '#f-github-clientSecret', 'GitHub works.'],
+    ['claude', '#f-claude-token', 'The Claude token has the right format. It is not tried.'],
+    ['media', '#f-speech-key', 'The format is right.'],
+  ]) {
+    mock.state.requests.length = 0;
+    await type(field, 'x');
+    await check(section);
+    await says(section, words);
+    assert.deepEqual(writes().map(([method, path]) => [method, path]), [['POST', '/api/settings/check']], section);
+  }
+  mock.state.checkStatus = 400;
+  await check('signin');
+  await says('signin', 'Test failure.');
+  assert.equal(await p.evaluate(`${form('signin')}.querySelector('[type="submit"]').disabled`), false);
+});
+
 test('Save checks first: a wrong value saves nothing', async () => {
   await openConfig();
   mock.state.checks = { github: 'wrong' };

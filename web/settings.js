@@ -1,5 +1,5 @@
 // Settings page: two lists of rows, one open at a time. Each row shows its state (lib/settings.js), and a row that needs
-// the user comes first. The stored settings (capture contract v15) are one form per part; Save checks, then waits for the restart.
+// the user comes first. The stored settings (capture contract v15) are one form per part; Check tests the values; Save checks, then waits for the restart.
 // Row "Version" (capture contract v20): the release that runs, and the update to a newer one, followed over the restart.
 // Row "People" (capture contract v14): requests on top, the list, add by GitHub name, role, block and
 // delete. After every change the list is read again, so it shows what the server has. Text is set with textContent (D21).
@@ -45,6 +45,7 @@ let loadSeq = 0; // only the newest read of the list is shown
 let settings = {}; // the last GET /api/settings
 let proxyChange = null; // its last trial of the nginx address
 let exportState = 'none';
+let exportRead = false;
 let exportRun = 0; // only the newest watch of the export goes on
 let updateRun = 0; // only the newest watch of the update goes on
 let admin = false;
@@ -160,7 +161,6 @@ async function start() {
   setUpRows();
   $('you').hidden = false;
   $('server').hidden = !admin;
-  $('signin-admin').hidden = !admin;
   openLinked();
   setUpOneDrive();
   me = `${principal.identityProvider}:${principal.userId}`;
@@ -322,6 +322,7 @@ function setUpSettings() {
       event.preventDefault();
       save(form);
     });
+    form.querySelector('[data-check]')?.addEventListener('click', () => check(form));
     const anyway = form.querySelector('[data-anyway]');
     anyway.addEventListener('click', () => save(form, true));
     form.addEventListener('input', () => { anyway.hidden = true; });
@@ -351,6 +352,8 @@ async function loadSettings(filled = forms()) {
   $('token-warning').hidden = !warning;
   renderCallbacks();
   for (const form of forms()) form.hidden = false;
+  $('signin-admin').hidden = !admin;
+  for (const line of document.querySelectorAll('[data-setup]')) line.hidden = false;
   showSettingsRows(true);
   setRow('claude', claudeState(settings['claude.token']));
   setRow('address', addressState(settings.publicAddress));
@@ -410,7 +413,7 @@ function busy(value, form) {
 }
 
 const CHECKED = { github: 'GitHub', microsoft: 'Microsoft', claude: 'Claude token' };
-const VERDICTS = { wrong: 'is wrong', 'wrong-accounts': 'does not accept this app with this choice of accounts: check the client id, and choose the same as \u201cSupported account types\u201d', unreachable: 'could not be checked: the provider did not answer' };
+const VERDICTS = { valid: 'works', wrong: 'is wrong', 'wrong-accounts': 'does not accept this app with this choice of accounts: check the client id, and choose the same as \u201cSupported account types\u201d', unreachable: 'could not be checked: the provider did not answer' };
 
 /** True when the save can go on. Else the form says why, and offers "Save anyway" when a service is out of reach. */
 async function checked(form, changes) {
@@ -425,6 +428,29 @@ async function checked(form, changes) {
   else if (result.status !== 200) out.textContent = settingFailure(result);
   else out.textContent = `${verdicts.map(([key, verdict]) => `${CHECKED[key] ?? key} ${VERDICTS[verdict] ?? verdict}.`).join(' ')} Nothing was saved.`;
   return false;
+}
+
+/** Tests the changed values and stores nothing. */
+async function check(form) {
+  const out = form.querySelector('[data-result]');
+  const changes = changesOf(form);
+  if (Object.keys(changes).length === 0) {
+    out.textContent = 'Change a value first.';
+    return;
+  }
+  busy(true, form);
+  out.textContent = 'Checking\u2026';
+  const result = await checkSettings(changes);
+  busy(false, form);
+  if (result.status !== 200) {
+    out.textContent = settingFailure(result);
+    return;
+  }
+  const lines = Object.entries(result.body?.checks ?? {}).map(([key, verdict]) => {
+    if (key === 'claude' && verdict === 'valid') return 'The Claude token has the right format. It is not tried.';
+    return `${CHECKED[key] ?? key} ${VERDICTS[verdict] ?? verdict}.`;
+  });
+  out.textContent = lines.join(' ') || 'The format is right.';
 }
 
 async function save(form, anyway = false) {
@@ -532,7 +558,8 @@ function showExport(state, { size, message } = {}) {
   const link = $('export-download');
   link.hidden = state !== 'ready';
   if (state === 'ready') link.textContent = `Download (${sizeText(size)})`;
-  if (state === before) return; // the same words again would be announced again
+  if (state === before && exportRead) return; // the same words again would be announced again
+  exportRead = true;
   $('export-result').textContent = {
     running: 'Making the file\u2026',
     ready: 'The file is ready. The server deletes it after the download, or after 1 hour.',
@@ -548,13 +575,19 @@ async function watchExport() {
     const { status, body } = await readExport();
     if (run !== exportRun) return;
     if (status === 401) return showAuthProblem($('banner'));
-    if (status === 200) showExport(body.state, body);
+    if (status === 200 && body?.state) showExport(body.state, body);
     else if (status === 404 && body?.error === 'no-export') showExport('none');
     else if (status === 403 || status === 404) return showRow('move', false); // a host without export (D47)
+    else if (!exportRead) exportFailed();
     if ((status === 200 || status === 404) && !['running', 'ready'].includes(exportState)) return;
     await new Promise((resolve) => { setTimeout(resolve, exportState === 'ready' ? 5000 : 1000); });
     if (run !== exportRun) return;
   }
+}
+
+function exportFailed() {
+  setRow('move', { text: 'Could not load', marked: true });
+  say('export-result', 'Could not load the state of the file. Squirrel asks again.');
 }
 
 function wrongPassword(problem) {
@@ -780,6 +813,8 @@ function addControls() {
     }
     if (!admin) return null;
     const line = el('p');
+    line.dataset.setup = '';
+    line.hidden = !settingsRead;
     const link = el('a', '', `Set up ${provider}`);
     link.href = `#f-${id === 'aad' ? 'microsoft' : id}-clientId`;
     line.append(link);

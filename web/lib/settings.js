@@ -260,10 +260,12 @@ export function claudeState(setting, now = new Date()) {
 }
 
 export function addressState(setting) {
+  if (!setting) return { text: '' };
+  if (!setting.value) return needs('Address missing');
   try {
     return { text: new URL(setting.value).host };
   } catch {
-    return { text: setting?.value ?? '' };
+    return { text: setting.value };
   }
 }
 
@@ -278,5 +280,5 @@ export function exportState(state) {
   if (state === 'running') return { text: 'Making the file' };
   if (state === 'ready') return needs('File is ready');
   if (state === 'failed') return needs('File not made');
-  return { text: '' };
+  return { text: 'No file' };
 }
