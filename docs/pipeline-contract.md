@@ -85,7 +85,7 @@ At the end of a run that reaches the `summarised` status (also a `fromStep: link
 3. the extracted `title` artifact, else
 4. `null`.
 
-Each title is trimmed and has at most 80 characters. A longer one is cut at the last white space before the limit (at the limit instead, never inside a character, only when the word that crosses the limit is itself longer than 80 characters, when there is no white space before the limit, or when nothing is left before that space), and spaces, dots, commas, `-` and open brackets at the end are removed. A title that is stored already stays until the next run sets it.
+Each title is trimmed and has at most 80 characters. A longer one is cut at the last white space before the limit (at the limit instead, never inside a character, only when the word that crosses the limit is itself longer than 80 characters, not counting the characters that are removed at the end, or when there is no white space before the limit), and spaces, dots, commas, `-` and open brackets at the end are removed. When nothing but such characters is left before that space and the next word is not longer than 80 characters, they are dropped and the title starts at that word, cut in the same way. A title that is stored already stays until the next run of the summary step.
 
 ## Run progress (D61)
 

@@ -45,7 +45,7 @@ public static partial class VaultNames
     {
         var name = Vti().Replace(OneLine(text), "-vti-");
         name = ReplaceForbidden(name).TrimStart(' ', '.', '~').TrimEnd(' ', '.');
-        name = ReplaceExtensionDot(TextCut.TrimEnd(TextCut.AtWord(name, MaxChars, MaxBytes)));
+        name = ReplaceExtensionDot(TextCut.TrimEnd(TextCut.AtWord(name, MaxChars, MaxBytes)).TrimStart(' ', '.', '~'));
         if (name.Length == 0)
         {
             return Untitled;

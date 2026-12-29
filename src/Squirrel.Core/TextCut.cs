@@ -18,21 +18,34 @@ public static class TextCut
             space--;
         }
 
-        var before = space >= 0 && (space == length || Fits(NextWord(text, space + 1), maxChars, maxBytes))
-            ? TrimEnd(text[..space])
-            : string.Empty;
-        return before.Length > 0 ? before : TrimEnd(text[..length]);
+        if (space >= 0)
+        {
+            var rest = text[(space + 1)..].TrimStart();
+            var fits = Fits(TrimEnd(NextWord(rest)), maxChars, maxBytes);
+            var before = space == length || fits ? TrimEnd(text[..space]) : string.Empty;
+            if (before.Length > 0)
+            {
+                return before;
+            }
+
+            if (fits)
+            {
+                return AtWord(rest, maxChars, maxBytes);
+            }
+        }
+
+        return TrimEnd(text[..length]);
     }
 
-    private static string NextWord(string text, int start)
+    private static string NextWord(string text)
     {
-        var end = start;
+        var end = 0;
         while (end < text.Length && !char.IsWhiteSpace(text[end]))
         {
             end++;
         }
 
-        return text[start..end];
+        return text[..end];
     }
 
     private static bool Fits(string word, int maxChars, int maxBytes) => Fit(word, maxChars, maxBytes) == word.Length;
