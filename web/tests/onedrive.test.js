@@ -79,6 +79,22 @@ test('a trouble, a dead worker or a second run keeps the bar where it was', () =
   assert.deepEqual([more.shown, more.total, more.since.at], [0.5, 200, 0]);
 });
 
+test('after the end the row follows the number of notes, and a trouble or waiting notes end it', () => {
+  const writing = followRun(null, answer(at(0, 318)), 0);
+  const end = followRun(writing, answer(null, { written: 318, lastSyncedAt: AT }), 2000);
+  const later = followRun(end, answer(null, { written: 319, lastSyncedAt: AT }), 32_000);
+  assert.deepEqual([later.kind, later.written], ['end', 319]);
+  assert.equal(followRun(end, answer(null, { written: 318, lastSyncedAt: AT, code: 'full' }), 32_000), null);
+  assert.equal(followRun(end, answer(null, { written: 318, waiting: 1, lastSyncedAt: AT }), 32_000), null);
+});
+
+test('a new count after a stop takes the new numbers and keeps the bar', () => {
+  const most = followRun(null, answer(at(316, 318), { lastSyncedAt: AT }), 0);
+  const stopped = followRun(most, answer(null, { waiting: 2, lastSyncedAt: AT }), 2000);
+  const anew = followRun(stopped, answer(at(0, 2), { lastSyncedAt: AT }), 4000);
+  assert.deepEqual([anew.done, anew.total, anew.since.done, anew.shown], [0, 2, 0, stopped.shown]);
+});
+
 test('a screen reader hears the start, each quarter and the end', () => {
   let run = null;
   const heard = new Set();

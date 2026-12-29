@@ -140,7 +140,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             }
             finally
             {
-                if (progressStored is not null && !resultStored)
+                if (!resultStored && (progressStored is not null || connection.Progress?.At is not null))
                 {
                     await job.Store.SaveProgressAsync(connection, progress! with { Current = null, At = null }, CancellationToken.None);
                 }

@@ -76,7 +76,8 @@ export function followRun(before, shape, now) {
   const last = before?.account === account ? before : null;
   const going = last && last.kind !== 'end' ? last : null;
   if (progress) {
-    const done = Math.max(progress.done, going?.done ?? 0);
+    const countsAnew = going?.kind === 'stopped' && progress.done < going.done;
+    const done = countsAnew ? progress.done : Math.max(progress.done, going?.done ?? 0);
     const total = Math.max(progress.total, done);
     const since = going?.kind === 'writing' ? going.since : { at: now, done: progress.done };
     return {
@@ -88,11 +89,18 @@ export function followRun(before, shape, now) {
       left: secondsLeft(since, done, total, now),
     };
   }
-  if (!going) return last;
+  if (!going) return last && afterEnd(last, shape);
   if (!trouble && !notes?.waiting && lastSyncedAt && lastSyncedAt !== going.synced) {
     return { kind: 'end', account, written: notes?.written ?? 0, most: going.most, folderUrl: folderUrl ?? null };
   }
   return { ...going, kind: 'stopped', current: null, left: null };
+}
+
+function afterEnd(end, { notes, trouble, folderUrl }) {
+  if (trouble || notes?.waiting > 0) return null;
+  const written = notes?.written ?? 0;
+  const address = folderUrl ?? null;
+  return written === end.written && address === end.folderUrl ? end : { ...end, written, folderUrl: address };
 }
 
 export function leftText(seconds) {
