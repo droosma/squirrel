@@ -114,6 +114,86 @@ public class BookThingsTests
         }
     }
 
+    [Theory]
+    [InlineData("The Acorn Handbook by Jane Birchwood", "The Acorn Handbook", "The Acorn Handbook")]
+    [InlineData("The Golden Compass by Philip Pullman", "The Golden Compass", "Northern Lights")]
+    [InlineData("Northern Lights by P. Pullman", "The Golden Compass", "Northern Lights")]
+    public async Task The_book_that_distil_named_with_its_author_is_the_same_entity(string distilled, string posted, string title)
+    {
+        var item = await SaveAsync("a");
+        await DistilledAsync("a", "book", distilled);
+        var author = title == "Northern Lights" ? "Philip Pullman" : "Jane Birchwood";
+        var http = title == "Northern Lights" ? new StubHttp(Catalogue.OpenLibrary) : Catalogue.Made([new("OL1W", title, [author])]);
+
+        var thing = await RunAsync(item, http, Recognised(posted, author));
+
+        var entity = await LinkedAsync("a");
+        Assert.Equal((distilled, thing.Url, EntityStatus.Confirmed), (entity.Name, entity.Url, entity.Status));
+        Assert.Equal(entity.Id, (await knowledge.UpsertEntityAsync(Me, "book", title, [], Ct)).Id);
+    }
+
+    [Theory]
+    [InlineData("https://openlibrary.org/works/OL1W")]
+    [InlineData("http://books.google.nl/books?id=abc&dq=Hyperion")]
+    [InlineData("https://play.google.com/store/books/details?id=abc")]
+    [InlineData("https://www.goodreads.com/search?q=Hyperion%20Dan%20Simmons")]
+    public async Task A_book_that_the_earlier_lookup_confirmed_gets_the_new_address(string old)
+    {
+        var earlier = await knowledge.UpsertEntityAsync(Me, "book", "Hyperion", [], Ct);
+        await knowledge.SetEntityCheckAsync(Me, earlier.Id, old, EntityStatus.Confirmed, Ct);
+
+        var thing = await RunAsync(await SaveAsync("a"), Catalogue.Made([new("OL1W", "Hyperion", ["Dan Simmons"])]),
+            Recognised("Hyperion", "Dan Simmons"));
+
+        var entity = await LinkedAsync("a");
+        Assert.Equal((earlier.Id, thing.Url), (entity.Id, entity.Url));
+    }
+
+    [Fact]
+    public async Task A_book_whose_ISBN_changes_between_two_runs_stays_one_entity()
+    {
+        await RunAsync(await SaveAsync("a"), Catalogue.Made([new("OL1W", "Hyperion", ["Dan Simmons"], "9780000000001")]),
+            Recognised("Hyperion", "Dan Simmons"));
+        await RunAsync(await SaveAsync("b"), Catalogue.Made([new("OL1W", "Hyperion", ["Dan Simmons"], "9780000000002")]),
+            Recognised("Hyperion", "Dan Simmons"));
+
+        var entity = await LinkedAsync("b");
+        Assert.Equal((entity.Id, "https://www.goodreads.com/book/isbn/9780000000002"), ((await LinkedAsync("a")).Id, entity.Url));
+        Assert.Equal("Hyperion", entity.Name);
+    }
+
+    [Fact]
+    public async Task Two_spellings_of_the_second_author_of_a_title_give_one_entity()
+    {
+        await RunAsync(await SaveAsync("a"), Catalogue.Made([new("OL1W", "Hyperion", ["Dan Simmons"], "9780000000001")]),
+            Recognised("Hyperion", "Dan Simmons"));
+        var other = Catalogue.Made([new("OL2W", "Hyperion", ["Henry Wadsworth Longfellow"], "9780000000002")]);
+        await RunAsync(await SaveAsync("b"), other, Recognised("Hyperion", "Henry Longfellow"));
+        await RunAsync(await SaveAsync("c"), other, Recognised("Hyperion", "H. W. Longfellow"));
+
+        var second = await LinkedAsync("b");
+        Assert.Equal("Hyperion (Henry Wadsworth Longfellow)", second.Name);
+        Assert.Equal(second.Id, (await LinkedAsync("c")).Id);
+    }
+
+    [Fact]
+    public async Task A_book_without_any_author_whose_title_another_book_has_gets_no_entity()
+    {
+        const string url = "https://www.goodreads.com/book/isbn/9780000000002";
+        var other = await knowledge.UpsertEntityAsync(Me, "book", "Hyperion", [], Ct);
+        await knowledge.SetEntityCheckAsync(Me, other.Id, "https://www.goodreads.com/book/isbn/9780000000001", EntityStatus.Confirmed, Ct);
+
+        var thing = await RunAsync(await SaveAsync("a"), Catalogue.Made([new("OL2W", "Hyperion", [], "9780000000002")]),
+            [
+                Recognised("Hyperion", ""),
+                () => QueueClaude.Structured(new { choices = new[] { new { id = 0, candidate = url, confidence = 0.95 } } }),
+            ]);
+
+        Assert.Equal((ToolStatus.Confirmed, url), (thing.Status, thing.Url));
+        Assert.Empty(await knowledge.NeighboursAsync(Me, KnowledgeModel.Item, "a", 1, Ct));
+        Assert.Equal("https://www.goodreads.com/book/isbn/9780000000001", (await knowledge.GetEntityAsync(Me, other.Id, Ct))!.Url);
+    }
+
     [Fact]
     public async Task A_concept_with_the_title_of_a_book_is_left_alone()
     {
@@ -165,7 +245,7 @@ public class BookThingsTests
         await RunAsync(item, new StubHttp(Catalogue.OpenLibrary), recognised);
         var down = await RunAsync(item, new StubHttp(_ => Catalogue.Json("{}", HttpStatusCode.ServiceUnavailable)), recognised);
 
-        Assert.Equal((ToolStatus.Confirmed, "Northern Lights"), (down.Status, down.EntityName));
+        Assert.Equal((ToolStatus.Confirmed, "Northern Lights", "Philip Pullman"), (down.Status, down.EntityName, down.EntityMaker));
         Assert.Equal("Northern Lights", (await LinkedAsync("a")).Name);
     }
 

@@ -26,7 +26,7 @@ internal static class Catalogue
     }
 
     /// <summary>Made answers: each search gives all these works; a work of <paramref name="missing"/> has no record.</summary>
-    public static StubHttp Made(MadeWork[] works, string? missing = null) => new(request =>
+    public static StubHttp Made(MadeWork[] works, string? missing = null, string? noEditions = null) => new(request =>
     {
         var url = Uri.UnescapeDataString(request.RequestUri!.PathAndQuery);
         if (url.StartsWith("/search.json?q=key:", StringComparison.Ordinal))
@@ -40,7 +40,7 @@ internal static class Catalogue
             return Json(JsonSerializer.Serialize(new { docs = works.Select(w => new { key = $"/works/{w.Id}", title = w.Title, author_name = w.Authors }) }));
         }
 
-        return url == $"/works/{missing}.json" ? Json("{}", HttpStatusCode.NotFound)
+        return url == $"/works/{missing}.json" || url.StartsWith($"/works/{noEditions}/editions.json", StringComparison.Ordinal) ? Json("{}", HttpStatusCode.NotFound)
             : Json(url.Contains("/editions.json", StringComparison.Ordinal) ? """{"entries":[]}""" : """{"description":"About it."}""");
     });
 
@@ -273,6 +273,19 @@ public class BookFinderTests
         Assert.Equal("9780000000001", result.Answers[0].Details!["isbn"]);
         Assert.DoesNotContain("About it.", result.Answers[0].Text);
         Assert.Contains("About it.", result.Answers[1].Text);
+        Assert.Equal("openlibrary.org answered 404.", result.Error);
+    }
+
+    [Fact]
+    public async Task A_work_without_a_list_of_editions_keeps_the_match_and_the_next_book_is_found()
+    {
+        MadeWork[] works = [new("OL1W", "Stale", ["Ann Writer"], "9789023400000", "dut"), new("OL2W", "Fresh", ["Ann Writer"])];
+
+        var result = await Catalogue.Finder(Catalogue.Made(works, noEditions: "OL1W"))
+            .CandidatesAsync([Catalogue.Book("Stale", "Ann Writer"), Catalogue.Book("Fresh", "Ann Writer")], Ct);
+
+        Assert.All(result.Answers, a => Assert.Equal((ToolStatus.Confirmed, false), (a.Status, a.Failed)));
+        Assert.Equal("9789023400000", result.Answers[0].Details!["isbn"]);
         Assert.Equal("openlibrary.org answered 404.", result.Error);
     }
 

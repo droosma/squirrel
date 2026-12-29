@@ -23,6 +23,8 @@ public sealed record PostThing(string Kind, string Name, string? Maker, string? 
 
     public string? EntityName { get; init; }
 
+    public string? EntityMaker { get; init; }
+
     public string? Text { get; init; }
 
     public string? Search { get; init; }
@@ -484,6 +486,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             Maker = thing.Maker ?? (confirmed ? maker : null),
             Entity = entity,
             EntityName = entityName,
+            EntityMaker = maker,
         };
     }
 
@@ -497,6 +500,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
                 Details = old.Details,
                 Entity = old.Entity,
                 EntityName = old.EntityName,
+                EntityMaker = old.EntityMaker,
                 Text = old.Text,
                 Maker = thing.Maker ?? old.Maker,
             }
@@ -585,43 +589,100 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             .ToList();
 
     /// <summary>
-    /// The entity of one book: of type <c>book</c>, by the name of the finder or by the name that the post (and so <c>distil</c>) writes,
-    /// never one with the confirmed address of another book. Two entities of the book are merged. Null when another book has the title and
-    /// no author tells them apart.
+    /// The entity of one book (docs/pipeline-contract.md "The entity of a book"): of type <c>book</c>, by title and author, never by the
+    /// address alone. A confirmed thing merges the entities of its book. Null when another book has the title and no author tells them apart.
     /// </summary>
     private async Task<KnowledgeEntity?> BookEntityAsync(KnowledgeOwner owner, PostThing thing, CancellationToken ct)
     {
-        bool Free(KnowledgeEntity e) => e.Type == BookEntity && (e.Status != EntityStatus.Confirmed || e.Url is null || e.Url == thing.Url);
+        var title = thing.EntityName ?? thing.Name;
+        var confirmed = thing.Status == ToolStatus.Confirmed;
+        string[] titles = confirmed && KnowledgeModel.Key(thing.Name) != KnowledgeModel.Key(title) ? [title, thing.Name] : [title];
+        var makers = new[] { thing.EntityMaker, thing.Maker }.OfType<string>().ToList();
 
-        var name = thing.EntityName ?? thing.Name;
-        var named = await NamedAsync(owner, name, ct);
-        var found = named.FirstOrDefault(Free);
-        if (found is null && named.Any(e => e.Type == BookEntity))
+        var found = new Dictionary<string, KnowledgeEntity>(StringComparer.Ordinal);
+        foreach (var prefix in titles.SelectMany(t => new[] { t, $"{t} by ", $"{t} (" }))
         {
-            if (thing.Maker is null)
+            foreach (var e in await knowledge.FindEntityCandidatesAsync(owner, prefix, 20, ct))
+            {
+                if (e.Type == BookEntity)
+                {
+                    found[e.Id] = e;
+                }
+            }
+        }
+
+        var same = new List<KnowledgeEntity>();
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in found.Values)
+        {
+            var keys = e.Aliases.Prepend(e.Name).Select(KnowledgeModel.Key).ToList();
+            var has = titles.Where(t => keys.Contains(KnowledgeModel.Key(t))).ToList();
+            var authors = titles.SelectMany(t => keys.Select(k => AuthorAfter(k, KnowledgeModel.Key(t)))).OfType<string>().ToList();
+            if (has.Count == 0 && authors.Count == 0)
+            {
+                continue;
+            }
+
+            if (IsSameBook(e, authors, makers, thing.Url))
+            {
+                same.Add(e);
+            }
+            else
+            {
+                taken.UnionWith(has);
+            }
+        }
+
+        var existing = same.OrderByDescending(e => KnowledgeModel.Key(e.Name) == KnowledgeModel.Key(title))
+            .ThenBy(e => e.Name, StringComparer.Ordinal).FirstOrDefault();
+        var maker = makers.FirstOrDefault();
+        var name = existing?.Name ?? title;
+        if (existing is null && taken.Contains(title))
+        {
+            if (maker is null)
             {
                 return null;
             }
 
-            name = $"{name} ({thing.Maker})";
-            found = (await NamedAsync(owner, name, ct)).FirstOrDefault(Free);
+            name = $"{title} ({maker})";
         }
 
-        var confirmed = thing.Status == ToolStatus.Confirmed;
-        var written = confirmed && KnowledgeModel.Key(thing.Name) != KnowledgeModel.Key(thing.EntityName ?? thing.Name)
-            ? await NamedAsync(owner, thing.Name, ct)
-            : null;
-        var other = written?.FirstOrDefault(e => Free(e) && e.Id != found?.Id);
-        if (found is not null && other is not null)
+        var aliases = new List<string>();
+        if (confirmed)
         {
-            await knowledge.MergeEntityAsync(owner, other.Id, found.Id, ct);
+            foreach (var other in same.Where(e => e.Id != existing?.Id))
+            {
+                await knowledge.MergeEntityAsync(owner, other.Id, existing!.Id, ct);
+            }
+
+            aliases.AddRange(titles.Where(t => !taken.Contains(t)));
+            if (maker is not null)
+            {
+                aliases.Add($"{title} by {maker}");
+            }
         }
 
-        // The name of the post becomes an alias only when no other book has it.
-        string[] alias = written is { Count: 0 } ? [thing.Name] : [];
-        var existing = found ?? other;
-        return await knowledge.UpsertEntityAsync(owner, BookEntity, existing?.Name ?? name,
-            found is null && other is not null ? [name] : alias, ct);
+        return await knowledge.UpsertEntityAsync(owner, BookEntity, name, aliases, ct);
+    }
+
+    private static string? AuthorAfter(string key, string title) =>
+        key.StartsWith($"{title} by ", StringComparison.Ordinal) ? key[(title.Length + 4)..]
+        : key.StartsWith($"{title} (", StringComparison.Ordinal) && key.EndsWith(')') ? key[(title.Length + 2)..^1]
+        : null;
+
+    private static bool IsSameBook(KnowledgeEntity entity, IReadOnlyList<string> authors, IReadOnlyList<string> makers, string? url)
+    {
+        if (entity.Url is not null && entity.Url == url)
+        {
+            return true;
+        }
+
+        if (authors.Count > 0 && makers.Count > 0)
+        {
+            return authors.Any(a => makers.Any(m => BookFinder.SameAuthor(m, a)));
+        }
+
+        return entity.Status != EntityStatus.Confirmed || entity.Url is null || BookFinder.IsReplaceable(entity.Url);
     }
 
     /// <summary>The things of the latest <c>things</c> result of the post, else those of its latest <c>repos</c> result.</summary>
