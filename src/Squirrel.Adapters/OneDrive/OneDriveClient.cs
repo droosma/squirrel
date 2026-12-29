@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -243,7 +244,9 @@ public sealed class OneDriveClient(
         Answer.Text(item, "id") is { } id && Answer.Text(item, "name") is { } name && Answer.Text(item, "eTag") is { } eTag
             ? new OneDriveItem(id, name, eTag,
                 item.TryGetProperty("parentReference", out var parent) ? Answer.Text(parent, "id") : null,
-                item.TryGetProperty("folder", out var folder) && folder.ValueKind == JsonValueKind.Object)
+                item.TryGetProperty("folder", out var folder) && folder.ValueKind == JsonValueKind.Object,
+                DateTimeOffset.TryParse(Answer.Text(item, "lastModifiedDateTime"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind,
+                    out var modified) ? modified : null)
             : throw Unreadable(step);
 
     private Task<Answer> Graph(

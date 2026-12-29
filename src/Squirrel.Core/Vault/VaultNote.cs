@@ -33,6 +33,16 @@ public sealed record VaultNote(string NodeType, string NodeId, string Folder, st
         return -1;
     }
 
+    public static (string? Kind, string? Id) Identity(ReadOnlySpan<byte> file)
+    {
+        var lines = Encoding.UTF8.GetString(file).Split('\n').Select(l => l.Trim(' ', '\t', '\r', '\uFEFF')).ToList();
+        var close = lines.Count > 0 && lines[0] == "---" ? lines.IndexOf("---", 1) : -1;
+        string? Property(string name) => lines.Take(Math.Max(close, 0)).FirstOrDefault(l => l.StartsWith(name + ":", StringComparison.Ordinal))
+            is { } line ? line[(name.Length + 1)..].Trim(' ', '\t', '"', '\'') : null;
+
+        return (Property("squirrel"), Property("squirrel_id"));
+    }
+
     public static bool UserWrote(ReadOnlySpan<byte> fromLine) =>
         Encoding.UTF8.GetString(fromLine).Split('\n').Skip(1).Select(l => l.Trim(' ', '\t', '\r')).Any(l => l.Length > 0 && l != "## My notes");
 

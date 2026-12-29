@@ -17,7 +17,7 @@ public sealed class FakeMicrosoft(TimeProvider? time = null) : HttpMessageHandle
 
     public sealed record Call(HttpMethod Method, Uri Address, string Body, string? Bearer, string? IfMatch, DateTimeOffset At);
 
-    public sealed record Entry(string Id, string Name, string ETag, byte[] Content, string ParentId, bool IsFolder);
+    public sealed record Entry(string Id, string Name, string ETag, byte[] Content, string ParentId, bool IsFolder, DateTimeOffset Modified = default);
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
     private readonly Dictionary<string, DateTimeOffset> accessTokens = [];
@@ -248,7 +248,7 @@ public sealed class FakeMicrosoft(TimeProvider? time = null) : HttpMessageHandle
             }
 
             var index = Entries.IndexOf(entry);
-            Entries[index] = entry with { Name = name, ETag = $"\"etag-{++numbers}\"" };
+            Entries[index] = entry with { Name = name, ETag = $"\"etag-{++numbers}\"", Modified = time.GetUtcNow() };
             return Item(HttpStatusCode.OK, Entries[index]);
         }
 
@@ -281,13 +281,13 @@ public sealed class FakeMicrosoft(TimeProvider? time = null) : HttpMessageHandle
 
     private static object Shape(Entry e) => e.IsFolder
         ? new { id = e.Id, name = e.Name, eTag = e.ETag, parentReference = new { id = e.ParentId }, folder = new { } }
-        : new { id = e.Id, name = e.Name, eTag = e.ETag, parentReference = new { id = e.ParentId } };
+        : new { id = e.Id, name = e.Name, eTag = e.ETag, parentReference = new { id = e.ParentId }, lastModifiedDateTime = e.Modified };
 
     private static HttpResponseMessage Item(HttpStatusCode status, Entry e) => Json(status, Shape(e));
 
     private Entry Add(string name, byte[] content, string parentId, bool folder)
     {
-        var entry = new Entry($"item!{++numbers}", name, $"\"etag-{numbers}\"", content, parentId, folder);
+        var entry = new Entry($"item!{++numbers}", name, $"\"etag-{numbers}\"", content, parentId, folder, time.GetUtcNow());
         Entries.Add(entry);
         return entry;
     }
@@ -295,7 +295,7 @@ public sealed class FakeMicrosoft(TimeProvider? time = null) : HttpMessageHandle
     private void Change(string id, byte[] content)
     {
         var index = Entries.FindIndex(e => e.Id == id);
-        Entries[index] = Entries[index] with { Content = content, ETag = $"\"etag-{++numbers}\"" };
+        Entries[index] = Entries[index] with { Content = content, ETag = $"\"etag-{++numbers}\"", Modified = time.GetUtcNow() };
     }
 
     private string Secret(string kind)
