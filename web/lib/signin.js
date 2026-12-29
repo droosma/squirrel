@@ -45,7 +45,7 @@ export function checkFailure(provider, verdict, field) {
 export const ADDRESS_HINT = 'When the provider said that the address does not match, look at step 1.';
 
 export function turnOffRefusal(provider) {
-  return `You can not turn off ${PROVIDER_NAMES[provider]}: then no admin could sign in. Add another login first.`;
+  return `You can not turn off ${PROVIDER_NAMES[provider]}: then no admin could sign in. Connect another login first.`;
 }
 
 /** The stored names that turning a provider off removes. */

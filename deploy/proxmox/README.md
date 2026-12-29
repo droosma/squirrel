@@ -564,12 +564,12 @@ You keep your user, so you keep your links, topics, learnings, access tokens, On
 
 An admin does step 1 once for the server:
 
-1. Register the Microsoft app (README.md, "Register the Microsoft (Entra) app"). Open Squirrel, sign in with **GitHub**, open **Settings** and, under **Sign-in**, press **Add** at Microsoft. Do the three steps and press **Continue to Microsoft** (README.md, "Set up a login provider"). The web host restarts and you sign in with your Microsoft account. Keep the GitHub app as it is. Then go to step 4.
+1. Register the Microsoft app (README.md, "Register the Microsoft (Entra) app"). Open Squirrel, sign in with **GitHub**, open **Settings** and, under **Sign-in**, press **Set up** at Microsoft. Do the three steps and press **Save and continue** (README.md, "Set up a login provider"). The web host restarts and you sign in with your Microsoft account. Keep the GitHub app as it is. Then go to step 4.
 
 Each user does the other steps:
 
 2. Sign in with **GitHub**, as before. Do not sign in with Microsoft first. When you did, log out.
-3. Open **Settings**. Under **Sign-in**, press **Add** at Microsoft and sign in with your Microsoft account. You have 10 minutes.
+3. Open **Settings**. Under **Sign-in**, press **Connect account** at Microsoft and sign in with your Microsoft account. You have 10 minutes.
 4. Read the result:
    - **Microsoft added**: go to step 5.
    - A question whether to bring the two together: that Microsoft account is a user of its own here. Press **Bring together** when its links must join yours. It cannot be undone. Two links of the same page both stay. That user is removed, and its OneDrive connection too: its notes stay in its OneDrive, and the links are written to yours. When you had no connection, connect again under **Obsidian**.
@@ -579,7 +579,7 @@ Each user does the other steps:
 
 ### Back to GitHub
 
-Do the same steps the other way around: sign in with Microsoft, press **Add** at GitHub under **Sign-in**, sign in with GitHub, and then **Remove** at Microsoft when you want. A login that you removed can be added again. The GitHub app must still be set up on the server.
+Do the same steps the other way around: sign in with Microsoft, press **Connect account** at GitHub under **Sign-in**, sign in with GitHub, and then **Remove** at Microsoft when you want. A login that you removed can be added again. The GitHub app must still be set up on the server.
 
 ### What an older release does
 

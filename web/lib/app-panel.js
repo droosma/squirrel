@@ -27,6 +27,7 @@ export function createAppPanel(provider, deps) {
   const id = `f-${key}`;
   let chosen = null; // the kind of accounts that the admin picked
   let target = null; // where the focus goes when the fields work again
+  let firstSetUp = false; // the first set-up of this app goes on to the provider
 
   const form = el('form', 'app-panel');
   form.id = `app-${provider}`;
@@ -141,7 +142,7 @@ export function createAppPanel(provider, deps) {
     accountsField.hidden = !exists && !chosen;
     if (!chosen) accounts.value = accountsFor({ clientId: clientId.input.value.trim(), settings, oneDriveClientId: deps.oneDriveClientId() });
     off.hidden = !exists;
-    submit.textContent = deps.hasLogin(provider) ? 'Save' : `Continue to ${name}`;
+    submit.textContent = firstSetUp ? 'Save and continue' : 'Save';
     const stored = settings[`${key}.clientSecret`];
     const kept = stored?.isSet ? 'Leave it empty to keep the saved one.' : '';
     secret.state.textContent = [SECRET_HINTS[provider], stored?.source === 'stored' ? `Saved: ${stateText(`${key}.clientSecret`, stored)}.` : '', kept].filter(Boolean).join(' ');
@@ -150,6 +151,7 @@ export function createAppPanel(provider, deps) {
   /** The values of the server in the fields; the secret is never one of them. */
   function fill() {
     chosen = null;
+    firstSetUp = !appExists(deps.settings(), provider) && !deps.hasLogin(provider);
     clearErrors();
     say('');
     anyway.hidden = true;
@@ -214,7 +216,8 @@ export function createAppPanel(provider, deps) {
       sync();
     }
     secret.input.value = '';
-    if (!deps.hasLogin(provider)) {
+    if (firstSetUp && !deps.hasLogin(provider)) {
+      if (!changed) await deps.reloadLogins();
       say('');
       return deps.addLogin(provider, { note });
     }

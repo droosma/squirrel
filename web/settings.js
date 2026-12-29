@@ -25,8 +25,8 @@ import {
 } from './lib/onedrive.js';
 import { squirrelArt } from './lib/squirrel.js';
 import {
-  acceptOffer, goOnText, keepAdding, keepWanted, leaveOffer, markUsed, mergeFailure, offerGoneText, offerText, PROVIDER_NAMES, readLogins,
-  readOffer, removeBlock, removeLogin, removeQuestion, returnText, startLogin, takeAdding, takeWanted,
+  acceptOffer, askAgainText, keepAdding, keepWanted, leaveOffer, markUsed, mergeFailure, offerGoneText, offerText, PROVIDER_NAMES, readLogins,
+  readOffer, removeBlock, removeLogin, removeQuestion, returnText, SIGNED_IN_AGAIN, startLogin, takeAdding, takeWanted,
 } from './lib/logins.js';
 import { createAppPanel } from './lib/app-panel.js';
 import { accountsNote, ADDRESS_HINT, appExists } from './lib/signin.js';
@@ -69,6 +69,9 @@ const settingsReady = new Promise((resolve) => { settingsDone = resolve; });
 const panels = new Map(); // provider -> its steps, made once so typed values stay
 const openPanels = new Set();
 const PROVIDER_ORDER = ['github', 'aad'];
+const again = $('login-again'); // moves to the row of the pressed button
+let asking = null; // { action, provider } while a new sign-in is asked for
+let noted = null; // the provider, or 'offer', where `rowStatus` stands
 
 const el = (tag, className, value) => {
   const node = document.createElement(tag);
@@ -76,6 +79,9 @@ const el = (tag, className, value) => {
   if (value !== undefined) node.textContent = value;
   return node;
 };
+const rowStatus = el('p', 'status');
+rowStatus.id = 'login-row-result';
+rowStatus.setAttribute('role', 'status');
 
 // The state of a row is the name a screen reader hears after the name of the row.
 const PROPER = /^(GitHub|Microsoft|OneDrive)/;
@@ -894,17 +900,30 @@ function changeButton(provider) {
   return button;
 }
 
-function addButton(provider, on) {
-  const add = el('button', '', 'Add');
-  add.type = 'button';
-  add.dataset.add = provider;
-  add.setAttribute('aria-label', `Add ${PROVIDER_NAMES[provider]}`);
-  if (!on) add.setAttribute('aria-expanded', 'false');
-  add.addEventListener('click', () => (on ? addLogin(provider, { button: add }) : openPanel(provider)));
-  return add;
+/** The one main button of a row. It steps back while another button is the next thing to press. */
+function mainButton(label, provider, next, onClick) {
+  const main = el('button', next ? 'secondary' : '', label);
+  main.type = 'button';
+  main.setAttribute('aria-label', `${label} at ${PROVIDER_NAMES[provider] ?? provider}`);
+  main.addEventListener('click', () => onClick(main));
+  return main;
 }
 
-/** One row per provider: the account, or Add. A user who is no admin sees only the providers that are on, and the own logins. */
+function connectButton(provider) {
+  const elsewhere = openPanels.has(provider) || asking?.provider === provider || !$('login-offer').hidden;
+  const connect = mainButton('Connect account', provider, elsewhere, (button) => addLogin(provider, { button }));
+  connect.dataset.add = provider;
+  return connect;
+}
+
+function setUpButton(provider) {
+  const setUp = mainButton('Set up', provider, false, () => openPanel(provider));
+  setUp.dataset.setup = provider;
+  setUp.setAttribute('aria-expanded', 'false');
+  return setUp;
+}
+
+/** One row per provider with one state. A user who is no admin sees only the providers that are on, and the own logins. */
 function providerRow(provider) {
   const login = logins.logins.find((l) => l.provider === provider);
   const on = logins.available.includes(provider);
@@ -920,17 +939,22 @@ function providerRow(provider) {
   if (login) {
     const facts = [login.name, login.current ? 'this session' : null].filter(Boolean);
     if (facts.length) who.append(el('p', 'meta', facts.join(' \u00b7 ')));
+  } else {
+    who.append(el('p', 'meta', on ? 'Ready. Your account is not connected yet.' : 'Not set up'));
   }
   const side = el('div', 'provider-side');
   if (!login) {
-    if (on) side.append(addButton(provider, true));
-    else if (open && !exists) side.append(el('span', 'meta', 'Set up once'));
-    else side.append(addButton(provider, false));
+    if (on) side.append(connectButton(provider));
+    else if (!open) side.append(setUpButton(provider));
   }
   if (exists) side.append(changeButton(provider));
   head.append(who, side);
   li.append(head);
+  const asked = asking?.provider === provider && asking.action !== 'merge' ? asking.action : null;
+  if (asked === 'add') li.append(again);
   if (login) removal(li, login, name);
+  if (asked === 'remove') li.append(again);
+  if (noted === provider) li.append(rowStatus);
   if (open) {
     panelOf(provider).sync();
     li.append(panels.get(provider).element);
@@ -949,6 +973,7 @@ function removal(li, login, provider) {
   const remove = el('button', 'secondary danger', 'Remove');
   remove.type = 'button';
   remove.setAttribute('aria-label', `Remove ${provider}`);
+  remove.dataset.remove = login.provider;
   remove.addEventListener('click', () => confirmRemove(login));
   actions.append(remove);
   li.append(actions);
@@ -958,11 +983,45 @@ function renderLogins() {
   const list = $('login-list');
   const focused = list.contains(document.activeElement) ? document.activeElement : null;
   const providers = [...PROVIDER_ORDER, ...logins.logins.map((l) => l.provider).filter((p) => !PROVIDER_ORDER.includes(p))];
+  const held = [again, rowStatus].find((node) => node.contains(document.activeElement)) && document.activeElement;
+  rowStatus.remove();
   list.replaceChildren(...providers.map(providerRow).filter(Boolean));
+  if (asking?.action === 'merge') $('login-offer').append(again);
+  else if (!list.contains(again)) list.before(again);
+  again.hidden = !asking || !again.closest('#login-offer, #login-list li');
+  if (noted === 'offer') $('login-offer').append(rowStatus);
   // The buttons are made again, for example when the settings arrive: the focus goes to the same one.
-  const again = focused?.isConnected ? focused : focused?.ariaLabel && list.querySelector(`[aria-label="${focused.ariaLabel}"]`);
-  again?.focus({ preventScroll: true });
-  setRow('logins', signInState(logins.logins));
+  const same = held || (focused?.isConnected ? focused : focused?.ariaLabel && list.querySelector(`[aria-label="${focused.ariaLabel}"]`));
+  same?.focus({ preventScroll: true });
+  setRow('logins', signInState(logins.logins, logins.available));
+}
+
+const inRow = (provider, selector) => $('login-list').querySelector(`li[data-provider="${provider}"] ${selector}`);
+
+/** Says something again where it already stands, so that a second press is not met with silence. */
+function emphasize(node) {
+  node.classList.remove('pressed-again');
+  void node.offsetWidth; // starts the animation anew
+  node.classList.add('pressed-again');
+}
+
+/** Says `words` at the pressed button: in the row of a provider, or in the offer. */
+function sayAt(place, words) {
+  noted = place;
+  renderLogins();
+  if (!rowStatus.isConnected) return say('logins-result', words);
+  rowStatus.textContent = words;
+  emphasize(rowStatus);
+  rowStatus.scrollIntoView({ block: 'nearest' });
+}
+
+/** A press starts anew. A request to sign in again stays when the same button asked for it. */
+function startPress(action, provider) {
+  noted = null;
+  rowStatus.textContent = '';
+  rowStatus.remove();
+  say('logins-result', '');
+  if (asking && (asking.action !== action || asking.provider !== provider)) dropAskAgain();
 }
 
 /** The browser came back from the provider without an answer, for example from an error page of the provider. */
@@ -971,7 +1030,7 @@ async function backHalfway({ provider }) {
   if (hasLogin(provider)) return;
   const name = PROVIDER_NAMES[provider] ?? provider;
   $('logins').open = true;
-  const words = `You are back without signing in with ${name}. Nothing was added.`;
+  const words = `You are back without signing in with ${name}. Nothing was connected.`;
   if (!manages()) {
     say('logins-result', words);
     return $('logins-heading').focus();
@@ -1046,28 +1105,43 @@ async function goOn() {
     history.replaceState({ offered: wanted.provider }, '', '?login=offer#logins');
     await showOffer();
     if ($('login-offer').hidden) return;
-    say('logins-result', goOnText(wanted));
+    sayAt('offer', SIGNED_IN_AGAIN);
     $('login-merge').focus();
     return;
   }
-  const button = wanted.action === 'add'
-    ? $('login-list').querySelector(`button[data-add="${wanted.provider}"]`)
-    : $('login-list').querySelector(`li[data-provider="${wanted.provider}"] button.danger`);
-  say('logins-result', button ? goOnText(wanted) : 'You are signed in again.');
-  (button ?? $('logins-heading')).focus();
+  const selector = wanted.action === 'add' ? 'button[data-add]' : 'button[data-remove]';
+  if (!inRow(wanted.provider, selector)) {
+    say('logins-result', 'You are signed in again.');
+    return $('logins-heading').focus();
+  }
+  sayAt(wanted.provider, SIGNED_IN_AGAIN);
+  inRow(wanted.provider, selector).focus({ preventScroll: true });
+  const show = () => $('login-list').querySelector(`li[data-provider="${wanted.provider}"]`)?.scrollIntoView({ block: 'nearest' });
+  show();
+  await settingsReady; // the settings add to the rows above
+  show();
 }
 
-/** The server refused a change of the logins: offers a new sign-in with each login of the user. */
+/** The server refused a change of the logins: offers a new sign-in with each login of the user, at the pressed button. */
 async function askAgain(action, provider) {
   const on = await getProviders();
-  const buttons = signInButtons(logins.logins.map((l) => l.provider).filter((p) => on.includes(p)), AGAIN_URL, true);
+  if (action === 'add' && !logins.available.includes(provider)) await loadLogins();
+  const own = logins.logins.map((l) => l.provider).filter((p) => on.includes(p));
+  const repeated = asking?.action === action && asking.provider === provider;
+  const buttons = signInButtons(own, AGAIN_URL, true);
   buttons.addEventListener('click', (event) => {
     if (event.target.closest('a')) keepWanted({ user: me, action, provider });
   });
   $('login-again-buttons').replaceChildren(buttons);
-  say('logins-result', '');
-  $('login-again').hidden = false;
-  $('login-again').focus();
+  $('login-again-text').textContent = askAgainText(action, own);
+  asking = { action, provider };
+  if (action === 'add') openPanels.delete(provider); // a set-up goes on with Connect account
+  again.classList.remove('pressed-again');
+  again.blur(); // so that a screen reader reads it again
+  renderLogins();
+  if (repeated) emphasize(again);
+  again.focus({ preventScroll: true });
+  again.scrollIntoView({ block: 'nearest' });
 }
 
 /** A reload must not say it again. */
@@ -1093,6 +1167,7 @@ async function showOffer() {
   $('login-offer-text').textContent = offerText(response.body);
   $('login-offer').dataset.provider = response.body.provider;
   $('login-offer').hidden = false;
+  renderLogins();
   $('login-offer').focus();
 }
 
@@ -1103,6 +1178,9 @@ function offerBusy(value) {
 
 function endOffer(words) {
   $('login-offer').hidden = true;
+  noted = null;
+  dropAskAgain();
+  renderLogins();
   forgetReturn();
   say('logins-result', words);
   $('logins-heading').focus();
@@ -1119,39 +1197,45 @@ async function offerGone(provider) {
 }
 
 function dropAskAgain() {
-  $('login-again').hidden = true;
+  if (!asking) return;
+  asking = null;
+  again.hidden = true;
+  if (logins) renderLogins();
 }
 
 async function merge() {
-  dropAskAgain();
+  const { provider } = $('login-offer').dataset;
+  startPress('merge', provider);
   offerBusy(true);
-  say('logins-result', 'Bringing together\u2026');
+  sayAt('offer', 'Bringing together\u2026');
   const response = await acceptOffer();
   offerBusy(false);
-  if (response.body?.error === 'sign-in-again') return askAgain('merge', $('login-offer').dataset.provider);
+  if (response.body?.error === 'sign-in-again') {
+    startPress('merge', provider);
+    return askAgain('merge', provider);
+  }
+  dropAskAgain();
   if (response.status !== 200) {
-    if (response.body?.error === 'no-offer') return offerGone($('login-offer').dataset.provider);
+    if (response.body?.error === 'no-offer') return offerGone(provider);
     if (response.body?.error === 'not-allowed') return endOffer(mergeFailure(response));
-    say('logins-result', mergeFailure(response));
+    sayAt('offer', mergeFailure(response));
     $('login-merge').focus();
     return;
   }
-  const provider = $('login-offer').dataset.provider;
   await loadLogins();
   const added = logins.logins.find((l) => l.provider === provider);
   if (added) markUsed(added);
-  renderLogins();
   const { items } = response.body ?? {};
   endOffer(`Brought together. ${items} ${items === 1 ? 'link' : 'links'} came to yours. You can sign in with both.`);
 }
 
 async function leave() {
-  dropAskAgain();
+  startPress('leave');
   offerBusy(true);
   const response = await leaveOffer();
   if (response.status !== 204 && response.body?.error !== 'no-offer') {
     offerBusy(false);
-    say('logins-result', failureText(response));
+    sayAt('offer', failureText(response));
     $('login-leave').focus();
     return;
   }
@@ -1165,9 +1249,8 @@ async function leave() {
 
 /** Goes to the provider to add its account. `note` is said again after the return. */
 async function addLogin(provider, { button, note = '', flipped = false } = {}) {
-  dropAskAgain();
+  startPress('add', provider);
   if (button) button.disabled = true;
-  say('logins-result', '');
   const response = await startLogin(provider);
   if (response.status === 200 && response.body?.url) {
     keepAdding({ user: me, provider, flipped, note });
@@ -1176,12 +1259,13 @@ async function addLogin(provider, { button, note = '', flipped = false } = {}) {
   if (button) button.disabled = false;
   if (response.body?.error === 'sign-in-again') {
     await askAgain('add', provider);
-    say('logins-result', note);
+    if (note) sayAt(provider, note);
     return;
   }
-  say('logins-result', failureText(response));
+  dropAskAgain();
   if (response.body?.error === 'has-provider') await loadLogins();
-  $('logins-heading').focus();
+  sayAt(provider, failureText(response));
+  (inRow(provider, 'button[data-add]') ?? inRow(provider, 'button[data-remove]') ?? $('logins-heading')).focus({ preventScroll: true });
 }
 
 function confirmRemove(login) {
@@ -1194,14 +1278,14 @@ function confirmRemove(login) {
 }
 
 async function remove(login) {
-  dropAskAgain();
-  say('logins-result', '');
+  startPress('remove', login.provider);
   const response = await removeLogin(login.provider);
   if (response.body?.error === 'sign-in-again') return askAgain('remove', login.provider);
+  dropAskAgain();
   if (response.status !== 204) {
     if (response.status) await loadLogins(); // offline, what the page shows stays
-    say('logins-result', failureText(response));
-    $('logins-heading').focus();
+    sayAt(login.provider, failureText(response));
+    (inRow(login.provider, 'button[data-remove]') ?? $('logins-heading')).focus({ preventScroll: true });
     return;
   }
   if (login.current) { // this session has no access now: sign out, to the page with the sign-in buttons

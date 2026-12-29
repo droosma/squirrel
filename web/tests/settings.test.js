@@ -168,6 +168,7 @@ test('each row says its state, and marks what needs the user', () => {
   for (const [actual, expected] of [
     [signInState([{ provider: 'github' }]), { text: 'GitHub' }],
     [signInState([{ provider: 'aad' }, { provider: 'github' }]), { text: 'GitHub and Microsoft' }],
+    [signInState([{ provider: 'github' }], ['aad']), { text: 'GitHub. Microsoft: not connected yet' }],
     [obsidianState({ state: 'not-connected' }), { text: 'Not connected' }],
     [obsidianState({ state: 'not-available' }), { text: 'Not available' }],
     [obsidianState({ state: 'signing-in' }), { text: 'Waiting for Microsoft' }],

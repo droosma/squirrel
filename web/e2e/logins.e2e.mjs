@@ -90,21 +90,21 @@ const signIn = async (provider) => {
 test('after a refusal the user signs in again and adds the login, by keyboard', async () => {
   mock.state.staleSignIn = true;
   await open();
-  await enter('Add Microsoft');
+  await enter('Connect account at Microsoft');
   await shows(`document.getElementById('login-again').checkVisibility()`, 'sign in again');
-  assert.equal(await text('login-again-text'), 'To change how you sign in, first sign in again.');
+  assert.equal(await text('login-again-text'), 'First sign in with GitHub again. That keeps your account safe. After that, choose Connect account.');
   assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#login-again a')].map((a) => a.textContent)`), ['Sign in with GitHub']);
   assert.equal(mock.state.loginTicket, null);
 
   await signIn('github');
-  await says('logins-result', 'You are signed in again. Choose Add Microsoft to go on.');
-  assert.equal(await p.evaluate(`document.activeElement.getAttribute('aria-label')`), 'Add Microsoft');
+  await says('login-row-result', 'You are signed in again. One step left.');
+  assert.equal(await p.evaluate(`document.activeElement.getAttribute('aria-label')`), 'Connect account at Microsoft');
   assert.equal(await p.evaluate(`location.search + location.hash`), '#logins');
   assert.equal(await visible('login-again'), false);
   assert.deepEqual(calls(), ['POST /aad'], 'nothing happens by itself');
 
   await p.press('Enter');
-  await says('logins-result', 'Microsoft added. You can sign in with both.');
+  await says('logins-result', 'Microsoft connected. You can sign in with both.');
   assert.deepEqual(await rows(), ['GitHub', 'Microsoft']);
 });
 
@@ -116,7 +116,7 @@ test('after a new sign-in the user goes on with a removal or a merge; nothing ha
   await enter('Remove Microsoft');
   await answer('remove');
   await signIn('github');
-  await says('logins-result', 'Choose Remove Microsoft to go on.');
+  await says('login-row-result', 'You are signed in again. One step left.');
   assert.equal(await p.evaluate(`document.activeElement.getAttribute('aria-label')`), 'Remove Microsoft');
   assert.deepEqual(await rows(), ['GitHub (off)', 'Microsoft']);
 
@@ -127,7 +127,7 @@ test('after a new sign-in the user goes on with a removal or a merge; nothing ha
   await offerShows();
   await enter('Bring together');
   await signIn('github');
-  await says('logins-result', 'Choose Bring together to go on.');
+  await says('login-row-result', 'You are signed in again. One step left.');
   assert.equal(await focused(), 'login-merge');
   assert.equal(mock.state.logins.length, 1);
   await p.press('Enter');
@@ -161,7 +161,7 @@ test('a sign-in of another user goes on with nothing', async () => {
   mock.state.staleSignIn = true;
   mock.state.nextUserId = '2';
   await open();
-  await enter('Add Microsoft');
+  await enter('Connect account at Microsoft');
   await signIn('github');
   await shows(`location.search === '' && document.querySelector('#login-list li') !== null`, 'normal page');
   assert.equal(await text('logins-result'), '');
@@ -180,7 +180,7 @@ test('a user moves from GitHub to Microsoft with links in both, by keyboard', as
   assert.deepEqual(await rows(), ['GitHub (off)']);
 
   // Back from Microsoft, the server holds the offer. A new POST forgets an older one, so the test sets it on the return.
-  await enter('Add Microsoft');
+  await enter('Connect account at Microsoft');
   await says('logins-result', 'The offer has ended.');
   mock.state.loginOffer = offer({ items: 1, sameAddress: 1 });
   await open('?login=offer');
@@ -217,8 +217,8 @@ test('a user moves from GitHub to Microsoft with links in both, by keyboard', as
 
 test('after adding a login it says so, and the login of this session can be removed, which signs out', async () => {
   await open();
-  await enter('Add Microsoft');
-  await says('logins-result', 'Microsoft added. You can sign in with both.');
+  await enter('Connect account at Microsoft');
+  await says('logins-result', 'Microsoft connected. You can sign in with both.');
   assert.equal(await focused(), 'logins-heading');
   assert.deepEqual(await rows(), ['GitHub', 'Microsoft']);
   assert.equal(await p.evaluate(`location.search + location.hash`), '#logins');
@@ -252,12 +252,12 @@ test('the last login has no Remove; a login that never signed in here does not f
 test('a provider without an app: an admin gets the steps behind Add, another user nothing', async () => {
   mock.state.providers = ['github'];
   await open();
-  assert.equal(await p.evaluate(`document.querySelector('[aria-label="Add Microsoft"]')`), null);
+  assert.equal(await p.evaluate(`document.querySelector('#logins [data-add="aad"], #logins [data-setup="aad"]')`), null);
 
   mock.state.admin = true;
   await open();
-  await shows(`document.querySelector('[aria-label="Add Microsoft"]') !== null`, 'Add');
-  await enter('Add Microsoft');
+  await shows(`document.querySelector('[aria-label="Set up at Microsoft"]') !== null`, 'Set up');
+  await enter('Set up at Microsoft');
   await shows(`document.getElementById('f-microsoft-clientId') !== null`, 'the steps');
 });
 
@@ -284,7 +284,7 @@ test('the API fails in the middle of a merge: nothing was changed, and Leave it 
   await open('?login=offer');
   await shows(`document.getElementById('login-offer').checkVisibility()`, 'offer');
   await enter('Bring together');
-  await says('logins-result', 'Bringing together failed. Nothing was changed.');
+  await says('login-row-result', 'Bringing together failed. Nothing was changed.');
   assert.equal(await visible('login-offer'), true);
   assert.equal(await focused(), 'login-merge');
   assert.deepEqual(await rows(), ['GitHub (off)']);
@@ -317,7 +317,7 @@ test('after a lost merge answer, a reload and a second try both say that the acc
     await offerShows();
     await loseMergeAnswer();
     await enter('Bring together');
-    await says('logins-result', 'The server did not answer.');
+    await says('login-row-result', 'The server did not answer.');
     await next();
     await says('logins-result', 'Your accounts are together. You can sign in with both.');
     assert.equal(await visible('login-offer'), false, again);
@@ -338,7 +338,7 @@ test('after a lost merge answer, Leave it says what happened and never that noth
     await offerShows();
     await loseMergeAnswer();
     await enter('Bring together');
-    await says('logins-result', 'The server did not answer.');
+    await says('login-row-result', 'The server did not answer.');
     await prepare();
     await enter('Leave it');
     await says('logins-result', words);
@@ -374,16 +374,16 @@ test('a refused add and remove say why', async () => {
   mock.state.offline = true;
   await enter('Remove Microsoft');
   await answer('remove');
-  await says('logins-result', 'You are offline.');
-  assert.equal(await focused(), 'logins-heading');
+  await says('login-row-result', 'You are offline.');
+  assert.equal(await p.evaluate(`document.activeElement.getAttribute('aria-label')`), 'Remove Microsoft');
   mock.state.offline = false;
 
   mock.state.logins.pop();
   await open();
   mock.state.providers = ['github'];
-  await enter('Add Microsoft');
-  await says('logins-result', 'This provider is not on.');
-  assert.equal(await focused(), 'logins-heading');
+  await enter('Connect account at Microsoft');
+  await says('login-row-result', 'This provider is not on.');
+  assert.equal(await p.evaluate(`document.activeElement.getAttribute('aria-label')`), 'Connect account at Microsoft');
 });
 
 test('a failed read, a failed Leave it and an offer that ended meanwhile say why', async () => {
@@ -392,7 +392,7 @@ test('a failed read, a failed Leave it and an offer that ended meanwhile say why
   await shows(`document.getElementById('login-offer').checkVisibility()`, 'offer');
   mock.state.loginsFail = 500;
   await enter('Leave it');
-  await says('logins-result', 'Test failure.');
+  await says('login-row-result', 'Test failure.');
   assert.equal(await visible('login-offer'), true);
   assert.equal(await focused(), 'login-leave');
   mock.state.loginsFail = 0;
@@ -413,8 +413,8 @@ test('a failed read, a failed Leave it and an offer that ended meanwhile say why
 test('a login of this provider that came meanwhile is shown', async () => {
   await open();
   mock.state.logins.push(login('aad', 'sample@example.com'));
-  await enter('Add Microsoft');
-  await says('logins-result', 'You have a login of this provider.');
+  await enter('Connect account at Microsoft');
+  await says('login-row-result', 'You have a login of this provider.');
   await shows(`document.querySelectorAll('#login-list li.login').length === 2`, 'read again');
 });
 
@@ -442,10 +442,126 @@ test('the page for an account without access tells how to add it, and a removed 
   assert.doesNotMatch(removed, /Ask for access/);
 });
 
+const rowOf = (provider) => `document.querySelector('#login-list li[data-provider="${provider}"]')`;
+const mainButtons = (provider) => p.evaluate(`[...${rowOf(provider)}.querySelectorAll('button:not(.secondary):not(.link)')].filter((b) => b.checkVisibility()).map((b) => b.textContent)`);
+const stateOf = (provider) => p.evaluate(`${rowOf(provider)}.querySelector('.provider-head p')?.textContent`);
+const inView = (selector) => p.evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; })()`);
+const phone = () => browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+const pressedAgain = (id) => p.evaluate(`document.getElementById('${id}').classList.contains('pressed-again')`);
+const labelled = () => p.evaluate(`document.activeElement.getAttribute('aria-label')`);
+
+test('each row has one state in words and at most one main button, for both providers', async () => {
+  for (const [own, other, ownName, otherName] of [['github', 'aad', 'GitHub', 'Microsoft'], ['aad', 'github', 'Microsoft', 'GitHub']]) {
+    const mine = login(own, 'sample-user', true);
+
+    Object.assign(mock.state, { admin: true, settings: {}, providers: [own], logins: [mine] });
+    await open();
+    await shows(`${rowOf(other)}?.querySelector('[data-setup]') !== null`, 'Set up');
+    assert.equal(await stateOf(other), 'Not set up');
+    assert.deepEqual(await mainButtons(other), ['Set up']);
+    await enter(`Set up at ${otherName}`);
+    await shows(`${rowOf(other)}.querySelector('form') !== null`, 'the steps');
+    assert.deepEqual(await mainButtons(other), ['Save and continue']);
+
+    Object.assign(mock.state, { admin: false, providers: [own, other] });
+    await open();
+    assert.equal(await stateOf(other), 'Ready. Your account is not connected yet.');
+    assert.deepEqual(await mainButtons(other), ['Connect account']);
+    assert.equal(await p.evaluate(`document.querySelector('#logins .change-app, #logins form')`), null, 'no admin');
+    assert.equal(await p.evaluate(`document.querySelector('#logins .row-state').textContent`), `${ownName}. ${otherName}: not connected yet`);
+
+    const key = other === 'aad' ? 'microsoft' : 'github';
+    const saved = { source: 'stored', isSet: true, value: 'sample-app' };
+    Object.assign(mock.state, { admin: true, settings: { [`${key}.clientId`]: saved, [`${key}.clientSecret`]: saved } });
+    await open();
+    await shows(`${rowOf(other)}.querySelector('.change-app') !== null`, 'Change app');
+    assert.equal(await p.evaluate(`${rowOf(other)}.querySelector('form')`), null, 'the steps are closed');
+    await enter(`Change app of ${otherName}`);
+    await shows(`${rowOf(other)}.querySelector('form') !== null`, 'the steps');
+    assert.deepEqual(await mainButtons(other), ['Save']);
+
+    mock.state.logins = [mine, login(other, 'sample@example.com')];
+    await open();
+    assert.equal(await stateOf(other), 'sample@example.com');
+    assert.equal(await stateOf(own), 'sample-user \u00b7 this session');
+    assert.deepEqual(await mainButtons(other), []);
+    assert.equal(await p.evaluate(`${rowOf(other)}.querySelector('[data-remove]') !== null`), true);
+  }
+});
+
+test('a session that is not fresh is answered inside the row of the pressed button, in view, and a second press says it again', async () => {
+  await phone();
+  const connect = 'Connect account at Microsoft';
+  const inMicrosoft = '#login-list li[data-provider="aad"] #login-again';
+  const asked = (selector, what) => shows(`document.querySelector('${selector}')?.checkVisibility() && document.activeElement.id === 'login-again'`, what);
+  mock.state.staleSignIn = true;
+  await open();
+  await enter(connect);
+  await asked(inMicrosoft, 'at the row');
+  assert.equal(await inView(inMicrosoft), true);
+  assert.equal(await pressedAgain('login-again'), false);
+  assert.deepEqual(await mainButtons('aad'), [], 'the sign-in is the next step');
+  await enter(connect);
+  await shows(`document.getElementById('login-again').classList.contains('pressed-again') && document.activeElement.id === 'login-again'`, 'again');
+  assert.equal(await inView(inMicrosoft), true);
+
+  mock.state.logins = [login('github', 'sample-user', true), login('aad', 'sample@example.com')];
+  await open();
+  await enter('Remove Microsoft');
+  await answer('remove');
+  await asked(inMicrosoft, 'at Remove');
+  assert.equal(await p.evaluate(`document.querySelector('#login-list [data-remove="aad"]').compareDocumentPosition(document.getElementById('login-again')) & Node.DOCUMENT_POSITION_FOLLOWING`), 4);
+  assert.match(await text('login-again-text'), /choose Remove\.$/);
+  assert.equal(await inView(inMicrosoft), true);
+
+  mock.state.logins = [login('github', 'sample-user', true)];
+  mock.state.loginOffer = offer();
+  await open('?login=offer');
+  await offerShows();
+  await enter('Bring together');
+  await asked('#login-offer #login-again', 'at Bring together');
+  assert.equal(await inView('#login-offer #login-again'), true);
+  assert.match(await text('login-again-text'), /choose Bring together\.$/);
+});
+
+test('after the new sign-in the row is in view, Connect account has the focus, and one press goes to the provider', async () => {
+  await phone();
+  mock.state.staleSignIn = true;
+  await open();
+  await enter('Connect account at Microsoft');
+  await signIn('github');
+  await says('login-row-result', 'You are signed in again. One step left.');
+  assert.equal(await labelled(), 'Connect account at Microsoft');
+  assert.equal(await inView('#login-list li[data-provider="aad"]'), true);
+  await p.press('Enter');
+  await says('logins-result', 'Microsoft connected.');
+  assert.deepEqual(calls(), ['POST /aad', 'POST /aad']);
+});
+
+test('each press that is refused for another reason says so in the row, also the second time', async () => {
+  await open();
+  mock.state.offline = true;
+  for (let i = 0; i < 2; i += 1) {
+    await enter('Connect account at Microsoft');
+    await shows(`document.querySelector('#login-list li[data-provider="aad"] #login-row-result')?.textContent.includes('You are offline.')`, 'in the row');
+    assert.equal(await pressedAgain('login-row-result'), true);
+    assert.equal(await labelled(), 'Connect account at Microsoft');
+  }
+});
+
 test('proof shots of each state at 390 px and 1280 px, by day and by night; nothing scrolls sideways at 320 px', async () => {
   const both = () => [login('github', 'sample-user', true), login('aad', 'sample@example.com')];
   const states = [
     ['one', async () => open()],
+    ['setup', async () => { mock.state.admin = true; mock.state.providers = ['github']; await open(); await shows(`document.querySelector('[data-setup="aad"]') !== null`, 'Set up'); }],
+    ['ask', async () => { mock.state.staleSignIn = true; await open(); await enter('Connect account at Microsoft'); await shows(`document.getElementById('login-again').checkVisibility()`, 'sign in again'); }],
+    ['return', async () => {
+      mock.state.staleSignIn = true;
+      await open();
+      await enter('Connect account at Microsoft');
+      await signIn('github');
+      await says('login-row-result', 'One step left.');
+    }],
     ['again', async () => {
       mock.state.logins = both();
       mock.state.staleSignIn = true;
@@ -468,7 +584,7 @@ test('proof shots of each state at 390 px and 1280 px, by day and by night; noth
       for (const day of ['light', 'dark']) {
         mock.state.logins = [login('github', 'sample-user', true)];
         mock.state.loginOffer = null;
-        mock.state.staleSignIn = false;
+        Object.assign(mock.state, { staleSignIn: false, admin: false, providers: ['github', 'aad'] });
         await width(w);
         await scheme(day);
         await show();

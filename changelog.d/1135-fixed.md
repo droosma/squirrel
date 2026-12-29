@@ -1,0 +1,1 @@
+- Sign-in in Settings now says how far you are with an account, and shows at the button what is left to do. (#1135)
