@@ -94,8 +94,8 @@ Init == /\ conn = CHOOSE a \in Accounts : TRUE
         /\ wrong = {}
 
 \* rule: "A note is due when its part above the line differs from that of its last confirmed write, when it has a
-\* pending write, or when it is there and its file has to be renamed, in each state", "a note that is not there and has
-\* no present format version is due too", "a note with a delete that waits is due too" and "a stored note whose node is
+\* pending write, or when it is there and its file has to be renamed, in each state", "a note that is not there, whose node is there and that has
+\* no present format version, is due too", "a note with a delete that waits is due too" and "a stored note whose node is
 \* gone is due too, until a run finds it `gone`, `yours` or not there."
 RenameWaits(row) == row.fileName # 0 /\ ~row.notThere /\ Fault # "renameNotDue"
 Differs(row) == IF Fault = "formatNotDue"
@@ -112,7 +112,7 @@ Due(row, there) ==
 GoneFormat(row) == IF Fault = "goneTakesFormat" THEN fmt ELSE row.format
 
 \* rule: "A `yours` note whose node goes is looked at once more" and "A run stores the present format version for each
-\* note that it looks at, also when its part did not change: at once for a note that is not due" and "A note that is not
+\* note that it looks at and whose node is there, also when its part did not change: at once for a note that is not due" and "A note that is not
 \* due and had another format version also gets the present content hash as its confirmed one."
 Settle(row, there) ==
     IF ~row.row \/ Due(row, there) \/ (row.notThere /\ ~there) THEN row
@@ -188,14 +188,19 @@ Adopt(a, row, k) == IF files[a][k].line /\ files[a][k].part = row.sending
                     THEN Confirmed(row, <<a, k>>, row.sending, "synced")
                     ELSE [row EXCEPT !.id = <<a, k>>, !.unseen = FALSE]
 InSquirrel(a) == {k \in Slots : files[a][k].live = "in" /\ ~files[a][k].other}
-Found(a, row) ==
+\* rule: "When a file that the run does not know has its stored name, the pending note takes the next number."
+Renumbered(a, row, mate) ==
+    IF InFolder(a, row.name) = {} \/ Fault = "keepsTakenName" THEN row
+    ELSE [row EXCEPT !.name = CHOOSE n \in Names : InFolder(a, n) = {} /\ ~(mate.row /\ mate.name = n)]
+Found(a, row, mate) ==
     IF ~Unfound(row) THEN row
     ELSE IF Fault = "pathOnly"
     THEN IF InFolder(a, row.name) = {} THEN row
          ELSE LET k == CHOOSE k \in InFolder(a, row.name) : TRUE
               IN IF files[a][k].line /\ files[a][k].part = row.sending THEN Adopt(a, row, k) ELSE NoRow
     ELSE IF InSquirrel(a) = {}
-    THEN IF Fault = "neverAgain" THEN [row EXCEPT !.written = row.sending, !.sending = None] ELSE row
+    THEN IF Fault = "neverAgain" THEN [row EXCEPT !.written = row.sending, !.sending = None]
+         ELSE Renumbered(a, row, mate)
     ELSE LET exact == {k \in InSquirrel(a) : files[a][k].line /\ files[a][k].part = row.sending}
          IN Adopt(a, row, CHOOSE k \in (IF exact = {} THEN InSquirrel(a) ELSE exact) : TRUE)
 
@@ -207,7 +212,7 @@ ReadNames(r) == /\ run[r].pc = "names"
                 /\ LET a == run[r].acc IN
                    IF ~Same(r) THEN End(r) /\ UNCHANGED <<rows, wrong>>
                    ELSE IF ~Due(Row(r), NodeThere(r)) THEN Go(r, "end") /\ UNCHANGED <<rows, lock, wrong>>
-                   ELSE LET new == Found(a, Named(r, a, Row(r)))
+                   ELSE LET new == Found(a, Named(r, a, Row(r)), rows[L(a)][3 - run[r].n])
                         IN Put(r, new) /\ Taking(a, Row(r), new) /\ Go(r, "note") /\ UNCHANGED lock
                 /\ UNCHANGED <<conn, since, node, files, used, late, fmt, theirs>>
 
