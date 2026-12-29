@@ -165,6 +165,19 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
         return row?.WithV2Defaults();
     }
 
+    public async Task<IReadOnlySet<string>> ExistingIdsAsync(OwnerScope scope, IReadOnlyCollection<string> ids, CancellationToken cancellationToken)
+    {
+        if (ids.Count == 0)
+        {
+            return new HashSet<string>();
+        }
+
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var wanted = ids.ToArray();
+        var existing = await db.Captures.Where(ScopeFilter(scope)).Where(c => wanted.Contains(c.Id)).Select(c => c.Id).ToListAsync(cancellationToken);
+        return existing.ToHashSet(StringComparer.Ordinal);
+    }
+
     public async Task<bool> DeleteAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
