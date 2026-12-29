@@ -11,6 +11,7 @@ test('only changed names are sent; an empty secret field sends nothing', () => {
   assert.deepEqual(changedSettings(settings, { publicAddress: 'https://a.example', 'claude.token': '', 'media.enabled': 'false' }), {});
   assert.deepEqual(changedSettings(settings, { publicAddress: 'https://b.example ', 'claude.token': ' sk-ant-x\n', 'media.enabled': 'true' }),
     { publicAddress: 'https://b.example', 'claude.token': 'sk-ant-x', 'media.enabled': true });
+  assert.deepEqual(changedSettings({ 'media.screen': server({ isSet: null }) }, { 'media.screen': 'false' }), { 'media.screen': false });
 });
 
 test('an emptied field removes a stored value only', () => {

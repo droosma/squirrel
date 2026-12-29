@@ -32,7 +32,7 @@ public sealed record PostThing(string Kind, string Name, string? Maker, string? 
 /// </summary>
 public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader> readers, IReadOnlyList<ThingKind> kinds,
     IReadOnlyList<IThingFinder> finders, IKnowledgeStore knowledge, IStepStore steps, IContentStore content, FallbackOwner instanceOwner,
-    ClaudeOptions options, TimeProvider time) : IHandler
+    ClaudeOptions options, TimeProvider time, PostMediaFolder? media = null) : IHandler
 {
     public const int MaxThings = 20;
 
@@ -65,13 +65,14 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
 
     public string Name => "Things";
 
-    public string Version => (Recognise.Version + Choose.Version + kinds.Sum(k => k.Version)).ToString(CultureInfo.InvariantCulture);
+    public string Version => (Recognise.Version + Choose.Version + ScreenReader.Prompt.Version + kinds.Sum(k => k.Version)).ToString(CultureInfo.InvariantCulture);
 
     public string Configuration =>
         $"model={options.Model}\nconfirm={ConfirmThreshold.ToString(CultureInfo.InvariantCulture)}\nguess={GuessThreshold.ToString(CultureInfo.InvariantCulture)}\n"
         + $"recognise={Recognise.SystemText(("kinds", KindsText()))}\nrecogniseSchema={Recognise.Schema}\nchoose={Choose.SystemText()}\nchooseSchema={Choose.Schema}"
+        + $"\nscreen={ScreenReader.Prompt.SystemText()}\nscreenSchema={ScreenReader.Prompt.Schema}"
         + string.Concat(kinds.Select(k => $"\nkind={k.Name}\nmax={k.Max}\nfinder={k.Finder}"))
-        + PromptFile.ModelOverrides(Recognise, Choose);
+        + PromptFile.ModelOverrides(Recognise, Choose, ScreenReader.Prompt);
 
     public IReadOnlyList<string> Inputs => [Artifacts.Text];
 
@@ -177,22 +178,75 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
 
     private async Task<List<PostBlock>> ReadAsync(CaptureItem item, Run run, CancellationToken ct)
     {
-        var source = new PostSource(item, _ => Task.FromResult<PostMedia?>(null));
-        var blocks = new List<PostBlock>();
-        foreach (var reader in readers.Where(r => r.CanRead(item)))
+        string? folder = null;
+        Task<PostMedia?>? download = null;
+        var source = new PostSource(item, token =>
         {
-            try
+            if (media is null)
             {
-                blocks.AddRange((await reader.ReadAsync(source, ct)).Where(b => !string.IsNullOrWhiteSpace(b.Text)));
+                return Task.FromResult<PostMedia?>(null);
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+
+            folder ??= media.Create();
+            return download ??= media.DownloadAsync(item, folder, token);
+        });
+        var blocks = new List<PostBlock>();
+        try
+        {
+            foreach (var reader in readers.Where(r => r.CanRead(item) && r.Source != PostSources.Screen))
             {
-                run.Readers.Add(new JsonObject { ["source"] = reader.Source, ["error"] = ex.Message });
-                run.Errors.Add($"{reader.Source}: {ex.Message}");
+                blocks.AddRange(await TryReadAsync(reader, source, run, ct) ?? []);
+            }
+
+            blocks.AddRange(await ScreenAsync(source, () => download is { IsCompletedSuccessfully: true, Result: not null }, run, ct));
+        }
+        finally
+        {
+            if (folder is not null)
+            {
+                PostMediaFolder.Delete(folder);
             }
         }
 
-        return blocks.OrderBy(b => SourceOrder(b.Source)).ToList();
+        return blocks.Where(b => !string.IsNullOrWhiteSpace(b.Text)).OrderBy(b => SourceOrder(b.Source)).ToList();
+    }
+
+    /// <summary>The blocks of the reader, or null when it failed: the other readers still run.</summary>
+    private static async Task<IReadOnlyList<PostBlock>?> TryReadAsync(IPostReader reader, PostSource source, Run run, CancellationToken ct)
+    {
+        try
+        {
+            return await reader.ReadAsync(source, ct);
+        }
+        catch (ReaderStoppedException ex)
+        {
+            throw new Stopped(StepOutcome.Stop(ex.Status, ex.Message));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            run.Readers.Add(new JsonObject { ["source"] = reader.Source, ["error"] = ex.Message });
+            run.Errors.Add($"{reader.Source}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private sealed record ScreenBlocks(int Version, IReadOnlyList<PostBlock> Blocks);
+
+    /// <summary>The stored blocks of <c>screen</c> when their prompt version is the current one, else a new call that is stored (docs/pipeline-contract.md "Readers").</summary>
+    private async Task<IReadOnlyList<PostBlock>> ScreenAsync(PostSource source, Func<bool> hasMedia, Run run, CancellationToken ct)
+    {
+        var stored = await content.ReadAsync(source.Item.Id, Artifacts.Screen, ct) is { } json
+            ? JsonSerializer.Deserialize<ScreenBlocks>(json, SquirrelJson.Options)
+            : null;
+        var version = ScreenReader.Prompt.Version;
+        if (stored?.Version == version || readers.FirstOrDefault(r => r.Source == PostSources.Screen && r.CanRead(source.Item)) is not { } reader
+            || await TryReadAsync(reader, source, run, ct) is not { } blocks || !hasMedia())
+        {
+            return stored?.Blocks ?? [];
+        }
+
+        await content.SaveAsync(source.Item.Id, Artifacts.Screen, JsonSerializer.Serialize(new ScreenBlocks(version, blocks), SquirrelJson.Options), ct);
+        return blocks;
     }
 
     private static int SourceOrder(string source) => PostSources.InOrder.ToList().IndexOf(source);

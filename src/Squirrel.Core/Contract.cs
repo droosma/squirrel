@@ -481,6 +481,7 @@ public static class Artifacts
     public const string Followed = "followed";
     public const string Comments = "comments";
     public const string Articles = "articles";
+    public const string Screen = "screen";
 }
 
 public static class ProcessingReason

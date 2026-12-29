@@ -86,6 +86,14 @@ public static class WorkerSetup
                 sp.GetRequiredService<InstagramCaptionExtract>(), sp.GetRequiredService<IYtDlpRunner>(), sp.GetRequiredService<PublicAddressProxy>(),
                 sp.GetRequiredService<IAudioConverter>(), sp.GetRequiredService<ITranscriber>(), media));
             services.AddSingleton<IHandler>(sp => sp.GetRequiredService<InstagramReelTranscript>());
+            if (media.Screen)
+            {
+                PostMediaFolder.CleanStale(media.TempRoot);
+                services.AddSingleton<IPostMediaDownload, YtDlpPostMedia>();
+                services.AddSingleton(sp => new PostMediaFolder(sp.GetRequiredService<IPostMediaDownload>(), media));
+                services.AddSingleton(sp => new ScreenReader(sp.GetRequiredService<IClaudeCli>(), new PictureFrames(media.FfmpegPath),
+                    new ScreenBudget(sp.GetRequiredService<TimeProvider>()), sp.GetRequiredService<ClaudeOptions>()));
+            }
         }
 
         services.AddSingleton(sp =>
@@ -131,7 +139,7 @@ public static class WorkerSetup
 
             services.AddSingleton<IHandler>(sp => CreateThings(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IGitHubClient>(), thingKinds,
                 sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IStepStore>(), sp.GetRequiredService<IContentStore>(), Owner(sp),
-                sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<TimeProvider>()));
+                sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<TimeProvider>(), sp.GetService<ScreenReader>(), sp.GetService<PostMediaFolder>()));
             services.AddSingleton<IHandler>(sp =>
             {
                 return CreateArticleFind(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<GenericHttpFetch>(),
@@ -213,9 +221,17 @@ public static class WorkerSetup
         new GitHubClient(CreateGitHubHttp(web), options, time);
 
     internal static ThingsStep CreateThings(IClaudeCli cli, IGitHubClient github, IReadOnlyList<ThingKind> kinds, IKnowledgeStore knowledge,
-        IStepStore steps, IContentStore content, FallbackOwner owner, ClaudeOptions claude, TimeProvider time) =>
-        new(cli, [new CaptionReader(content), new CommentsReader(content), new SpeechReader(content)], kinds, [new GitHubFinder(github)],
-            knowledge, steps, content, owner, claude, time);
+        IStepStore steps, IContentStore content, FallbackOwner owner, ClaudeOptions claude, TimeProvider time,
+        ScreenReader? screen = null, PostMediaFolder? media = null)
+    {
+        List<IPostReader> readers = [new CaptionReader(content), new CommentsReader(content), new SpeechReader(content)];
+        if (screen is not null)
+        {
+            readers.Add(screen);
+        }
+
+        return new(cli, readers, kinds, [new GitHubFinder(github)], knowledge, steps, content, owner, claude, time, media);
+    }
 
     internal static ArticleFind CreateArticleFind(IClaudeCli cli, GenericHttpFetch pages, Func<HttpMessageHandler> web, FetchOptions fetch, IContentStore content,
         ClaudeOptions claude, TimeProvider time, ILoggerFactory loggers) =>

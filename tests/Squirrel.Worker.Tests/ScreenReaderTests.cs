@@ -116,6 +116,21 @@ public sealed class ScreenReaderTests(ITestOutputHelper output) : IDisposable
         Assert.Empty(cli.Calls);
     }
 
+    [FfmpegFact]
+    public async Task A_file_that_is_no_video_or_photo_is_an_error_and_makes_no_call()
+    {
+        var cli = new PictureClaude(_ => throw new InvalidOperationException("no call"));
+        var broken = Path.Combine(folder.FullName, "media-1.mp4");
+        await File.WriteAllTextAsync(broken, "not a video");
+
+        var video = await Assert.ThrowsAsync<InvalidOperationException>(() => Reader(cli).ReadAsync(Source(new PostMedia(broken, [])), CancellationToken.None));
+        var photo = await Assert.ThrowsAsync<InvalidOperationException>(() => Reader(cli).ReadAsync(Source(new PostMedia(null, [broken])), CancellationToken.None));
+
+        Assert.StartsWith("ffmpeg gave no duration", video.Message);
+        Assert.StartsWith("ffmpeg failed", photo.Message);
+        Assert.Empty(cli.Calls);
+    }
+
     [Fact]
     public async Task Without_media_there_is_no_call()
     {
