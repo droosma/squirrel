@@ -133,7 +133,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
         var items = (InMemoryCaptureStore)host.Services.GetRequiredService<ICaptureStore>();
         var things = new ThingsStep(claude,
             [new CaptionReader(content), new SpeechReader(content), host.Services.GetRequiredService<ScreenReader>()],
-            [ThingKind.LoadAll([GitHubFinder.FinderName])[0]], [], new InMemoryKnowledgeStore(items), items, content,
+            [ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]).Single(k => k.Name == ThingKind.Tool)], [], new InMemoryKnowledgeStore(items), items, content,
             new KnowledgeOwner("github", "1"), new ClaudeOptions(), TimeProvider.System, host.Services.GetRequiredService<PostMediaFolder>());
         return (summary, await things.RunAsync(context, Ct));
     }
