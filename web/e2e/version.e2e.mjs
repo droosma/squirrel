@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { launch } from './browser.mjs';
 import { createMockApi } from './mock-api.mjs';
-import { popup, WAITING } from './restart-popup.mjs';
+import { popup } from './restart-popup.mjs';
 
 let mock;
 let base;
@@ -166,8 +166,10 @@ test('a failed update says that the old release still runs, with the line of the
   await openDialog();
   await confirm();
   await popup(p).says('Squirrel was not updated', 'Squirrel still runs 0.23.0. The backup failed: the disk is full. On the server, run: systemctl status');
+  assert.deepEqual(await p.evaluate(`[[...document.querySelectorAll('dialog.restart-dialog button')].filter((b) => b.checkVisibility()).map((b) => b.textContent), document.activeElement.textContent]`), [['Close'], 'Close']);
   await popup(p).press('Close');
   await popup(p).gone();
+  assert.equal(posts(), 1);
   await says('The update did not work. Squirrel still runs 0.23.0.');
   assert.equal(await p.evaluate(`document.getElementById('version-reason').textContent`), 'The backup failed: the disk is full.');
   assert.equal(await visible('update-now'), true);
@@ -241,6 +243,9 @@ test('after 5 minutes without an answer the page stops asking and says so', asyn
   await p.speedUp(100);
   await openDialog();
   await confirm();
+  await popup(p).says('Squirrel is not back', 'The server has not answered for 5 minutes.', { timeout: 60000 });
+  await popup(p).press('Try again');
+  await popup(p).says('Updating Squirrel');
   await popup(p).says('Squirrel is not back', 'The server has not answered for 5 minutes.', { timeout: 60000 });
   await popup(p).press('Close');
   await says('The server has not answered for 5 minutes. Load this page again later.');

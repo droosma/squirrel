@@ -502,7 +502,10 @@ async function save(form, anyway = false) {
     out.textContent = settingFailure(result);
     return;
   }
-  if (result.body?.proxyTrial) return watchProxy(changes.proxyAddress, proxyChange?.until, { popUp: true });
+  if (result.body?.proxyTrial) {
+    await watchProxy(changes.proxyAddress, proxyChange?.until, { popUp: true });
+    return refocus();
+  }
   for (const input of inputs(form)) if (SECRETS.has(input.dataset.setting)) input.value = '';
   // After a new public address this page's own address can stop working.
   const moved = changes.publicAddress ? ` If this page does not come back, open ${changes.publicAddress}.` : '';
@@ -543,7 +546,8 @@ function updateLost({ status, body }) {
   const run = `On the server, run: ${STATUS_COMMAND}.`;
   if (status === 0) return { text: `${NO_ANSWER} ${run}` };
   const { text, reason } = versionView(body);
-  return { title: 'Squirrel was not updated', text: [text, reason, run].filter(Boolean).join(' ') };
+  // The state stays 'failed' until a new update starts, so another wait would not help.
+  return { title: 'Squirrel was not updated', text: [text, reason, run].filter(Boolean).join(' '), retry: false };
 }
 
 async function watchUpdate(version) {

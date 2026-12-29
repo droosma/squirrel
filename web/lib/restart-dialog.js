@@ -22,7 +22,7 @@ function picture(state) {
     img.src = src;
     pictures.set(src, entry);
   }
-  return entry.ok ? entry.img : null;
+  return entry;
 }
 
 const loadPictures = () => STATES.forEach(picture);
@@ -46,7 +46,7 @@ export function keepFocus() {
 /**
  * Opens the pop-up, runs `wait` and returns its result when the pop-up is closed again.
  * `outcome(result)`: 'back', 'lost' (the pop-up says `lost(result)` and offers Try again, which runs `wait` once more,
- * and Close) or 'stop' (close at once: the caller says why). `leaves`: the page goes away next, so no "is back".
+ * and Close; with `retry: false` in it, only Close) or 'stop' (close at once: the caller says why). `leaves`: the page goes away next, so no "is back".
  */
 export async function whileRestarting(wait, {
   title = WAITING_TITLE, note = WAITING_NOTE, lost, outcome = (result) => (result ? 'back' : 'lost'), leaves = false,
@@ -78,9 +78,13 @@ export async function whileRestarting(wait, {
 
   let waiting = true;
   let done = false;
-  const show = (state, headline, line) => {
-    const img = picture(state);
-    art.replaceChildren(...(img ? [img] : []));
+  let shown;
+  const show = (state, headline, line, { again = true } = {}) => {
+    shown = state;
+    const { img, ok } = picture(state);
+    art.replaceChildren(...(ok ? [img] : []));
+    if (!ok) img.addEventListener('load', () => { if (shown === state) art.replaceChildren(img); }, { once: true });
+    retry.hidden = !again;
     heading.textContent = headline;
     text.textContent = line;
     actions.hidden = state !== 'stuck';
@@ -113,8 +117,8 @@ export async function whileRestarting(wait, {
       if (end !== 'lost') return result;
       waiting = false;
       const said = lost(result);
-      show('stuck', said.title ?? 'Squirrel is not back', said.text);
-      retry.focus();
+      show('stuck', said.title ?? 'Squirrel is not back', said.text, { again: said.retry });
+      (retry.hidden ? close : retry).focus();
       const again = await new Promise((resolve) => {
         retry.onclick = () => resolve(true);
         close.onclick = () => resolve(false);

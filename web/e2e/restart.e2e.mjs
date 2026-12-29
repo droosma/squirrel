@@ -77,7 +77,7 @@ beforeEach(async () => {
   await p.goto(`${base}/__mock/blank`).catch(() => {});
   Object.assign(mock.state, {
     admin: true, auth: true, loginsServed: true, requests: [], settings: SETTINGS(), settingsFailure: null, checks: null, checkStatus: 0,
-    restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0, artDown: false, proxyChange: null, proxyWrong: false, backfill: null,
+    restartDelayMs: 1200, restartMs: 2500, downFrom: 0, downUntil: 0, artDown: false, artDelayMs: 0, proxyChange: null, proxyWrong: false, backfill: null,
     update: null, updateMs: 1500, updateDelayMs: 0, updateAwayMs: 0, updateOutcome: { state: 'done', message: null }, updateEndsAt: 0, updateAwayFrom: 0, updateAwayUntil: 0, updateFailure: null,
     users: [{ provider: 'github', userId: '1', login: 'tester', name: null, role: 'admin', status: 'active', createdAt: '2026-12-01T10:00:00.000Z', isMe: true }],
   });
@@ -175,10 +175,12 @@ test('a new nginx address waits in the pop-up', async () => {
   await open();
   await p.evaluate(`document.getElementById('address').open = true; document.getElementById('f-proxyAddress').value = ''`);
   await p.type('#f-proxyAddress', '10.0.0.6');
-  await p.evaluate(`document.querySelector('[data-section="nginx"] [type="submit"]').click()`);
+  await p.evaluate(`document.querySelector('[data-section="nginx"] [type="submit"]').focus()`);
+  await p.press('Enter');
   await pop.says(WAITING, 'comes back within 10 minutes');
   await pop.gone({ timeout: 20000 });
   assert.equal(await p.evaluate(`document.querySelector('[data-section="nginx"] [data-result]').textContent`), '10.0.0.6 works.');
+  assert.equal(await p.evaluate(`document.activeElement === document.querySelector('[data-section="nginx"] [type="submit"]')`), true);
 });
 
 test('320 px: nothing scrolls sideways, waiting and not back', async () => {
@@ -249,11 +251,30 @@ test('an update: waiting, back and not back', async () => {
   await shot('update-waiting');
   await pop.says('Squirrel was not updated', 'Squirrel still runs 0.23.0. The new version did not start.', { timeout: 20000 });
   await shot('update-lost');
-  await pop.press('Try again');
-  await pop.says('Updating Squirrel');
-  Object.assign(mock.state.update, { state: 'done', current: '0.24.0', to: '0.24.0', available: false });
+  await pop.press('Close');
+  await pop.gone();
+});
+
+test('an update that ends well says that Squirrel is back', async () => {
+  Object.assign(mock.state, { update: update(), updateMs: 4000 });
+  await startTheUpdate();
   await pop.says('Squirrel is back', '', { timeout: 20000 });
   await shot('update-back');
+});
+
+test('a picture that loads after the pop-up opened shows in it', async () => {
+  await p.goto(`${base}/__mock/blank`);
+  await p.evaluate(`navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))).then(() => caches.delete('squirrel-art-1'))`);
+  await browser.send('Network.enable', {}, p.sessionId);
+  await browser.send('Network.clearBrowserCache', {}, p.sessionId);
+  Object.assign(mock.state, { artDelayMs: 3000, restartMs: 3_600_000 });
+  await p.evaluate(`location.assign('/settings.html#claude')`); // goto would wait for the pictures
+  await p.waitFor(`document.getElementById('f-claude-token-state')?.textContent.includes('9f3a')`, { what: 'settings' });
+  await saveToken();
+  await pop.says(WAITING);
+  assert.equal(await art(), null);
+  await p.waitFor(`${DIALOG}.querySelector('img')?.naturalWidth > 0`, { what: 'late picture' });
+  assert.deepEqual(await art(), ['/art/1/holding.webp', true]);
 });
 
 test('shots of a saved setting: waiting and back', async () => {

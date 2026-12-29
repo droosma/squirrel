@@ -380,10 +380,11 @@ async function restart(step) {
   busy(true, step);
   result(step).textContent = '';
   const late = `The restart is not done after 60 seconds. On the server, run: ${STATUS_COMMAND}.`;
-  const back = restartWait({ down: true });
   let applied;
+  let back;
   await whileRestarting(async () => {
     applied = applied ? { ...applied, ok: await back() } : await applySettings();
+    back ??= restartWait({ down: applied.down });
     return applied;
   }, {
     outcome: ({ ok, status }) => {
