@@ -324,7 +324,7 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
         progress.Left = options.BackfillPerDay > 0 ? found.Count : 0;
         var (_, _, room) = budget.Today();
 
-        var chosen = await ArticlesFirstAsync([.. found.Where(f => !skip.Contains(f.Item.Id)).Take(room)], cancellationToken);
+        var chosen = await ArticlesFirstAsync([.. found.Where(f => !skip.Contains(f.Item.Id) && !WaitsForScreen(f.Item, f.Step)).Take(room)], cancellationToken);
         foreach (var (item, step) in chosen)
         {
             var runs = (await steps.ListAsync(item.Id, cancellationToken)).Count(s => s.Step == step);
@@ -345,6 +345,12 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
 
     public bool ReadsScreen { get; init; }
 
+    /// <summary>False when the day limit of the reader <c>screen</c> leaves no place for the item.</summary>
+    public Func<string, bool> ScreenHasPlace { get; init; } = _ => true;
+
+    private bool WaitsForScreen(CaptureItem item, string step) =>
+        item.Status == CaptureStatus.NeedsExtractor && step == PipelineSteps.Extract && !ScreenHasPlace(item.Id);
+
     /// <summary>Newest first: each item that needs a step, with its first such step.</summary>
     private async Task<List<(CaptureItem Item, string Step)>> FindAsync(CancellationToken cancellationToken)
     {
@@ -364,7 +370,7 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
         {
             var page = await captures.ListAsync(query, cancellationToken);
             var wanted = new List<(CaptureItem Item, List<PlannedStep> Steps)>();
-            var unread = page.Items.Where(i => i.Status == CaptureStatus.NeedsExtractor && i.SourceType == SourceTypes.Instagram).ToList();
+            var unread = page.Items.Where(i => i.Status == CaptureStatus.NeedsExtractor && i.Summary is null && QueueLanes.MayBeReel(i.SourceType, i.Url)).ToList();
             var extracted = await steps.LatestStepsAsync(unread.Select(i => i.Id).ToList(), PipelineSteps.Extract, cancellationToken);
             foreach (var listed in unread)
             {

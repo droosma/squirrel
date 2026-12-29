@@ -52,7 +52,7 @@ public sealed class InstagramScreenText(IHandler inner, InstagramCaptionExtract 
             }
             catch (InvalidOperationException ex) when (ScreenReader.IsDayLimit(ex))
             {
-                return StepOutcome.Stop(StepStatus.BlockedQuota, $"screen: {ex.Message}");
+                return StepOutcome.Stop(StepStatus.BlockedQuota, $"screen: {ex.Message}") with { StepLimit = true };
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
@@ -73,7 +73,8 @@ public sealed class InstagramScreenText(IHandler inner, InstagramCaptionExtract 
         }
 
         var page = context.Page ?? throw new InvalidOperationException("The extract step needs a fetched page.");
-        var (account, written) = caption.Read(page);
+        var (account, description) = caption.Read(page);
+        var written = account is null ? "" : description;
         var header = $"Instagram {(InstagramReel.Url(page) is null ? "post" : "reel")}{(account is null ? "" : $" by {account}")}";
         var heading = CaptureValidator.Truncate(written.Length > 0 ? written : screen.Split('\n')[0].Split('|')[0].Trim(), MaxTitle);
         var title = account is null ? heading : $"{account}: {heading}";

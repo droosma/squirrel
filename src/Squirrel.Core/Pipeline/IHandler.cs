@@ -107,6 +107,9 @@ public sealed record FetchedPage(Uri FinalUrl, string ContentType, string Html);
 /// <summary>The result of one step. Status is a <see cref="StepStatus"/> value. Result goes into the step result.</summary>
 public sealed record StepOutcome(string Status, JsonObject? Result, string? Error)
 {
+    /// <summary>A <c>blocked-quota</c> from a limit of the step itself, not from Claude: the backfill does not wait for it.</summary>
+    public bool StepLimit { get; init; }
+
     public static StepOutcome Done(JsonObject result) => new(StepStatus.Done, result, null);
 
     /// <summary>A final outcome that stops the run: needs-extractor, blocked-auth or failed.</summary>

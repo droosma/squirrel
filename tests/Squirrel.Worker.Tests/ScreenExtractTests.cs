@@ -15,7 +15,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
     private const string PostUrl = "https://www.instagram.com/p/Abcde12345/";
     private const string ReelUrl = "https://www.instagram.com/reel/Abcde12345/";
     private const string NoCaption = """<html><head><meta property="og:title" content="ann on Instagram: &quot;&quot;"></head></html>""";
-    private const string LoginPage = "<html><head><title>Instagram</title></head></html>";
+    private const string LoginPage = """<html><head><title>Instagram</title><meta name="description" content="Welcome back to Instagram. Sign in to see photos."></head></html>""";
 
     private static readonly CancellationToken Ct = CancellationToken.None;
 
@@ -185,7 +185,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.Equal("3 tools", context.Title);
-        Assert.StartsWith("Instagram post\n\n", context.Text);
+        Assert.StartsWith("Instagram post\n\n\n\nOn the screen:\n", context.Text);
     }
 
     [Fact]
@@ -264,6 +264,15 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
         var outcome = await handler.RunAsync(Context(PostUrl, NoCaption), Ct);
 
         Assert.Equal(StepStatus.BlockedQuota, outcome.Status);
+        Assert.True(outcome.StepLimit);
+    }
+
+    [Fact]
+    public void The_extract_handler_of_the_worker_declares_the_screen_output()
+    {
+        using var host = Worker(new Download(_ => null), new Claude(Titles));
+
+        Assert.Contains(Artifacts.Screen, host.Services.GetServices<IHandler>().OfType<InstagramComments>().Single().Outputs);
     }
 
     [Theory]

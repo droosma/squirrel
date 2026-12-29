@@ -106,6 +106,7 @@ public class ScreenBackfillTests
         await AddAsync("tried", screen: false);
         await AddAsync("not-fetched", page: false);
         await AddAsync("web", url: "https://example.com/a");
+        await AddAsync("profile", url: "https://www.instagram.com/ann/");
 
         await job.RunAsync(Ct);
 
@@ -185,10 +186,53 @@ public class ScreenBackfillTests
         Assert.Empty(ran);
     }
 
+    [Fact]
+    public async Task A_post_that_still_has_its_summary_is_left_alone()
+    {
+        await AddAsync("old");
+        await store.UpdatePipelineAsync("old", i => i with { Summary = "old summary" }, Ct);
+        await store.SaveAsync("old", Artifacts.Text, "old text", Ct);
+        await store.AddAsync("old", new CaptureStep(PipelineSteps.Extract, "InstagramComments", "2", StepStatus.Done, "", "", null, null), Ct);
+
+        await job.RunAsync(Ct);
+
+        Assert.Empty(queue.Messages);
+    }
+
+    [Fact]
+    public async Task The_day_limit_of_the_reader_does_not_make_the_backfill_wait()
+    {
+        await AddAsync("thin");
+        failure = step => step == PipelineSteps.Extract ? StepOutcome.Stop(StepStatus.BlockedQuota, "screen: limit") with { StepLimit = true } : null;
+
+        await RunAsync();
+
+        Assert.Null(budget.Wait);
+        Assert.Empty(budget.Today().Queued);
+        Assert.Equal(CaptureStatus.NeedsExtractor, (await ItemAsync("thin")).Status);
+    }
+
     [Theory]
-    [InlineData("true", true)]
-    [InlineData("false", false)]
-    public async Task The_worker_queues_the_older_posts_only_when_it_reads_the_screen(string screen, bool queues)
+    [InlineData(ScreenBudget.PostsPerDay - 1, true)]
+    [InlineData(ScreenBudget.PostsPerDay, false)]
+    public async Task The_worker_queues_no_post_when_the_reader_has_no_place_today(int taken, bool queues)
+    {
+        using var host = Worker("true");
+        var services = host.Services;
+        for (var i = 0; i < taken; i++)
+        {
+            Assert.True(services.GetRequiredService<ScreenBudget>().TryTake($"other-{i}"));
+        }
+
+        await AddAsync(services.GetRequiredService<ICaptureStore>(), services.GetRequiredService<IContentStore>(), services.GetRequiredService<IStepStore>(), "thin");
+
+        await services.GetRequiredService<BackfillJob>().RunAsync(Ct);
+
+        Assert.Equal(queues, ((InMemoryProcessingQueue)services.GetRequiredService<IProcessingQueue>()).Messages.Count == 1);
+        Assert.True(await services.GetRequiredService<BackfillJob>().HasWorkAsync(Ct));
+    }
+
+    private static IHost Worker(string screen)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Store:Provider"] = "InMemory";
@@ -198,7 +242,15 @@ public class ScreenBackfillTests
         builder.Configuration["Media:Screen"] = screen;
         builder.Services.AddSquirrelStorage(builder.Configuration);
         builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
-        using var host = builder.Build();
+        return builder.Build();
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public async Task The_worker_queues_the_older_posts_only_when_it_reads_the_screen(string screen, bool queues)
+    {
+        using var host = Worker(screen);
         var services = host.Services;
         await AddAsync(services.GetRequiredService<ICaptureStore>(), services.GetRequiredService<IContentStore>(), services.GetRequiredService<IStepStore>(), "thin");
 
