@@ -34,7 +34,7 @@ public static class TryCommand
     public const string Usage = """
         usage: squirrel-try <step> (--item <id or address> | --items newest:<n> | --items topic:<name>)
                [--runs <n>] [--prompt <file>] [--against stored] [--owner <provider:userId>] [--json <file>] [--yes]
-        steps: summarise, distil, things, articles, learnings, and extracts.<name> for a kind with a prompt file
+        steps: summarise, distil, things, learnings, and extracts.<name> for a kind with a prompt file
            or: squirrel-try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes]
         """;
 
@@ -126,9 +126,9 @@ public static class TryCommand
                 throw new Refused($"That is above the limit of {MaxCalls} calls. Take fewer items or runs.");
             }
 
-            if (arguments.Step == PipelineSteps.Articles)
+            if (arguments.Step == PipelineSteps.Things)
             {
-                await output.WriteLineAsync("The step articles reads the pages of the sites again: it fetches from the web.");
+                await output.WriteLineAsync("The step things asks the sources of its finders again: it fetches from the web.");
             }
 
             if (!arguments.Yes && !await GoOnAsync(environment, ct))

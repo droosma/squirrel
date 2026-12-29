@@ -64,7 +64,8 @@ internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnow
     {
         var things = await steps.LatestStepsAsync([itemId], PipelineSteps.Things, cancellationToken);
         var repos = await steps.LatestStepsAsync([itemId], PipelineSteps.Repos, cancellationToken);
-        return StoredThing.Of(things.GetValueOrDefault(itemId), repos.GetValueOrDefault(itemId)).Select(t => t.Name).ToList();
+        return StoredThing.Of(things.GetValueOrDefault(itemId), repos.GetValueOrDefault(itemId))
+            .Where(t => kinds.FirstOrDefault(k => k.Name == t.Kind) is not { NameTag: false }).Select(t => t.Name).ToList();
     }
 
     /// <summary>
@@ -88,8 +89,9 @@ internal sealed class AutomaticTags(ICaptureStore items, IStepStore steps, IKnow
             return [];
         }
 
-        var tag = kinds.FirstOrDefault(k => k.Name == Text(entry, "kind"))?.Tag;
-        return new[] { tag, Text(entry, "name") ?? Text(entry, "tool") }.OfType<string>().ToList();
+        var kind = kinds.FirstOrDefault(k => k.Name == Text(entry, "kind"));
+        var name = kind is { NameTag: false } ? null : Text(entry, "name") ?? Text(entry, "tool");
+        return new[] { kind?.Tag, name }.OfType<string>().ToList();
     }
 
     internal static IEnumerable<JsonElement> Entries(JsonElement? result, string name) =>

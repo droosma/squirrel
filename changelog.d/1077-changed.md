@@ -1,0 +1,1 @@
+- The article that a reel or video presents is now one of its things, next to tools and books. It can also be recognised from the text on the screen. Older reels and videos get it through the backfill. (#1077)

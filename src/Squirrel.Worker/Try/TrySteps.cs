@@ -22,7 +22,7 @@ public sealed record TrySources(ICaptureStore Captures, IContentStore Content, I
 
 public sealed class TrySteps(TrySources sources, TryEnvironment environment, KnowledgeOwner owner, ExtractKinds kinds)
 {
-    public static readonly IReadOnlyList<string> All = [PipelineSteps.Summarise, PipelineSteps.Distil, PipelineSteps.Things, PipelineSteps.Articles, PipelineSteps.Learnings];
+    public static readonly IReadOnlyList<string> All = [PipelineSteps.Summarise, PipelineSteps.Distil, PipelineSteps.Things, PipelineSteps.Learnings];
 
     public const string KindPrefix = PipelineSteps.Extracts + ".";
 
@@ -38,7 +38,7 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
             return $"the step {step} does not run for source type {item.SourceType}";
         }
 
-        if (step is PipelineSteps.Things or PipelineSteps.Articles && item.SourceType is not (SourceTypes.Instagram or SourceTypes.YouTube))
+        if (step == PipelineSteps.Things && item.SourceType is not (SourceTypes.Instagram or SourceTypes.YouTube))
         {
             return $"the step {step} runs only for instagram and youtube";
         }
@@ -57,24 +57,20 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
     public async Task<int> MaxCallsAsync(string step, CaptureItem item, CancellationToken ct) => step switch
     {
         PipelineSteps.Summarise => (await sources.Content.ReadAsync(item.Id, Artifacts.Text, ct))!.Length > environment.Claude.MaxInputChars ? ClaudeCodeHeadless.MaxParts + 1 : 1,
-        PipelineSteps.Distil or PipelineSteps.Things => 2,
-        PipelineSteps.Articles => 4,
+        PipelineSteps.Distil => 2,
+        PipelineSteps.Things => 6,
         _ when KindName(step) is not null => 1,
         _ => 3,
     };
 
     private static string? KindName(string step) => step.StartsWith(KindPrefix, StringComparison.Ordinal) ? step[KindPrefix.Length..] : null;
 
-    private static IReadOnlyList<string> Inputs(string step) => step switch
-    {
-        PipelineSteps.Articles => [Artifacts.Articles],
-        _ => [Artifacts.Text],
-    };
+    private static IReadOnlyList<string> Inputs(string step) => [Artifacts.Text];
 
     public async Task<TryRun> RunAsync(string step, CaptureItem item, int run, TryClaude claude, CancellationToken ct)
     {
         var context = new PipelineContext(item) { Summary = step == PipelineSteps.Distil ? item.Summary : null };
-        foreach (var name in new[] { Artifacts.Text, Artifacts.Title, Artifacts.Followed, Artifacts.Articles })
+        foreach (var name in new[] { Artifacts.Text, Artifacts.Title, Artifacts.Followed })
         {
             if (await sources.Content.ReadAsync(item.Id, name, ct) is { } value)
             {
@@ -111,7 +107,6 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
             PipelineSteps.Summarise => SummaryLines(context.Summary, result),
             PipelineSteps.Distil => [.. DistilLines(result), .. recorded],
             PipelineSteps.Things => ThingLines(result),
-            PipelineSteps.Articles => ArticleLines(result),
             _ => recorded,
         };
         return new TryRun(run, lines, result, claude.Calls - calls, claude.CharsIn - charsIn, claude.CharsOut - charsOut,
@@ -133,8 +128,6 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
                 return [.. DistilLines(last), .. claims];
             case PipelineSteps.Things:
                 return ThingLines(last);
-            case PipelineSteps.Articles:
-                return ArticleLines(last);
             case var _ when KindName(step) is { } kind:
                 return (await sources.Extracts.ListAsync(item.Id, ct)).Where(e => e.Kind == kind)
                     .Select(e => EntryLine(kind, e.Text, e.Detail, e.Quote)).ToList();
@@ -185,14 +178,13 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
                 return new ClaudeCodeHeadless(claude, captures, environment.Owners, environment.Claude);
             case PipelineSteps.Things:
                 var repositories = WorkerSetup.CreateGitHubClient(environment.Web?.Invoke(), environment.GitHub, environment.Time);
-                return WorkerSetup.CreateThings(claude, repositories,
-                    WorkerSetup.CreateBookFinder(environment.Web?.Invoke(), environment.GoogleBooksApiKey), WorkerSetup.LoadThingKinds(), Knowledge([], item.Owner),
-                    ReadOnlyStore.Over(sources.Steps, (nameof(IStepStore.AddAsync), _ => Task.FromResult(true))), content, owner, environment.Claude, environment.Time);
-            case PipelineSteps.Articles:
                 var web = environment.Web ?? (() => GenericHttpFetch.CreateHttpHandler(environment.Fetch));
-                return WorkerSetup.CreateArticleFind(claude, new GenericHttpFetch(
+                var articles = WorkerSetup.CreateArticleFind(claude, new GenericHttpFetch(
                     new HttpClient(web()) { Timeout = environment.Fetch.Timeout }, environment.Fetch, environment.Time),
                     web, environment.Fetch, content, environment.Claude, environment.Time, NullLoggerFactory.Instance);
+                return WorkerSetup.CreateThings(claude, repositories,
+                    WorkerSetup.CreateBookFinder(environment.Web?.Invoke(), environment.GoogleBooksApiKey), articles, WorkerSetup.LoadThingKinds(), Knowledge([], item.Owner),
+                    ReadOnlyStore.Over(sources.Steps, (nameof(IStepStore.AddAsync), _ => Task.FromResult(true))), content, owner, environment.Claude, environment.Time);
             case PipelineSteps.Distil:
                 return new KnowledgeDistil(claude, Knowledge(recorded, item.Owner), owner, environment.Claude,
                     ReadOnlyStore.Over(sources.Research, (nameof(IResearchStore.RequestRunAsync), _ => Task.FromResult(false))),
@@ -309,14 +301,12 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
         .. Elements(result, "questions").Where(q => q.ValueKind == JsonValueKind.String).Select(q => new TryLine("question", q.GetString()!)),
     ];
 
+    private static string Reason(JsonElement thing) =>
+        thing.TryGetProperty("trace", out var trace) ? Text(trace, "reason") : "";
+
     private static IReadOnlyList<TryLine> ThingLines(JsonElement? result) =>
         Elements(result, "things")
             .Select(t => new TryLine(Text(t, "kind"), Text(t, "name"),
-                string.Join(' ', new[] { Text(t, "name"), Text(t, "status"), Text(t, "url") }.Where(p => p.Length > 0))))
-            .ToList();
-
-    private static IReadOnlyList<TryLine> ArticleLines(JsonElement? result) =>
-        Elements(result, "articles")
-            .Select(a => new TryLine("article", Text(a, "about"), string.Join(' ', new[] { Text(a, "status"), Text(a, "url"), Text(a, "reason") }.Where(p => p.Length > 0))))
+                string.Join(' ', new[] { Text(t, "name"), Text(t, "status"), Text(t, "url"), Reason(t) }.Where(p => p.Length > 0))))
             .ToList();
 }

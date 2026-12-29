@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -194,9 +195,63 @@ public class ArticleFindTests
         await items.CreateIfAbsentAsync(item, Ct);
         var step = new ArticleFind(claude, new GenericHttpFetch(client, fetch, TimeProvider.System), new PodcastHttp(client, fetch),
             new HackerNewsSearch(client, new Jumping(), NullLogger<HackerNewsSearch>.Instance, newestFirst: true), items, new ClaudeOptions(), time, NullLogger<ArticleFind>.Instance);
-        var context = new PipelineContext(item) { Text = Fixture("reel-transcript.txt") };
-        context.Set(Artifacts.Articles, JsonSerializer.Serialize(clues, SquirrelJson.Options));
-        return await step.RunAsync(context, Ct);
+        // The heard hosts are those that the post writes, unless a test says what the post writes.
+        var text = written ?? string.Join(' ', clues.SelectMany(c => c.Heard ?? []));
+        var post = new FinderPost(item, item.Summary, text);
+        var things = clues.Select(clue => new ThingToFind("article", clue.About, clue.Publisher, null, [])
+        {
+            Post = post,
+            Clues =
+            [
+                .. clue.Sites.Select(v => new ThingClue("site", v)),
+                .. clue.Searches.Select(v => new ThingClue("search", v)),
+                .. clue.Facts.Select(v => new ThingClue("fact", v)),
+                .. (clue.Heard ?? []).Select(v => new ThingClue("heard", v)),
+                .. (clue.Names ?? []).Select(v => new ThingClue("name", v)),
+            ],
+        }).ToList();
+        FinderResult result;
+        try
+        {
+            result = await step.CandidatesAsync(things, Ct);
+        }
+        catch (FinderStoppedException stopped)
+        {
+            return StepOutcome.Stop(stopped.Status, stopped.Message);
+        }
+
+        var articles = result.Answers.Select((answer, i) => (JsonNode)new JsonObject
+        {
+            ["about"] = clues[i].About,
+            ["status"] = answer.Status,
+            ["url"] = answer.Url,
+            ["title"] = answer.Title,
+            ["facts"] = answer.Details is null ? 0 : (int)answer.Details["facts"],
+            ["hosts"] = answer.Trace!["hosts"]!.DeepClone(),
+            ["candidates"] = (int)answer.Trace["candidates"]!,
+            ["reason"] = (string?)answer.Trace["reason"],
+        });
+        return StepOutcome.Done(new JsonObject { ["articles"] = new JsonArray([.. articles]), ["calls"] = result.Calls });
+    }
+
+    private string? written;
+
+    [Fact]
+    public async Task The_clues_that_the_model_gives_are_checked_before_they_are_used()
+    {
+        written = "Page. See Claw.dev, not otherpage.dev or claude.developer.";
+        web.Place(HackerNews);
+        var claude = new Claude();
+
+        await RunAsync(claude, new ArticleClue("Setups", "Acme", ["127.0.0.1", "localhost", "https://Claw.dev/blog", "claw.dev", "mail@b.dev", "c.dev", "d.dev", "e.dev"],
+            ["a@b.dev", "see https://x.dev", "one", "two", new string('s', 150), "four"], ["1", "2", "3", "4", "5", "6"], ["otherpage.de", "page.dev", "claude.dev"], []));
+
+        Assert.Equal(["claw.dev", "c.dev", "d.dev"], Hosts().Where(h => h != "claude.dev"));
+        Assert.DoesNotContain("claude.dev", Hosts());
+        var queries = Queries();
+        Assert.Contains("one", queries);
+        Assert.DoesNotContain(queries, q => q.Contains('@') || q.Contains("://", StringComparison.Ordinal) || q == "four" || q.Length > 100);
+        Assert.Equal(["1", "2", "3", "4", "5"], claude.Calls[0].Input.GetProperty("articles")[0].GetProperty("facts").EnumerateArray().Select(f => f.GetString()));
     }
 
     private static List<Found> Results(StepOutcome outcome) => outcome.Result!["articles"].Deserialize<List<Found>>(SquirrelJson.Options)!;

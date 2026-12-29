@@ -13,6 +13,9 @@ public enum MakesItem
 
 public sealed partial record ThingKind(string Name, string Label, string? Tag, int Version, int Max, string? Finder, MakesItem MakesItem, string Recognise)
 {
+    /// <summary>False: the name of a thing of this kind is never a tag.</summary>
+    public bool NameTag { get; init; } = true;
+
     public const string Tool = "tool";
 
     public const int MaxPerKind = 20;
@@ -44,7 +47,7 @@ public sealed partial record ThingKind(string Name, string Label, string? Tag, i
     }
 
     public static ThingLabels Labels() =>
-        new(LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]).ToDictionary(k => k.Name, k => k.Label, StringComparer.Ordinal));
+        new(LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]).ToDictionary(k => k.Name, k => k.Label, StringComparer.Ordinal));
 
     private static ThingKind Parse(string file, string content, IReadOnlyCollection<string> finders)
     {
@@ -98,7 +101,13 @@ public sealed partial record ThingKind(string Name, string Label, string? Tag, i
             throw Fault(file, "the text that says how to recognise the thing is missing");
         }
 
-        return new ThingKind(name, label, tag == "none" ? null : tag, version, max, finder, makesItem, text);
+        var nameTag = header.GetValueOrDefault("nameTag") switch
+        {
+            null or "true" => true,
+            "false" => false,
+            _ => throw Fault(file, "`nameTag` is not `true` or `false`"),
+        };
+        return new ThingKind(name, label, tag == "none" ? null : tag, version, max, finder, makesItem, text) { NameTag = nameTag };
     }
 
     private static InvalidOperationException Fault(string file, string what) => new($"Kind file Things/{file}: {what}.");

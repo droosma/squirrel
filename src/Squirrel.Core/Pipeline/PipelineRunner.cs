@@ -186,7 +186,7 @@ public sealed class PipelineRunner(
     /// </summary>
     private async Task<int> ResumeIndexAsync(CaptureItem item, IReadOnlyList<PlannedStep> plan, string? fromStep, PipelineContext context, CancellationToken cancellationToken)
     {
-        var index = plan.Select(p => p.Step).ToList().IndexOf(fromStep == PipelineSteps.Repos ? PipelineSteps.Things : fromStep ?? "");
+        var index = plan.Select(p => p.Step).ToList().IndexOf(fromStep is PipelineSteps.Repos or PipelineSteps.Articles ? PipelineSteps.Things : fromStep ?? "");
         if (index <= 0)
         {
             return 0;

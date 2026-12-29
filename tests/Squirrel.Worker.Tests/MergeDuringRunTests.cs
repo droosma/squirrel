@@ -146,7 +146,7 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
                 Merge();
                 return Answer(new { choices = new[] { new { id = 0, candidate = "https://github.com/acme/alpha", confidence = 0.9 } } });
             });
-        var step = new ThingsStep(cli, [new CaptionReader(content)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]), [new GitHubFinder(github)], knowledge,
+        var step = new ThingsStep(cli, [new CaptionReader(content)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]), [new GitHubFinder(github)], knowledge,
             provider.GetRequiredService<IStepStore>(), content, Fallback(), new ClaudeOptions(), TimeProvider.System);
 
         await step.RunAsync(new PipelineContext(item) { Text = "alpha" }, Ct);

@@ -466,13 +466,13 @@ prompt gives before you release it, or what a new run would give for a link. Onl
 
 ```sh
 squirrel-try learnings --items newest:10 --runs 3
-squirrel-try articles  --item <id or address> --runs 10 --prompt /root/articles.choose.md
+squirrel-try things    --item <id or address> --runs 10 --prompt /root/things.article-choose.md
 squirrel-try learnings --items topic:agentic-os --against stored
 ```
 
 | Part | Meaning |
 |---|---|
-| step | `summarise`, `distil`, `things`, `articles`, `learnings`, or `extracts.<name>` for a kind with a prompt file |
+| step | `summarise`, `distil`, `things`, `learnings`, or `extracts.<name>` for a kind with a prompt file |
 | `--item <id or address>` | One link |
 | `--items newest:<n>` or `--items topic:<name>` | The newest links, or the links of a topic. A link that the step cannot run is skipped |
 | `--runs <n>` | Runs for each link (default 1) |
@@ -488,7 +488,7 @@ squirrel-try learnings --items topic:agentic-os --against stored
 - A usage limit, a refused login or Ctrl-C stops it. It shows the runs that were done, and writes the JSON file.
 - The step `learnings` also shows the facts that it finds on the link.
 - The step `extracts.<name>` runs one kind (`docs/extraction.md`, "Add a kind").
-- The step reads what is stored for the link, so nothing is fetched. The step `articles` is different: it reads the pages of the sites again.
+- The step reads what is stored for the link, so nothing is fetched. The step `things` is different: its finders ask the web again.
 - It prints texts of your saved links on the terminal and writes them to no log. Delete the JSON file when you do not need it.
 
 ### Score the extraction

@@ -40,8 +40,6 @@ public class TryCommandTests : IAsyncLifetime
         await steps.AddAsync("reel", Step(PipelineSteps.Extract, new { author = "sam_tools" }), Ct);
         await steps.AddAsync("page", Step(PipelineSteps.Summarise, new { title = "Old title", suggestedTags = new[] { new { tag = "ai", kind = "new" } } }), Ct);
         await steps.AddAsync("page", Step(PipelineSteps.Distil, new { topics = new[] { new { name = "gates" } }, entities = Array.Empty<object>(), questions = Array.Empty<string>() }), Ct);
-        await seed.GetRequiredService<IContentStore>().SaveAsync("reel", Artifacts.Articles,
-            """[{"about":"the gates article","publisher":"Acme","sites":[],"searches":[],"facts":["90% of rules"]}]""", Ct);
 
         var knowledge = seed.GetRequiredService<IKnowledgeStore>();
         var topic = (await knowledge.CreateTopicAsync(Owner, "gates", "topic", "active", null, null, Ct))!;
@@ -91,12 +89,26 @@ public class TryCommandTests : IAsyncLifetime
 
         public Func<int, string, ClaudeCliResult?> Answer { get; set; } = (_, _) => null;
 
+        public bool Article { get; init; }
+
         public Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
         {
             Calls.Add((arguments, stdin));
             var schema = arguments[arguments.ToList().IndexOf("--json-schema") + 1];
-            return Task.FromResult(Answer(Calls.Count, schema) ?? Default(schema, stdin));
+            return Task.FromResult(Answer(Calls.Count, schema) ?? (Article && schema.Contains("\"things\"", StringComparison.Ordinal) ? TheArticle() : Default(schema, stdin)));
         }
+
+        private static ClaudeCliResult TheArticle() => LearningCli.Success(new
+        {
+            things = new[]
+            {
+                new
+                {
+                    kind = "article", name = "the gates article", maker = "Acme", said = "", rating = "", seen = new[] { "caption" },
+                    clues = new[] { new { key = "search", value = "gates" }, new { key = "fact", value = "90% of rules" }, new { key = "fact", value = "40 hooks" } },
+                },
+            },
+        });
 
         private static ClaudeCliResult Default(string schema, string stdin)
         {
@@ -185,9 +197,6 @@ public class TryCommandTests : IAsyncLifetime
         return (exit, output.ToString()!);
     }
 
-    private Task FindableArticleAsync() => seed.GetRequiredService<IContentStore>().SaveAsync("reel", Artifacts.Articles,
-        """[{"about":"the gates article","publisher":"Acme","sites":[],"searches":["gates"],"facts":["90% of rules","40 hooks"]}]""", Ct);
-
     private sealed class Watched : StringWriter
     {
         private readonly TaskCompletionSource seen = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -250,12 +259,10 @@ public class TryCommandTests : IAsyncLifetime
     [InlineData("distil", false, "claim: Code can block a commit.")]
     [InlineData("distil", true, "claim: Code can block a commit.")]
     [InlineData("learnings", false, "same as: Let code enforce your rules: Turn rules into gates")]
-    [InlineData("articles", false, "article: the gates article: none no-candidates")]
     [InlineData("summarise", true, "tag: ai")]
     [InlineData("things", false, "tool: Stryker none https://github.com/search?type=repositories&q=stryker")]
     [InlineData("things", true, "tool: Stryker none https://github.com/search?type=repositories&q=stryker")]
     [InlineData("learnings", true, "same as: Let code enforce your rules: Turn rules into gates")]
-    [InlineData("articles", true, "article: the gates article")]
     public async Task A_run_changes_no_row_also_on_a_database_that_would_accept_the_write(string step, bool readOnly, string line)
     {
         var before = await DatabaseAsync();
@@ -309,17 +316,9 @@ public class TryCommandTests : IAsyncLifetime
     [InlineData("summarise")]
     [InlineData("learnings")]
     [InlineData("distil")]
-    [InlineData("articles")]
+    [InlineData("things")]
     public async Task A_usage_limit_stops_and_the_runs_before_it_are_shown(string step)
     {
-        await FindableArticleAsync();
-        if (step == PipelineSteps.Articles)
-        {
-            await AddItemAsync("reel2", "https://www.instagram.com/reel/def/", "2026-11-27T10:00:00.000Z");
-            await seed.GetRequiredService<IContentStore>().SaveAsync("reel2", Artifacts.Articles,
-                (await seed.GetRequiredService<IContentStore>().ReadAsync("reel", Artifacts.Articles, Ct))!, Ct);
-        }
-
         var limit = new ClaudeCliResult(1, """{"is_error":true,"result":"Claude usage limit reached"}""", "");
         var seen = 0;
         var claude = new Claude();
@@ -341,21 +340,20 @@ public class TryCommandTests : IAsyncLifetime
     [Fact]
     public async Task A_found_article_is_shown_with_the_tried_prompt_and_nothing_is_stored()
     {
-        await FindableArticleAsync();
         var folder = Directory.CreateTempSubdirectory("squirrel-try-");
-        var path = Path.Combine(folder.FullName, "articles.choose.md");
-        File.WriteAllText(path, "---\nversion: 9\nolder: none\nmodel: default\n---\n# System\nMY CHOOSER\n# Request\nDo it.\n# Schema\n"
-            + PromptFile.Load("articles.choose").Schema + "\n");
-        var claude = new Claude();
+        var path = Path.Combine(folder.FullName, "things.article-choose.md");
+        File.WriteAllText(path, "---\nversion: 9\nolder: all\nmodel: default\n---\n# System\nMY CHOOSER\n# Request\nDo it.\n# Schema\n"
+            + PromptFile.Load("things.article-choose").Schema + "\n");
+        var claude = new Claude { Article = true };
         var before = await DatabaseAsync();
 
-        var (exit, output) = await TryAsync(claude, $"articles --item reel --prompt {path}");
+        var (exit, output) = await TryAsync(claude, $"things --item reel --prompt {path}");
         folder.Delete(true);
 
         Assert.True(exit == 0, output);
-        Assert.Contains($"x  article: the gates article: confirmed {Article}", output, StringComparison.Ordinal);
-        Assert.Contains("MY CHOOSER", claude.Calls[0].Arguments);
-        Assert.Equal(2, claude.Calls.Count);
+        Assert.Contains($"x  article: the gates article confirmed {Article}", output, StringComparison.Ordinal);
+        Assert.Contains("MY CHOOSER", claude.Calls[1].Arguments);
+        Assert.Equal(3, claude.Calls.Count);
         Assert.Equal(before, await DatabaseAsync());
     }
 
@@ -561,13 +559,13 @@ public class TryCommandTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("repos --item page", "Unknown step 'repos'. squirrel-try runs: summarise, distil, things, articles, learnings.")]
+    [InlineData("repos --item page", "Unknown step 'repos'. squirrel-try runs: summarise, distil, things, learnings.")]
     [InlineData("learnings --item nothing", "There is no item 'nothing'.")]
     [InlineData("learnings --item https://example.com/nothing", "No item of github:42 has this address.")]
     [InlineData("learnings --item theirs", "An item of another user needs --owner")]
     [InlineData("learnings --item https://example.com/theirs", "An item of another user needs --owner")]
     [InlineData("learnings --item page --prompt /nowhere/learnings.extract.md", "There is no prompt file /nowhere/learnings.extract.md.")]
-    [InlineData("articles --item page", "the step articles runs only for instagram and youtube")]
+    [InlineData("things --item page", "the step things runs only for instagram and youtube")]
     [InlineData("learnings --items topic:nothing", "There is no topic 'nothing' of github:42.")]
     [InlineData("learnings --items oldest:2", "--items is newest:<n> or topic:<name>.")]
     [InlineData("learnings", "Give --item or --items.")]

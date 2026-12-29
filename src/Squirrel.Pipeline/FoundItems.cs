@@ -43,7 +43,7 @@ public sealed class FoundItems(
 
     public string Name => "FoundItems";
 
-    public string Version => "5";
+    public string Version => "6";
 
     public string Configuration => $"enabled={options.Enabled}\nmaxPerItem={options.MaxPerItem}\nmaxPerDay={options.MaxPerDay}";
 
@@ -340,7 +340,7 @@ public sealed class FoundItems(
         return wanted;
     }
 
-    /// <summary>What gets an item, each address once: the things, then confirmed links and the URLs of the text, then the confirmed articles.</summary>
+    /// <summary>What gets an item, each address once: the things, then confirmed links and the URLs of the text, then the confirmed articles of an earlier release.</summary>
     private async Task<List<Wanted>> WantedAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var item = context.Item;

@@ -35,7 +35,7 @@ public class BookThingsTests
 
     private async Task<PostThing> RunAsync(CaptureItem item, StubHttp http, Func<ClaudeCliResult>[] answers)
     {
-        var step = new ThingsStep(new QueueClaude(answers), [new CaptionReader(items)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]), [Catalogue.Finder(http)],
+        var step = new ThingsStep(new QueueClaude(answers), [new CaptionReader(items)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]), [Catalogue.Finder(http)],
             knowledge, items, items, Me, new ClaudeOptions(), TimeProvider.System);
         var outcome = await step.RunAsync(new PipelineContext(item), Ct);
         await ((IStepStore)items).AddAsync(item.Id,

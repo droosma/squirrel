@@ -476,7 +476,7 @@ public static class PipelineSteps
 
     public const string Answers = "answers";
 
-    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Follow, Distil, Things, Confirm, Articles, Found, Learnings, Extracts];
+    public static readonly IReadOnlyList<string> InOrder = [Fetch, Extract, Summarise, Links, Follow, Distil, Things, Confirm, Found, Learnings, Extracts];
 
     /// <summary>The steps that run only in a job of lane <see cref="QueueLanes.Knowledge"/> (D83).</summary>
     public static bool IsKnowledge(string? step) => step is Follow or Distil or Things or Repos or Confirm or Articles or Found or Learnings or Extracts;
@@ -494,7 +494,6 @@ public static class Artifacts
     public const string SummaryTitle = "summary-title";
     public const string Followed = "followed";
     public const string Comments = "comments";
-    public const string Articles = "articles";
     public const string Screen = "screen";
     public const string Thing = "thing";
 }

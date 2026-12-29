@@ -148,15 +148,13 @@ public static class WorkerSetup
             }
 
             services.AddSingleton<IHandler>(sp => CreateThings(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IGitHubClient>(),
-                CreateBookFinder(web?.Invoke(), config["GoogleBooks:ApiKey"]), thingKinds,
+                CreateBookFinder(web?.Invoke(), config["GoogleBooks:ApiKey"]),
+                CreateArticleFind(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<GenericHttpFetch>(), Web, fetch,
+                    sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<TimeProvider>(),
+                    sp.GetRequiredService<ILoggerFactory>()),
+                thingKinds,
                 sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IStepStore>(), sp.GetRequiredService<IContentStore>(), Owner(sp),
                 sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<TimeProvider>(), sp.GetService<ScreenReader>(), sp.GetService<PostMediaFolder>()));
-            services.AddSingleton<IHandler>(sp =>
-            {
-                return CreateArticleFind(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<GenericHttpFetch>(),
-                    Web, fetch, sp.GetRequiredService<IContentStore>(),
-                    sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILoggerFactory>());
-            });
             var found = config.GetSection("Found").Get<FoundOptions>() ?? new FoundOptions();
             services.AddSingleton(sp => new FoundItems(sp.GetRequiredService<ICaptureStore>(), sp.GetRequiredService<IStepStore>(),
                 sp.GetRequiredService<IContentStore>(), sp.GetRequiredService<IProcessingQueue>(), sp.GetRequiredService<IKnowledgeStore>(), Owner(sp),
@@ -229,7 +227,7 @@ public static class WorkerSetup
         services.AddHostedService<HeartbeatWriter>();
     }
 
-    internal static IReadOnlyList<ThingKind> LoadThingKinds() => ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]);
+    internal static IReadOnlyList<ThingKind> LoadThingKinds() => ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]);
 
     internal static BookFinder CreateBookFinder(HttpMessageHandler? web, string? googleBooksApiKey)
     {
@@ -241,7 +239,7 @@ public static class WorkerSetup
     internal static IGitHubClient CreateGitHubClient(HttpMessageHandler? web, GitHubOptions options, TimeProvider time) =>
         new GitHubClient(CreateGitHubHttp(web), options, time);
 
-    internal static ThingsStep CreateThings(IClaudeCli cli, IGitHubClient github, BookFinder books, IReadOnlyList<ThingKind> kinds, IKnowledgeStore knowledge,
+    internal static ThingsStep CreateThings(IClaudeCli cli, IGitHubClient github, BookFinder books, ArticleFind articles, IReadOnlyList<ThingKind> kinds, IKnowledgeStore knowledge,
         IStepStore steps, IContentStore content, FallbackOwner owner, ClaudeOptions claude, TimeProvider time,
         ScreenReader? screen = null, PostMediaFolder? media = null)
     {
@@ -251,7 +249,7 @@ public static class WorkerSetup
             readers.Add(screen);
         }
 
-        return new(cli, readers, kinds, [new GitHubFinder(github), books], knowledge, steps, content, owner, claude, time, media);
+        return new(cli, readers, kinds, [new GitHubFinder(github), books, articles], knowledge, steps, content, owner, claude, time, media);
     }
 
     internal static ArticleFind CreateArticleFind(IClaudeCli cli, GenericHttpFetch pages, Func<HttpMessageHandler> web, FetchOptions fetch, IContentStore content,

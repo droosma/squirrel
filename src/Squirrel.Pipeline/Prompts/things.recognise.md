@@ -1,5 +1,5 @@
 ---
-version: 1
+version: 2
 older: all
 model: default
 ---
@@ -17,8 +17,9 @@ maker: the author, brand or owner that the post names for it, else an empty stri
 said: what the maker of the post says about the thing, such as what it does or why it is good, at most 500 characters, else an empty string.
 rating: the rating that the maker of the post gives it, as written, else an empty string.
 seen: the sources that name the thing: caption, comments, speech or screen.
+clues: the pairs of key and value that the paragraph of the kind asks for, else an empty list.
 Return the result only as the structured output.
 # Request
 List the things that the post on standard input presents.
 # Schema
-{"type":"object","properties":{"things":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string"},"name":{"type":"string"},"maker":{"type":"string"},"said":{"type":"string"},"rating":{"type":"string"},"seen":{"type":"array","items":{"type":"string","enum":["caption","comments","speech","screen"]}}},"required":["kind","name","maker","said","rating","seen"],"additionalProperties":false}}},"required":["things"],"additionalProperties":false}
+{"type":"object","properties":{"things":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string"},"name":{"type":"string"},"maker":{"type":"string"},"said":{"type":"string"},"rating":{"type":"string"},"seen":{"type":"array","items":{"type":"string","enum":["caption","comments","speech","screen"]}},"clues":{"type":"array","items":{"type":"object","properties":{"key":{"type":"string"},"value":{"type":"string"}},"required":["key","value"],"additionalProperties":false}}},"required":["kind","name","maker","said","rating","seen","clues"],"additionalProperties":false}}},"required":["things"],"additionalProperties":false}

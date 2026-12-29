@@ -830,7 +830,7 @@ The server reads the field from the latest `repos` step result of the item and c
 
 In `CaptureItem` only. The items that this item mentions or that mention it: `[{ "id", "title", "url", "sourceType", "relation", "creator", "capturedAt", "confirmedFacts" }]`, at most 20, oldest connection first, or `null` when there is none. `relation` is `mentions` (this item mentions the other) or `mentioned-by` (the other mentions this item). `url`, `sourceType` and `capturedAt` are those of the other item.
 
-**(v25)** `creator` is the name of the creator of the other item (a string, see "Item fields (v23)"), or `null`. `confirmedFacts` says why the other item is the article of this one: the number of facts from the post that were found in that page, from the latest `articles` step result of this item (`docs/pipeline-contract.md`, "Articles"). It is set only on a `mentions` entry whose `url` is the address of a `confirmed` article with at least one fact (the same address as in "Found items": host without `www.`, path without a final `/`, no fragment and no `utm_*` parameter). Else it is `null`.
+**(v25)** `creator` is the name of the creator of the other item (a string, see "Item fields (v23)"), or `null`. `confirmedFacts` says why Squirrel took the other item from this one: the number of facts from the post that were found in that page, from `details.facts` of the thing of this item at that address, and for an item of an earlier release from its `articles` step result (`docs/pipeline-contract.md`, "Things"). It is set only on a `mentions` entry whose `url` is the address of a `confirmed` thing or article with at least one fact (the same address as in "Found items": host without `www.`, path without a final `/`, no fragment and no `utm_*` parameter). Else it is `null`.
 
 In `foundVia` and `related`, `title` is the heading of the other item: its `displayTitle`, else its `title`, else `null`. Both fields show only items of the caller. A deleted item is in neither.
 
@@ -2450,7 +2450,7 @@ Each entry in `steps`:
 
 | Field | Type | Notes |
 |---|---|---|
-| `step` | string | **(v38)** `answers` (what the user said about guesses; not a step of a run), `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, **(D1072)** `things`, `found`, `articles` (D910), **(v23)** `learnings`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
+| `step` | string | **(v38)** `answers` (what the user said about guesses; not a step of a run), `fetch`, `extract`, `summarise`, **(v3)** `links`, `follow` (D90), `distil` (D83), `confirm` (D92), **(v17)** `repos`, **(D1072)** `things`, `found`, `articles` (D910, only in stored results of an earlier release), **(v23)** `learnings`, or `pipeline` (a worker-level result, for example "stopped after 5 attempts"). |
 | `handler`, `version` | string | The handler name and version, for example `GenericHttpFetch` and `1`. |
 | `status` | string | `done`, `needs-extractor`, `blocked-auth`, **(v3)** `blocked-quota`, or `failed`. |
 | `startedAt`, `finishedAt` | string | Fixed-width UTC, like `capturedAt`. |

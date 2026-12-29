@@ -115,7 +115,17 @@ public sealed class CaseRunnerTests : IDisposable
                     : [];
                 return LearningCli.Success(new
                 {
-                    things = tools.Select(name => new { kind = "tool", name, maker = "", said = "", rating = "", seen = new[] { "caption" } }),
+                    things = tools.Select(name => (object)new { kind = "tool", name, maker = "", said = "", rating = "", seen = new[] { "caption" }, clues = Array.Empty<object>() })
+                        .Concat(stdin.Contains("REEL", StringComparison.Ordinal)
+                            ?
+                            [
+                                new
+                                {
+                                    kind = "article", name = "the article", maker = "Anthropic", said = "", rating = "", seen = new[] { "caption" },
+                                    clues = new[] { new { key = "search", value = "claude" }, new { key = "fact", value = "14% of commands" }, new { key = "fact", value = "89% caught" } },
+                                },
+                            ]
+                            : Array.Empty<object>()),
                 });
             }
 
@@ -127,9 +137,6 @@ public sealed class CaseRunnerTests : IDisposable
                     entities = Array.Empty<object>(),
                     claims = Array.Empty<object>(),
                     questions = Array.Empty<string>(),
-                    articles = stdin.Contains("REEL", StringComparison.Ordinal)
-                        ? new[] { new { about = "the article", publisher = "Anthropic", sites = Array.Empty<string>(), searches = new[] { "claude" }, facts = new[] { "14% of commands", "89% caught" } } }
-                        : [],
                 });
             }
 

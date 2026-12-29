@@ -68,11 +68,14 @@ public sealed class SharedReelPipelineTests : IDisposable
             new ClaudeCodeHeadless(claude, items, new OwnerPolicy(Mine), claudeOptions),
             new GitHubLinks(github),
             new KnowledgeDistil(claude, knowledge, Me, claudeOptions, new InMemoryResearchStore(TimeProvider.System), queue, NullLogger<KnowledgeDistil>.Instance),
-            new ThingsStep(claude, [new CaptionReader(items), new CommentsReader(items), new SpeechReader(items)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]),
-                [new GitHubFinder(github)], knowledge, items, items, Me, claudeOptions, TimeProvider.System),
+            new ThingsStep(claude, [new CaptionReader(items), new CommentsReader(items), new SpeechReader(items)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]),
+                [
+                    new GitHubFinder(github),
+                    new ArticleFind(claude, fetch, new PodcastHttp(web, new FetchOptions()),
+                        new HackerNewsSearch(web, TimeProvider.System, NullLogger<HackerNewsSearch>.Instance, newestFirst: true),
+                        items, claudeOptions, TimeProvider.System, NullLogger<ArticleFind>.Instance),
+                ], knowledge, items, items, Me, claudeOptions, TimeProvider.System),
             new EntityConfirm(knowledge, github, confirm),
-            new ArticleFind(claude, fetch, new PodcastHttp(web, new FetchOptions()), new HackerNewsSearch(web, TimeProvider.System, NullLogger<HackerNewsSearch>.Instance, newestFirst: true),
-                items, claudeOptions, TimeProvider.System, NullLogger<ArticleFind>.Instance),
             new FoundItems(items, items, items, queue, knowledge, Me, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance, TestKinds.All),
         ]);
         var runner = new PipelineRunner(registry, items, items, items, TimeProvider.System, NullLogger<PipelineRunner>.Instance);
@@ -171,11 +174,18 @@ public sealed class SharedReelPipelineTests : IDisposable
             else if (schema.Contains("\"things\"", StringComparison.Ordinal))
             {
                 string[] names = [.. FourTools, .. stdin.Contains("Organise an agent", StringComparison.Ordinal) ? new[] { "Folder Method" } : []];
-                output = new
+                var things = names.Where(t => stdin.Contains(t, StringComparison.Ordinal))
+                    .Select(t => (object)new { kind = "tool", name = t, maker = "", said = "", rating = "", seen = new[] { "caption" }, clues = Array.Empty<object>() }).ToList();
+                if (stdin.Contains("38 minute article", StringComparison.Ordinal))
                 {
-                    things = names.Where(t => stdin.Contains(t, StringComparison.Ordinal))
-                        .Select(t => new { kind = "tool", name = t, maker = "", said = "", rating = "", seen = new[] { "caption" } }).ToList(),
-                };
+                    things.Add(new
+                    {
+                        kind = "article", name = "Outdated setups", maker = "Anthropic", said = "", rating = "", seen = new[] { "caption" },
+                        clues = new[] { new { key = "site", value = "claude.dev" }, new { key = "fact", value = "38 minute article" }, new { key = "fact", value = "89% of dangerous commands" } },
+                    });
+                }
+
+                output = new { things };
             }
             else if (schema.Contains("\"resolutions\"", StringComparison.Ordinal))
             {
@@ -190,9 +200,6 @@ public sealed class SharedReelPipelineTests : IDisposable
                     entities = Array.Empty<object>(),
                     claims = Array.Empty<object>(),
                     questions = Array.Empty<string>(),
-                    articles = stdin.Contains(ArticleReel, StringComparison.Ordinal)
-                        ? new[] { new { about = "Outdated setups", publisher = "Anthropic", sites = new[] { "claude.dev" }, searches = Array.Empty<string>(), facts = new[] { "38 minute article", "89% of dangerous commands" } } }
-                        : [],
                 };
             }
             else
@@ -290,6 +297,14 @@ public sealed class SharedReelPipelineTests : IDisposable
         Assert.Equal(["ai-skills", "development"], article.Tags);
         Assert.Equal([(ArticleReel, Article)], await EdgesAsync());
         Assert.Equal(2, claude.ArticleCalls);
+        Assert.DoesNotContain(all.Single(i => i.Id == "reel-3").Tags, t => t.Contains("outdated", StringComparison.Ordinal));
+        var full = (await new CaptureService(items, queue, TimeProvider.System, NullLogger<CaptureService>.Instance, steps: items, knowledge: knowledge, thingLabels: ThingKind.Labels())
+            .GetAsync(new OwnerScope(Mine, IncludeUnowned: true), "reel-3", Ct))!;
+        var related = Assert.Single(full.Related!);
+        Assert.Equal((Article, 2), (related.Url, related.ConfirmedFacts));
+        var thing = Assert.Single(full.Things!);
+        Assert.Equal(("article", "Articles", "Outdated setups", "Anthropic", ToolStatus.Confirmed, article.Id),
+            (thing.Kind, thing.Label, thing.Name, thing.Maker, thing.Status, thing.ItemId));
     }
 
     [Fact]

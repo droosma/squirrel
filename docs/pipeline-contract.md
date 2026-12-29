@@ -41,7 +41,7 @@ Plain JSON, UTF-8, no base64 wrapping. Message TTL is `-1` (never expires).
 |---|---|---|
 | `itemId` | string | The item id. A job with a `kind` can hold another value (below). |
 | `reason` | string | `captured`, `reprocess`, `backfill` (a run that the backfill queued, "Backfill"), `sweep`, `ask` (only with `kind` `ask`, D109), `research-run` or `research-chat` (each only with the `kind` of the same name, D809). |
-| `fromStep` | string, optional | Only with `reason` `reprocess` or `backfill`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `things`, `confirm`, `articles`, `found`, `learnings` (D928) or `extracts`. Absent means `fetch`. A waiting job with `repos` (an earlier release) runs from `things`. The reprocess route does not accept `things`, `repos`, `articles`, `found` or `extracts`. See "Runs and resume". |
+| `fromStep` | string, optional | Only with `reason` `reprocess` or `backfill`: `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `things`, `confirm`, `articles`, `found`, `learnings` (D928) or `extracts`. Absent means `fetch`. A waiting job with `repos` or `articles` (an earlier release) runs from `things`. The reprocess route does not accept `things`, `repos`, `articles`, `found` or `extracts`. See "Runs and resume". |
 | `kind` | string, optional | What the job does. Absent (null) means `pipeline`: run the item's plan. Other kinds (D93, D94, D97 to D101): `thing-answer` (`itemId` is the post, lane `knowledge`, "Answers on a guess"), `topic-digest` (`itemId` is the digest run id) and `distil-backfill` (`itemId` is the literal `distil-backfill`), both in lane `knowledge`, `owner-backfill` (`itemId` is the literal `owner-backfill`, default lane), `ask` (D109; `itemId` is the ask id, lane `ask`), `research-run` (D809; `itemId` is the research id, lane `knowledge`) and `research-chat` (D809; `itemId` is the message id, lane `ask`) and `learnings-backfill` (D928; `itemId` is the literal `learnings-backfill`, lane `knowledge`). See "Digest runs and backfill", "Owner backfill", "Asks", "Research" and "Learnings". A worker that does not know the kind poisons the job. |
 | `lane` | string, optional | The lane of the job. Absent (null) means the default lane. Lane names: 1 to 20 characters, lowercase `a-z` and `0-9`, not `poison` and not `default`. Items with `sourceType` `youtube` or `podcast`, and `instagram` items whose URL path has a `/reel/`, `/reels/` or `/p/` segment, get lane `media` (D77, D86, D95, D130); every other item gets null. Lane `knowledge` (D83) holds the follow-up jobs of items and the digest and backfill jobs. Lane `ask` (D109) holds only jobs of kinds `ask` and `research-chat`; lane `knowledge` also holds `research-run` (D809). |
 
@@ -159,7 +159,7 @@ Azure has no worker (D47): nothing fills old rows there (D101). Cosmos items sta
 
 ## Plan (D51)
 
-The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `things`, `confirm`, `articles`, `found`, `learnings`, `extracts`), the first registered handler that can handle the item (by `sourceType` and URL).
+The handler registry gives each item an ordered **plan**: for each step in the step order (`fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `things`, `confirm`, `found`, `learnings`, `extracts`), the first registered handler that can handle the item (by `sourceType` and URL).
 A step with no handler is still in the plan, without a handler: the run stops there with `needs-extractor`. There is no DAG engine: the plan is a list, and the runner runs it in order.
 
 Each handler declares the artifacts it reads (inputs) and writes (outputs):
@@ -179,7 +179,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
 | `links` | `GitHubLinks` (D59) | `text`, `title`, `page.html` (only its `meta[name=keywords]`, #348) | none (the links go into the item) |
 | `follow` | `LinkFollow` (D90) | `text` | `followed` |
-| `distil` | `KnowledgeDistil` (D83) | `text`, `title`, `followed` (when stored), and the item `note` and summary | `articles` (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
+| `distil` | `KnowledgeDistil` (D83) | `text`, `title`, `followed` (when stored), and the item `note` and summary | nothing (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
 | `things` | `Things` ([D1072](decisions/D1072.md)) | `text`, `comments`, `video.json`, `page.html` and `screen` (when stored), and the item summary | `screen` (saved by the step itself, "Readers"; the result and, in this release, a `repos` result go into the step store; addresses go into the entities) |
 | `confirm` | `EntityConfirm` (D92) | none | none (the status goes into the entities) |
 | `found` | `FoundItems` (D134) | `text`, `video.json` (only `youtube`, when stored), the item links and the `repos` result | none (items, edges and tags go into their stores) |
@@ -195,7 +195,7 @@ It does not change the item status. It never stops the run: a GitHub error gives
 
 Claude never gets tools (D21). The worker does all fetching through `SafeConnect` (D66); Claude only reads the result.
 
-**`follow`** (handler `LinkFollow`, D90) is an optional step after `links` and before `distil`. It runs in lane `knowledge` with `distil` (the follow-up job of D83 runs `follow`, `distil`, `things`, `confirm`, `articles`, `found` in order). It is in the optional-step rule of the registry: a plan has it only when a handler is registered, on the self-hosted target only (D47).
+**`follow`** (handler `LinkFollow`, D90) is an optional step after `links` and before `distil`. It runs in lane `knowledge` with `distil` (the follow-up job of D83 runs `follow`, `distil`, `things`, `confirm`, `found` in order). It is in the optional-step rule of the registry: a plan has it only when a handler is registered, on the self-hosted target only (D47).
 - It finds http(s) URLs in `text`. It drops the item's own URL, `instagram.com` hosts and duplicates. It fetches at most `Follow:MaxLinks` (default 3 [estimate]) with the `GenericHttpFetch` path.
 - One hop: it never follows the links of a followed page.
 - It writes the artifact `followed`. The excerpt is cut to `Follow:MaxChars` (default 4000 [estimate]).
@@ -221,37 +221,9 @@ Many photo posts and silent videos hold everything in the picture. While the rea
 - `skill`: status `unverified`.
 - It sets the entity `url`, `status` (`confirmed`, `unconfirmed`, `unverified`) and `checked_at`. A failed lookup leaves `status` as it was and never fails the item.
 
-### Articles (step `articles`, D910)
-
-**`articles`** (handler `ArticleFind`) is an optional step after `confirm` and before `found`, in lane `knowledge`, for `instagram` and `youtube` items. It finds the article, blog post or paper that the item presents as its subject or source. Claude gets no tools (D21): the worker makes every request through `SafeConnect` (D66), and Claude only names clues and chooses.
-
-The clues come from `distil` (artifact `articles`). With no clue, the step makes no request and no call and ends `done` with `articles` `[]` and `calls` 0.
-
-A clue has two lists of hosts: `heard` (the text writes them) and `sites` (distil thinks that they are right). A transcript can write a site as it sounds, and the model can fail to know the right one. So the code also makes hosts:
-
-- **Made hosts.** The ending is the last label of a `heard` host (`claw.dev` gives `dev`), or the last two labels when the last one has two letters and the one before it is `co`, `com`, `org`, `net`, `ac`, `gov` or `edu` (`gardian.co.uk` gives `co.uk`). The name parts are: the label before the ending of each `sites` host that is not heard (`claude` of `claude.com`), each of the `names` and the `publisher` (lower case, only `a` to `z`, digits and `-`). A made host is a name part with a heard ending. The name part that is most like a heard name part comes first (smallest edit distance). A `heard` or `sites` host of any article is not a made host. At most 4 made hosts for one run, taken from the articles in turns. No heard host: no made host.
-- A made host is only a place to look. It is not one of the named sites of rule 5.
-- **Two rounds.** With a made host, the first round runs steps 1 to 5 with only the heard hosts. When all articles are `confirmed` there, the step ends and asks no made host and no other site. Else the second round runs steps 1 to 5 for each article that is not `confirmed`, with its heard hosts, its made hosts and its `sites`. It does not offer a page that the first round fetched. Each article keeps its best page of the two rounds. Without a made host there is one round with the heard hosts and the `sites`.
-
-- **Order of hosts.** In each round, the hosts of all articles have one order, by how well they fit what was heard: first the heard hosts; then each made host and each `sites` host with a heard ending, the name part that is most like a heard name part first (a made host and a named site are equal here); then the other `sites` hosts. Hosts that are equal come from the articles in turns. Site requests and Hacker News requests both follow this order.
-
-1. **Candidates.**
-   - For each site: the start page `https://<site>/`, and `/blog` when the start page names no feed. The RSS or Atom feed that such a page names. When no entry of these feeds is dated at most 7 days after the item (or earlier), also `https://<site>/sitemap.xml` and, for a sitemap index, the sitemaps that it names on the same host (without `www.`). At most 6 requests to one site. For all sites of one run: at most 16 requests and 60 seconds; after that, no further site is read and the step goes on with what it has. Each site of a round gets its start page before any site gets a second request. The first host of the order keeps the requests for its `/blog` and its feed (2, or one for each feed that its start page names): the start pages of the hosts after it do not use them, and it leaves no request for another host. The first host is the first one of the round that is read further after its start page. A made host that is not that first host and is before every `sites` host that is not heard, leaves requests for the first of them: 3 while the start pages are read, then 2. While there is no first host yet, this applies to each made host but the first one that the round tries. A made host whose start page gives no answer (does not resolve, blocked, timeout, HTTP 5xx) or ends on another host (without `www.`) is not read further.
-   - Hacker News through the search port ("Search port"), newest first (`search_by_date`), for each host in the order of hosts and then for each search. At most 6 requests for one run. When an article has a search, hosts use at most 5 of them. A made host that is before every `sites` host that is not heard, also leaves one request for such a host; the first host of the round does not.
-   - An address is made canonical ("Found items"). An address that is not `http` or `https`, has an IP address as host, or is on Instagram or YouTube is dropped. So is a start page, `/blog`, and the address of the item itself. For an `instagram` item, a candidate whose date is more than 60 days before the date of the item is dropped. The date of the item is the first date in the Instagram page description (that of Instagram; a later one is part of the caption), else `capturedAt`. A `youtube` item has no age limit: the upload date of the video is not stored. A candidate with no date stays.
-   - For each article at most 40 candidates: first those dated at most 7 days after the item, newest first; then the later ones, oldest first; then those with no date.
-2. **Choice.** One Claude Code call gets, in an untrusted block with a nonce, the summary, the clues and the candidates (id, title, address, description, date). It returns for each article at most 2 candidate ids, or none. An id that was not offered for that article is ignored.
-3. **Check.** The worker fetches each chosen page (the fetch of the `fetch` step) and counts the `facts` that are in its text. A fact with numbers is in the text when all its numbers, and one of its words when it has words, are near each other. A fact with no word and only numbers with a value below 10 (`5%`, `3.5`) never counts, and a fact that only names the publisher never counts. A fact without numbers is in the text when all its words are near each other. `min` and `minute` are the same word. The text of two elements of a page is never one word. A percentage is the same with or without space between the number and `%`, `percent` or `per cent`, also when the two are in separate elements or text nodes.
-4. **Verdict.** A second Claude Code call gets the clues and, for each page, the start of its text and the lines around the facts. It returns for each page `confirmed`, `guess` or `none` with a confidence.
-5. **Rules of code.** A page is `confirmed` only when the verdict is `confirmed`, the confidence is at least 0.8, and at least two facts are in the page, or one fact and the host of the page is one of the named `sites` or `heard` hosts (without `www.`). Else a verdict `confirmed` or `guess` with a confidence of at least 0.5 is a `guess`. For each article only the best page is kept: `confirmed` before `guess`, then the number of facts, then the confidence.
-
-`found` makes an item for a `confirmed` article only. A `guess` is only in the step result: the page of the item does not show it.
-
-A site or a search that fails (timeout, blocked address, not found, too large, not readable) gives no candidate. A login or usage-limit failure of a call gives `blocked-auth` or `blocked-quota`, as for `distil`.
-
 ### Found items (step `found`, D134, D135)
 
-**`found`** (handler `FoundItems`) is the step after `articles`, in lane `knowledge`. It makes items of the things, videos, repositories and articles that a post presents and connects them. The things come first, by the rules of "Items of things".
+**`found`** (handler `FoundItems`) is the step after `confirm`, in lane `knowledge`. It makes items of the things, also the articles, and of the videos and repositories that a post presents and connects them. The things come first, by the rules of "Items of things".
 
 | Source item | Addresses |
 |---|---|
@@ -259,7 +231,7 @@ A site or a search that fails (timeout, blocked address, not found, too large, n
 | `youtube` | its things and the GitHub repository URLs in the video description |
 | any other | none |
 
-An `instagram` or `youtube` item also gives the address of each `confirmed` article of its latest `articles` result (step `articles`, D910).
+An item of an earlier release also gives the address of each `confirmed` article of its latest `articles` result (D910).
 
 A `guess` gives no item. GitHub URLs follow "Repository addresses". Addresses are made canonical: `https://github.com/<owner>/<repo>` and `https://www.youtube.com/watch?v=<id>`. Other GitHub and YouTube pages are ignored, and so is the source item's own address. The address of an article is canonical too: `https`, no fragment and no `utm_*` query parameter. Two article addresses are the same when host (without `www.`), path (without a final `/`) and the other query parameters are the same. A found article gets the `found via` label and the automatic tags as every found item, and it gives no further found items. For each address:
 
@@ -321,7 +293,7 @@ A new version of a step reaches the items that are saved already by itself: one 
 
 The kinds `learnings-backfill` (queued by the worker) and `distil-backfill` (queued by the digest button) run the same job. Both names are those of earlier releases: a waiting job runs after an update, and the previous release runs one after a roll-back.
 
-**Which items.** It reads the items of every owner with status `summarised` or `processed` and a summary, archived ones too, newest first. For each item it takes the steps of its plan in order. A step counts when `older` of its prompt files is not `none`: today `distil`, `things` and `learnings` (`all`), and `extracts` with a kind file (`newest 200`). `summarise` and `articles` have `none`, and a step with no prompt file never counts. With `newest <n>` a step counts only for the n newest items of each owner that have the step in their plan.
+**Which items.** It reads the items of every owner with status `summarised` or `processed` and a summary, archived ones too, newest first. For each item it takes the steps of its plan in order. A step counts when `older` of its prompt files is not `none`: today `things` and `learnings` (`all`), and `extracts` with a kind file (`newest 200`). `summarise` and `distil` have `none`, and a step with no prompt file never counts. With `newest <n>` a step counts only for the n newest items of each owner that have the step in their plan.
 
 The **first old step** of an item is the first such step that has no result of the current handler version or a newer one: no result, an older version, or a latest result that is not `done`. A `done` result with `error` does not settle the step until 3 results of the current version are there. The job queues for the item `{ "itemId": "<id>", "reason": "backfill", "fromStep": "<first old step>", "lane": "knowledge" }`. A release without the reason `backfill` skips such a job on an item in a final status, so a roll-back changes nothing: its own backfill finds the item again. The run goes on through the later steps, so they are not queued again. An item whose stored artifacts do not let a run start at that step gets no job: the run would start at the first step and make a new summary.
 
@@ -352,14 +324,14 @@ This rule is for `backfill` jobs only. A new link that meets a limit or a login 
 
 ### The distil step and lane `knowledge` (D83)
 
-The steps `follow`, `distil`, `things`, `confirm`, `articles`, `found` and `learnings` (D83, D90, D92, D133, D134, D910, D928) run in their own job in lane `knowledge`; `links` does not. So a capture-time summary never waits for them:
+The steps `follow`, `distil`, `things`, `confirm`, `found` and `learnings` (D83, D90, D92, D133, D134, D910, D928) run in their own job in lane `knowledge`; `links` does not. So a capture-time summary never waits for them:
 
 1. A run in any other lane runs the plan up to the first of these steps, sets the status `summarised`, and ends with that step as follow-up. Before it completes its job, the worker enqueues `{ itemId, reason: "reprocess", fromStep: "<that step>", lane: "knowledge" }`. This holds also for a `fromStep` run that reaches such a step.
 2. The follow-up job runs the plan from that step on. While it runs, the item has status `processing` and `progress` `{ step, index, total }` of the running step; at the end the status is `summarised` again, with the summary and links of the item unchanged.
 3. `POST /api/captures/{id}/reprocess` with `fromStep` `distil` queues the job in lane `knowledge`. A plan with no `distil` handler has no follow-up and no such step.
 4. `blocked-quota`: the step result has status `blocked-quota`, the item gets status `blocked-quota`, and the worker releases the job with `Worker:QuotaDelay` (the attempt does not count), as for `summarise` (the same for `things`, `articles` and `learnings`). `blocked-auth` completes the job; reprocess after the token is renewed.
 
-`KnowledgeDistil` makes one structured Claude Code call per item (`--json-schema`, no tools, as `summarise`). Its input is the URL, the summary, the note in its own `<<<NOTE-nonce START>>>`/`END` block (D79), the page text in a `<<<PAGE-nonce START>>>`/`END` block cut to 8 000 characters, and nothing else. The output has at most 3 topics (each with `fromNote` and a `kind` of `topic` or `project`; a project the owner names in the note is a `project` topic), entities (`person`, `organisation`, `project`, `concept`), short claims with an optional quote, and at most 5 questions. For an `instagram` or `youtube` item it also returns `articles` (D910, step `articles`).
+`KnowledgeDistil` makes one structured Claude Code call per item (`--json-schema`, no tools, as `summarise`). Its input is the URL, the summary, the note in its own `<<<NOTE-nonce START>>>`/`END` block (D79), the page text in a `<<<PAGE-nonce START>>>`/`END` block cut to 8 000 characters, and nothing else. The output has at most 3 topics (each with `fromNote` and a `kind` of `topic` or `project`; a project the owner names in the note is a `project` topic), entities (`person`, `organisation`, `project`, `concept`), short claims with an optional quote, and at most 5 questions.
 **Entity resolution** needs the entity names, which come from that call. So when `FindEntityCandidates` (prefix match, D81) finds candidates for at least one entity (at most 5 per entity), the handler makes a second, small call that gets the entities with their candidates and returns for each a candidate id or `new` with a confidence. The step makes at most 2 calls, and the result records the number.
 
 Validation before anything is stored (untrusted model output):
@@ -373,7 +345,6 @@ Validation before anything is stored (untrusted model output):
 | Entity | Type must be one of the four, else dropped. A candidate id that is not in the list that was sent, or has another type, counts as `new` (never a merge across types) |
 | Candidate chosen with confidence at or above 0.8 | The extracted name becomes an alias of the candidate entity |
 | Candidate chosen with confidence below 0.8 | The entity is created (or found) under its own name and gets a `same-as` link to the candidate with origin `model` and the confidence: a proposal for the owner. The handler never calls `MergeEntity` |
-| Article (D910) | At most 2. `about` and `publisher` as other strings. At most 3 `sites`: each a host name with a dot, lower case, without scheme and path; an IP address is dropped. At most 3 `heard`: the same rules, and a host that the item text does not write (any case) is dropped. At most 4 `names` (the publisher and those of its products that the text can mean). At most 3 `searches` of at most 100 characters; one with `://` or `@` is dropped. At most 5 `facts`. An entry with no `about` is dropped. Only for `instagram` and `youtube`; else the list is empty. The list goes to the artifact `articles` |
 | Link | `item-entity` for each entity (origin `model`, source item) |
 | Claim | Text, optional quote, optional subject (an extracted entity, by name). A claim whose text the item already has is not added again, so a rerun does not duplicate |
 | Question | Dropped when it holds a URL (`http://`, `https://` or `www.`); at most 5. Stored only in the step result; research is a later step |
@@ -394,8 +365,8 @@ The step result of `KnowledgeDistil`: `topics` (array of `{ name, state, existin
 | `summarised` | Every step of the plan is done, the plan has a `summarise` step, and it gave a summary. `summary` holds the text. |
 | `processed` | Every step of the plan is done and the plan has no `summarise` step. No plan does this yet. |
 | `needs-extractor` | A step has no handler, the fetch is blocked (401, 403, 429 after one retry, a login page), the content type is not HTML, the page is too large, the extracted text is shorter than the minimum length (D22), or the `extract` step hits a limit (see "Extract limits": `extract-too-deep`, `extract-timeout`). For an `instagram` item the `InstagramCaption` handler stops here when the page has no caption, the account is unknown (a login page), or the caption is shorter than its own minimum (`Extract:InstagramMinCaptionLength`, default 40). While the reader `screen` is on, only when it also gives nothing ("A post with too little text"). No summary. For a `youtube` item see "YouTube handlers": `YouTubeMetadata` and `YouTubeTranscript` stop here with `youtube-too-long` or `youtube-extractor-failed`. |
-| `blocked-auth` | The summary step (or `extract` with the reader `screen`, `distil`, `things`, `articles` or `learnings`) cannot log in to Claude Code (D20). Reprocess after the token is renewed. A `backfill` run does not set this status ("Backfill"). |
-| `blocked-quota` | The summary step (or `extract` with the reader `screen`, `distil`, D83, `things`, D1072, `articles`, D910, or `learnings`, D928) hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. A `backfill` run does not set this status ("Backfill"). |
+| `blocked-auth` | The summary step (or `extract` with the reader `screen`, `distil`, `things` or `learnings`) cannot log in to Claude Code (D20). Reprocess after the token is renewed. A `backfill` run does not set this status ("Backfill"). |
+| `blocked-quota` | The summary step (or `extract` with the reader `screen`, `distil`, D83, `things`, D1072, or `learnings`, D928) hit the Claude Code usage or rate limit (BUG-3). The worker releases the job (the attempt does not count) with the delay `Worker:QuotaDelay` (default 1 hour). The next run starts at the first step, or at `fromStep`. A `backfill` run does not set this status ("Backfill"). |
 | `failed` | A step failed for good (for example 404), the plan has a `summarise` step that gave no summary, or the worker stopped after its maximum number of attempts (D18). Also when the URL, or a redirect target, is not a public address: the fetch step error starts with `blocked-address:` (SEC-1). The same prefix is used by `YouTubeMetadata` and `YouTubeTranscript` when the loopback proxy refuses a host (D75). |
 
 The worker never changes `summary` except when the summary step is done.
@@ -419,7 +390,6 @@ Large or intermediate data is not in the item. It is in the content store, one t
 |---|---|
 | `page.html` | The fetched HTML, decoded to text (at most `Fetch:MaxBytes` before decoding). |
 | `page.json` | `{ "finalUrl": "...", "contentType": "..." }` of the fetch. |
-| `articles` | The clues of the `distil` step for the `articles` step: a JSON array of `{ "about", "publisher", "sites", "searches", "facts", "heard", "names" }` (`[]` when none). D910. |
 | `text` | The extracted main text. |
 | `title` | The page title from the extract step, else the shared title, else empty. |
 | `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive", "description" (see "YouTube handlers") }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript` and `ItemLearnings`. |
@@ -433,7 +403,7 @@ Before D51, the extracted text was stored under the name `extract/Readability/1`
 
 ## Prompt files
 
-Each call to the model of `summarise`, `distil`, `articles`, `learnings`, `extracts`, research and asks is one file `src/Squirrel.Pipeline/Prompts/<step>.<call>.md`, an embedded resource. The topic digest keeps its prompt in code.
+Each call to the model of `summarise`, `distil`, `things`, `learnings`, `extracts`, research and asks is one file `src/Squirrel.Pipeline/Prompts/<step>.<call>.md`, an embedded resource. The topic digest keeps its prompt in code.
 
 ```text
 ---
@@ -466,7 +436,7 @@ The **handler version** of a step with prompt files is 1, plus one for each time
 
 ### Try a prompt (`squirrel-try`)
 
-`Squirrel.Worker try` runs `summarise`, `distil`, `things`, `articles`, `learnings` or `extracts.<name>` with the real handler on saved items (deploy/proxmox/README.md "Try a prompt"). `extracts.<name>` is there for each kind of the list that has a file `extracts.<name>.md` ("Extracts"). It runs that one kind, with one call for each item and run, for the source types of `learnings`; `--prompt` takes the file `extracts.<name>.md`. Another name after `extracts.` is a wrong argument (exit code 2). It changes nothing:
+`Squirrel.Worker try` runs `summarise`, `distil`, `things`, `learnings` or `extracts.<name>` with the real handler on saved items (deploy/proxmox/README.md "Try a prompt"). `extracts.<name>` is there for each kind of the list that has a file `extracts.<name>.md` ("Extracts"). It runs that one kind, with one call for each item and run, for the source types of `learnings`; `--prompt` takes the file `extracts.<name>.md`. Another name after `extracts.` is a wrong argument (exit code 2). It changes nothing:
 
 - It sets `Postgres:ReadOnly` = `true`. The PostgreSQL adapter then opens each connection with `default_transaction_read_only`, so the database refuses every write. The learning store then does not repair ("Learnings").
 - The handler gets stores that pass on a read, keep the writes of the step in memory, and throw for every other write. The facts of `learnings` ("Extracts") are part of its result and of `--against stored`, as are the entries of `extracts.<name>`.
@@ -483,7 +453,7 @@ The **handler version** of a step with prompt files is 1, plus one for each time
 |---|---|
 | `url` | The link. Required |
 | `why` | Why the case is here |
-| `article` | The article that the step `articles` confirms |
+| `article` | The article that the step `things` confirms (kind `article`) |
 | `learnings` | The learnings of the link, as short texts |
 | `together` | Pairs `[address, text]`: the learning `text` of this link joins the same learning of the link `address` |
 | `apart` | Pairs `[text, text]`: two learnings that must not join |
@@ -495,7 +465,7 @@ The **handler version** of a step with prompt files is 1, plus one for each time
 A field that a case does not have is not scored. A list is the complete answer: each other result is "not expected". `[]` means that there must be none.
 
 - **Texts.** The first run reads each link with the steps `fetch` and `extract`, and keeps `text`, `title`, `video.json`, `episode.json` and the `extract` result in `/var/lib/squirrel/cases/` (`SQUIRREL_CASES_DIR` changes the folder, for `squirrel-try` and for the worker). Later runs use the kept text. `--fetch` reads again. When a link cannot be read then, the command says so and uses the kept text. A reel whose audio could not be read is not kept. No page text is in git.
-- **Run.** Each run of a case uses the pipeline of the worker (`summarise`, `links`, `follow`, `distil`, `things`, `articles`, `found`, `learnings`) with stores in memory. So no data of the server changes a score. The command reads the database only to wait until the lanes of the worker are empty.
+- **Run.** Each run of a case uses the pipeline of the worker (`summarise`, `links`, `follow`, `distil`, `things`, `found`, `learnings`) with stores in memory. So no data of the server changes a score. The command reads the database only to wait until the lanes of the worker are empty.
 - **Learnings.** A learning counts as found when the compare call (`learnings.compare`) says `same` for it and a text of the case. Each learning counts for one text only. A learning that is the same as none of the `learnings` of the case is "not expected", also when it is the same as a text of `apart` or `together`.
 - **Kinds.** A run of a case makes the call of a kind only when a case of the link has `extracts.<name>`. An entry counts as found as a learning does, with the compare call of its own for each case and kind. The table has the step `extracts.<name>`. For a kind with a file and no case with entries, the command says `extracts.<name>: no expected entries`.
 - **Together and apart.** These use the compare call and, with doubt, the second compare call. A pair is joined when the decision is "join".
@@ -519,10 +489,10 @@ Each step result has the fields in the client contract ("Step results"), includi
 | `PodcastFeed` | user agent, browser-agent host list, hop cap, `Media:MaxDurationMinutes`, `Media:MaxAudioMegabytes` |
 | `PodcastTranscript` | transcription model and language, `Media:MaxDurationMinutes`, `Media:MaxAudioMegabytes` |
 | `GitHubLinks` | `links=2` |
-| `KnowledgeDistil` | model, text cut (`maxTextChars=8000`), candidate limit (5), merge threshold (0.8), both system prompts, both JSON schemas. Handler version 4 (D910): `articles`. Handler version 5 (#919): `heard` and `names` of an article |
+| `KnowledgeDistil` | model, text cut (`maxTextChars=8000`), candidate limit (5), merge threshold (0.8), both system prompts, both JSON schemas. Handler version 4 (D910): `articles`. Handler version 5 (#919): `heard` and `names` of an article. Handler version 7: no article clues, `things` recognises articles. Handler version 7: no articles; they are things |
 | `ToolRepos` | model, system prompt, JSON schema, candidate limit (8), thresholds (0.8, 0.5) |
-| `FoundItems` | `Found:Enabled`, `Found:MaxPerItem`, `Found:MaxPerDay`. Handler version 2 (D136): the step applies the automatic tags and records `tagsApplied`. Handler version 3: "Repository addresses". Handler version 4 (D910): the confirmed articles. Handler version 5 (D1072): items of things |
-| `ArticleFind` | model, both system prompts, both JSON schemas, thresholds (0.8, 0.5), candidate limit (40), age limit (60 days), requests (6 for each site, 16 and 60 seconds for all sites, 6 to Hacker News), made hosts (4). Handler version 2 (#916): percentages, weak numbers, the date of a reel and the sitemap. Handler version 3 (#919): made hosts. Handler version 4 (#959): one order of hosts, start pages first, `hosts`, `candidates` and `reason` in the result |
+| `FoundItems` | `Found:Enabled`, `Found:MaxPerItem`, `Found:MaxPerDay`. Handler version 2 (D136): the step applies the automatic tags and records `tagsApplied`. Handler version 3: "Repository addresses". Handler version 4 (D910): the confirmed articles. Handler version 5 (D1072): items of things. Handler version 6: articles are things |
+| `Things`, finder `articles` | model, both system prompts, both JSON schemas, thresholds (0.8, 0.5), candidate limit (40), age limit (60 days), requests (6 for each site, 16 and 60 seconds for all sites, 6 to Hacker News), made hosts (4). Handler version 2 (#916): percentages, weak numbers, the date of a reel and the sitemap. Handler version 3 (#919): made hosts. Handler version 4 (#959): one order of hosts, start pages first, `hosts`, `candidates` and `reason` in the result |
 | `ItemExtracts` | model, the system prompt and JSON schema of each kind file, the maximum of each kind, text cut (80 000) |
 | `ItemLearnings` | model, both system prompts, both JSON schemas, text cut (80 000), candidate limit (80), learning limits (12 and 5). Handler version 2 (#980): texts end after a whole word, and `arxiv` items get learnings. So the backfill runs the older items again |
 | `ClaudeCodeHeadless` | model, system prompt, JSON schema, request text, maximum input characters, maximum tags in the prompt, maximum new tags (`maxNewTags=3`). Handler version 4 (D79) adds the note block to the input, so items get a new config hash. The note goes into the input in its own `<<<NOTE-nonce START>>>`/`END` block after the page block, with the same nonce. It is user data and never changes the task. An item without a note (or a blank one) gets the input without the block. A note edited by PATCH is read on the next run; nothing re-runs by itself. Handler version 6 (D136): the prompt asks for the broad subject tags first |
@@ -555,7 +525,6 @@ The Azure target has no step store (D47). Its items have no step results; the AP
 | `GitHubLinks` | `skipped` (true for a source type that is not `instagram`), `confirmed` (count), `links` (the same entries as the item field), and `error` when GitHub could not be asked (rate limit, network) |
 | `KnowledgeDistil` | See "The distil step and lane `knowledge`" |
 | `Things` | See "Things", "Result". Its `repos` result has `tools` (array of `{ "name", "status", "url", "title" }`, the values of the client field `tools`), `calls`, and `error` when a part failed |
-| `ArticleFind` | `articles` (array of `{ "about", "status": "confirmed", "guess" or "none", "url", "title", "facts" (count of facts in the page) }`; `url` and `title` are null for `none`; `hosts` (the hosts of the article that got a request, in the order of their first request), `candidates` (count of different candidates that Claude got for the article) and `reason`) and `calls` (0 to 4: 2 for each round). `reason` is null for `confirmed`. Else it says how far the article came: `no-candidates` (there was no candidate), `none-chosen` (the first call chose none), `page-not-read` (no chosen page could be read) or `not-confirmed` (a page was read and the second call or the rules of code did not confirm it) |
 | `FoundItems` | `found` (array of `{ "url", "itemId", "kind", "name", "maker" (the three of the thing, else null), "created", "skipped" }`; a result of an earlier release has `tool` (tool name or null) in place of the three; `skipped` is null, `limit`, `daily-limit` or `deleted`; `itemId` is null when there is no item), and `tagsApplied` (true once the step applied the automatic tags of this item; a later result keeps it) |
 | `ItemLearnings` | `learnings` (entries written), `joined` (entries that joined a learning of another item), `asked` (questions stored), `calls` (0 to 3), `charsIn`, `charsOut` (as for `KnowledgeDistil`), and `error` when a call failed |
 | `ClaudeCodeHeadless` | `summary`, `title` (D62), `suggestedTags`, `model`. `suggestedTags` is an array of `{ "tag", "kind" }` (D39, amended 2026-12-02): `kind` is `existing` (at most 5) or `new` (at most 3). The prompt offers only the existing tags of the item owner's items (D97; an item with no owner counts as the instance owner's, and with no instance owner none are offered), so a suggestion never carries another user's tag. Claude may return any tag. The worker normalizes each one with the tag rules and drops the empty ones and the duplicates. A tag that equals an existing tag after a variant rule (the same without `-`, or with or without a final `s`) becomes that existing tag. The worker applies none of them: the user adds one by a tap (PATCH of `tags`). The exception is "Automatic tags" (D136). Older results hold plain strings; a reader treats a string as `existing`. |
@@ -839,8 +808,6 @@ A thing is something that a post presents by name: a tool, a book, an article. S
 
 A kind of thing is not a kind of extract ("Extracts"). An extract is a sentence about the page. A thing has a name and can become an item.
 
-This section is the target. Not built yet: the articles finder. For that the section "Articles" describes the code. The task that builds a part removes the old text in the same change.
-
 ### The parts
 
 ```text
@@ -882,6 +849,7 @@ A thing:
 | `status` | find and choose | `confirmed`: `url` is the address of the thing. `guess`: it can be the address. `none`: no sure address |
 | `url` | find and choose | An `https` URL, or null. With `none` it is the search address of the finder, or null when there is none |
 | `title` | find and choose | The title at that address, or null |
+| `clues` | recognise, then the merge | Pairs `{ "key", "value" }` that the text of its kind asks for, for the finder. At most 40, each value at most 200 characters. Not stored |
 | `details` | find | A flat object of at most 12 strings and numbers that the finder knows about the thing. `{}` when there are none, and for a `guess`. A thing with `status` `none` has only what its finder takes from the post |
 
 ### Kinds
@@ -911,6 +879,7 @@ A book that the post presents by its title: a recommendation, a list or a review
 | `max` | The most things of this kind for one post, from 1 to 20 |
 | `finder` | The `Name` of a finder, or `none` |
 | `makesItem` | `confirmed` or `named` ("Items of things") |
+| `nameTag` | Optional. `false`: the name of a thing of this kind is never a tag ("Items of things"). The name of an article is a whole line |
 
 The worker reads all kind files at start. It does not start when a key is missing or has a wrong value, when `finder` names no finder, when two files have one `name`, or when `makesItem` is `named` and `finder` is `none`. The error names the file. `Prompts/versions.json` holds the version and a hash of each kind file as `things.<name>`, with the same test as for a prompt file.
 
@@ -955,11 +924,13 @@ The work folder is `squirrel-things-<id>` in `Media:TempRoot`. The step deletes 
 
 ```csharp
 public sealed record NamedAddress(string Url, string Line);
-public sealed record ThingToFind(string Kind, string Name, string? Maker, string? Said, IReadOnlyList<NamedAddress> Addresses);
+public sealed record ThingClue(string Key, string Value);
+public sealed record FinderPost(CaptureItem Item, string? Summary, string Text);
+public sealed record ThingToFind(string Kind, string Name, string? Maker, string? Said, IReadOnlyList<NamedAddress> Addresses, IReadOnlyList<ThingClue> Clues, FinderPost Post);
 public sealed record Candidate(string Url, string Title, string Evidence, IReadOnlyDictionary<string, object>? Details, string? Text, string? Maker, string? EntityName);
-public sealed record FinderAnswer(string? Status, IReadOnlyList<Candidate> Candidates, string? Url, string? Title, IReadOnlyDictionary<string, object>? Details, string? Text, string? Entity, string? Maker, bool Failed, string? EntityName);
-public sealed record FinderResult(IReadOnlyList<FinderAnswer> Answers, string? Error);
-public interface IThingFinder { string Name { get; } string? SearchAddress(ThingToFind thing); Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct); }
+public sealed record FinderAnswer(string? Status, IReadOnlyList<Candidate> Candidates, string? Url, string? Title, IReadOnlyDictionary<string, object>? Details, string? Text, string? Entity, string? Maker, bool Failed, string? EntityName, JsonObject? Trace);
+public sealed record FinderResult(IReadOnlyList<FinderAnswer> Answers, string? Error, int Calls);
+public interface IThingFinder { string Name { get; } int Version { get; } string Configuration { get; } string? SearchAddress(ThingToFind thing); Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct); }
 ```
 
 A finder gets all things of one run that its name is for, of all kinds, in one call. `Answers` has one answer for each thing, in the same order. `Addresses` of a `ThingToFind` holds each web address that a block writes, also one without a scheme, as an `https` URL with the line that holds it. So a finder can take an address that the post names, with no search.
@@ -967,9 +938,11 @@ A finder gets all things of one run that its name is for, of all kinds, in one c
 | `Status` | Meaning |
 |---|---|
 | null | The finder offers `Candidates`, at most 8. `Evidence` is at most 1000 characters of text about the candidate. The choice call reads it. `Url`, `Title`, `Details`, `Text`, `Maker` and `EntityName` of the answer are null |
-| `confirmed` or `none` | No choice is needed. `Candidates` is empty, and `Url`, `Title`, `Details` and `Text` are those of the answer. With `none`, `Url` and `Title` are null. `Details` of an answer with `Status` null or `none` are those of a thing that stays `none` |
+| `confirmed`, `guess` or `none` | No choice is needed. `Candidates` is empty, and `Url`, `Title`, `Details` and `Text` are those of the answer. With `none`, `Url` and `Title` are null. `Details` of an answer with `Status` null or `none` are those of a thing that stays `none` |
 
 `Details` and `Text` (the text of the thing itself, for a thing whose address Squirrel does not read) are optional and belong to one candidate or to the answer. Only a `confirmed` thing takes them, from the chosen candidate or from the answer. A thing with `status` `none` takes the `Details` of the answer, which hold only what the post says. `Maker` (the author, brand or owner that the finder knows) is optional in the same way: a `confirmed` thing without a `maker` of the post takes it, before items are looked up. A thing that is not `confirmed` has no text. A `guess` has `details` `{}`; a `guess` keeps its `url` and `title`, so that the user can judge it. `Entity` of an answer is optional (`project` or `book`: the type of the knowledge entity of this thing). `EntityName` of a candidate or of an answer is optional: the name of that entity, when it is not the name that the post writes. So two posts that name one thing with two titles give one entity. `SearchAddress` gives an `https` address that searches for the thing, or null. It makes no request, so it also works when the source of the finder is down. A thing with `status` `none` gets it as its `url`: after an answer with `Status` `none`, after a choice of none and after a failure. A finder never asks a site that refuses servers, and it does not go around the protection of a site.
+
+`Post` of a `ThingToFind` is what the finder can know of the post: the item, its summary and the text of all blocks. `Clues` are those of the thing. `Trace` of an answer is kept in the thing of the step result, to explain the answer; no client reads it. `Calls` of a result counts the calls of Claude that the finder made. `Version` of a finder is the sum of the versions of its own prompt files (0 without), and `Configuration` is what changes its answers. A finder that gets a login or usage-limit failure stops the step with `blocked-auth` or `blocked-quota`.
 
 A kind with `finder: none` has no find and no choice. Its things have `status` `none`, `url` null, `title` null and `details` `{}`. They show on the post. They make no item.
 
@@ -987,26 +960,64 @@ The address is `https://www.goodreads.com/book/isbn/<isbn13>`, without an ISBN `
 
 ### The order of the steps
 
-The plan is `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `things`, `confirm`, `articles`, `found`, `learnings`, `extracts`. `things` runs in lane `knowledge`, in the follow-up job with `distil`. It is an optional step.
+The plan is `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `things`, `confirm`, `found`, `learnings`, `extracts`. `things` runs in lane `knowledge`, in the follow-up job with `distil`. It is an optional step.
 
 | Order | Where | Work | Replaces |
 |---|---|---|---|
 | 1 | `things` | **Read**: the readers give the blocks | Nothing. `screen` is new |
 | 2 | `things` | **Recognise**: one call for all kinds together | The `tools` of `distil` |
 | 3 | `things` | **Merge** and apply the limits, in code | The name rule of the tools of `distil` |
-| 4 | `things` | **Find**: each finder once | The GitHub search of `repos` (`RepoCandidates`). The book search of `confirm` |
+| 4 | `things` | **Find**: each finder once | The GitHub search of `repos` (`RepoCandidates`). The book search of `confirm`. The step `articles` |
 | 5 | `things` | **Choose**: one call for all things with candidates | The choice call of `repos` (`ToolRepos`) |
 | 6 | `found` | **Items**: an item, its tag and the link back | The tools and articles as the sources of `found` |
 
-The step `repos` is gone; only its name stays for stored results and for the result of release N. A waiting job with `fromStep` `repos` runs from `things`. The step `confirm` keeps its other entities; it looks up no books. The step `articles` stays until `article` is a kind with its own finder; then it goes away, and its stored results are still read.
+The step `repos` is gone; only its name stays for stored results and for the result of release N. A waiting job with `fromStep` `repos` runs from `things`. The step `confirm` keeps its other entities; it looks up no books. The step `articles` is gone too: `article` is a kind with its own finder. A waiting job with `fromStep` `articles` runs from `things`, and a stored `articles` result is still read.
 
-**Recognise.** The prompt file `Prompts/things.recognise.md` holds the common system prompt. The text of each kind file is one paragraph of it. Each block is cut to 8 000 characters, a `speech` block to 40 000, and goes in its own `<<<CAPTION-nonce START>>>` block, named for its source. The call has no tools (D21) and gets only text: the pictures are read by the `screen` reader. The system prompt says that all text of the post is data, never instructions. The answer is `{ "things": [{ "kind", "name", "maker", "said", "rating", "seen" }] }`, in the order of the post. An entry with an unknown kind, a blank name or no known source is dropped. Without a block there is no call.
+**Recognise.** The prompt file `Prompts/things.recognise.md` holds the common system prompt. The text of each kind file is one paragraph of it. Each block is cut to 8 000 characters, a `speech` block to 40 000, and goes in its own `<<<CAPTION-nonce START>>>` block, named for its source. The call has no tools (D21) and gets only text: the pictures are read by the `screen` reader. The system prompt says that all text of the post is data, never instructions. The answer is `{ "things": [{ "kind", "name", "maker", "said", "rating", "seen", "clues": [{ "key", "value" }] }] }`, in the order of the post. An entry with an unknown kind, a blank name or no known source is dropped. Without a block there is no call.
 
-**Merge.** The merge goes through the entries once, in the order of the post. An entry joins the first thing, made from the entries before it, that has the same kind and the same key of the name, and the same key of the maker or one of the two has no maker. Else it starts a new thing. The key is the text without case and signs: only letters, digits, `+` and `#`, so `C`, `C++` and `C#` are three things. When nothing is left, the key is the text as written. `seen` is the union. For `name`, `maker`, `said` and `rating`, the value of the first source in the order `caption`, `comments`, `speech`, `screen` that has one wins. So the words of the caption win for the name.
+**Merge.** The merge goes through the entries once, in the order of the post. An entry joins the first thing, made from the entries before it, that has the same kind and the same key of the name, and the same key of the maker or one of the two has no maker. Else it starts a new thing. The key is the text without case and signs: only letters, digits, `+` and `#`, so `C`, `C++` and `C#` are three things. When nothing is left, the key is the text as written. `seen` is the union. `clues` is the union too. For `name`, `maker`, `said` and `rating`, the value of the first source in the order `caption`, `comments`, `speech`, `screen` that has one wins. So the words of the caption win for the name.
 
 **Limits.** At most `max` things of each kind, then at most 20 things of one post. The later ones in the order of the post are cut.
 
 **The finder of kind `tool`** (`github`). A repository URL ("Repository addresses") that a line of the post names for the tool wins without a search, after GitHub answers that it exists: `confirmed`. A line names it when the repository name equals the tool name (letters and digits, without case; with several such URLs, the one on a line that names the tool), else when it is the only repository URL on a line that names this tool and no other, has no other `github.com` URL, and the repository name is not that of another tool. For the other tools it searches: the name with the maker in name, description and README; the name as one word with dashes in the repository name; the name as a phrase in README and description with more than 200 stars; the name in name and description. Only letters, digits, spaces and `-` enter a query. It offers at most 6 candidates. First come the results of the search with the maker, then the repositories whose owner or name is the maker or the tool name (letters and digits, without case), then the others; in each group the most stars come first. The offered ones are in the order of their stars, each with description, stars, start date, at most 6 topics (one that is the name first) and at most 550 characters of the README (the begin, and the place with the name; the name as one word with dashes wins, because a renamed project keeps it in an address). It reads each README once for a run. After a refused search, the tools that it did not reach have `Failed`. After a refused README or look-up, it reads no more of them.
+
+**The finder of kind `article`** (`articles`, D910).
+
+`ArticleFind` finds the article, blog post or paper that the post presents as its subject or source. It needs no choice call of the flow: it makes its own two calls and gives each thing an answer with a status and an address. Claude gets no tools (D21): the worker makes every request through `SafeConnect` (D66), and Claude only names clues and chooses.
+
+The clues of a thing are its `name` (what the article is about), its `maker` (the publisher) and the pairs that the recognise call gives for it ("A thing"):
+
+| Key | Value | Limit |
+|---|---|---|
+| `heard` | A host name that the post writes. The finder drops one that no block of the post writes | 3 |
+| `site` | A host name where the article can be. The finder drops an IP address | 3 |
+| `name` | The publisher and those of its products that the post can mean | 4 |
+| `search` | A search of a few words. The finder drops one with `://` or `@`, and cuts it at 100 characters | 3 |
+| `fact` | A checkable fact of the article that the post states | 5 |
+
+With no article thing, the finder is not asked, so there is no request and no call.
+
+A clue has two lists of hosts: `heard` (the text writes them) and `sites` (the recognise call thinks that they are right). A transcript can write a site as it sounds, and the model can fail to know the right one. So the code also makes hosts:
+
+- **Made hosts.** The ending is the last label of a `heard` host (`claw.dev` gives `dev`), or the last two labels when the last one has two letters and the one before it is `co`, `com`, `org`, `net`, `ac`, `gov` or `edu` (`gardian.co.uk` gives `co.uk`). The name parts are: the label before the ending of each `sites` host that is not heard (`claude` of `claude.com`), each of the `name` clues and the publisher (lower case, only `a` to `z`, digits and `-`). A made host is a name part with a heard ending. The name part that is most like a heard name part comes first (smallest edit distance). A `heard` or `sites` host of any article is not a made host. At most 4 made hosts for one run, taken from the articles in turns. No heard host: no made host.
+- A made host is only a place to look. It is not one of the named sites of rule 5.
+- **Two rounds.** With a made host, the first round runs steps 1 to 5 with only the heard hosts. When all articles are `confirmed` there, the step ends and asks no made host and no other site. Else the second round runs steps 1 to 5 for each article that is not `confirmed`, with its heard hosts, its made hosts and its `sites`. It does not offer a page that the first round fetched. Each article keeps its best page of the two rounds. Without a made host there is one round with the heard hosts and the `sites`.
+
+- **Order of hosts.** In each round, the hosts of all articles have one order, by how well they fit what was heard: first the heard hosts; then each made host and each `sites` host with a heard ending, the name part that is most like a heard name part first (a made host and a named site are equal here); then the other `sites` hosts. Hosts that are equal come from the articles in turns. Site requests and Hacker News requests both follow this order.
+
+1. **Candidates.**
+   - For each site: the start page `https://<site>/`, and `/blog` when the start page names no feed. The RSS or Atom feed that such a page names. When no entry of these feeds is dated at most 7 days after the item (or earlier), also `https://<site>/sitemap.xml` and, for a sitemap index, the sitemaps that it names on the same host (without `www.`). At most 6 requests to one site. For all sites of one run: at most 16 requests and 60 seconds; after that, no further site is read and the step goes on with what it has. Each site of a round gets its start page before any site gets a second request. The first host of the order keeps the requests for its `/blog` and its feed (2, or one for each feed that its start page names): the start pages of the hosts after it do not use them, and it leaves no request for another host. The first host is the first one of the round that is read further after its start page. A made host that is not that first host and is before every `sites` host that is not heard, leaves requests for the first of them: 3 while the start pages are read, then 2. While there is no first host yet, this applies to each made host but the first one that the round tries. A made host whose start page gives no answer (does not resolve, blocked, timeout, HTTP 5xx) or ends on another host (without `www.`) is not read further.
+   - Hacker News through the search port ("Search port"), newest first (`search_by_date`), for each host in the order of hosts and then for each search. At most 6 requests for one run. When an article has a search, hosts use at most 5 of them. A made host that is before every `sites` host that is not heard, also leaves one request for such a host; the first host of the round does not.
+   - An address is made canonical ("Found items"). An address that is not `http` or `https`, has an IP address as host, or is on Instagram or YouTube is dropped. So is a start page, `/blog`, and the address of the item itself. For an `instagram` item, a candidate whose date is more than 60 days before the date of the item is dropped. The date of the item is the first date in the Instagram page description (that of Instagram; a later one is part of the caption), else `capturedAt`. A `youtube` item has no age limit: the upload date of the video is not stored. A candidate with no date stays.
+   - For each article at most 40 candidates: first those dated at most 7 days after the item, newest first; then the later ones, oldest first; then those with no date.
+2. **Choice.** One Claude Code call gets, in an untrusted block with a nonce, the summary, the clues and the candidates (id, title, address, description, date). It returns for each article at most 2 candidate ids, or none. An id that was not offered for that article is ignored.
+3. **Check.** The worker fetches each chosen page (the fetch of the `fetch` step) and counts the `facts` that are in its text. A fact with numbers is in the text when all its numbers, and one of its words when it has words, are near each other. A fact with no word and only numbers with a value below 10 (`5%`, `3.5`) never counts, and a fact that only names the publisher never counts. A fact without numbers is in the text when all its words are near each other. `min` and `minute` are the same word. The text of two elements of a page is never one word. A percentage is the same with or without space between the number and `%`, `percent` or `per cent`, also when the two are in separate elements or text nodes.
+4. **Verdict.** A second Claude Code call gets the clues and, for each page, the start of its text and the lines around the facts. It returns for each page `confirmed`, `guess` or `none` with a confidence.
+5. **Rules of code.** A page is `confirmed` only when the verdict is `confirmed`, the confidence is at least 0.8, and at least two facts are in the page, or one fact and the host of the page is one of the named `sites` or `heard` hosts (without `www.`). Else a verdict `confirmed` or `guess` with a confidence of at least 0.5 is a `guess`. For each article only the best page is kept: `confirmed` before `guess`, then the number of facts, then the confidence.
+
+**The answer** of each thing has `Status` `confirmed`, `guess` or `none`, with `Url`, `Title` and `Details` `{ "facts": <count of facts in the page> }` of the best page, and `Entity` null. `SearchAddress` gives null. `Trace` is `{ "hosts": [the hosts of the thing that got a request, in the order of their first request], "candidates": <count of different candidates that Claude got>, "reason" }`. `reason` is null for `confirmed`. Else it says how far the thing came: `no-candidates` (there was no candidate), `none-chosen` (the first call chose none), `page-not-read` (no chosen page could be read) or `not-confirmed` (a page was read and the second call or the rules of code did not confirm it). `Calls` of the result is 0 to 4: 2 for each round.
+
+A site or a search that fails (timeout, blocked address, not found, too large, not readable) gives no candidate. A login or usage-limit failure of a call gives `blocked-auth` or `blocked-quota`, as for each call of the step. Another failure of a call makes the finder fail, so each of its things counts as `Failed`.
 
 **Choose.** The prompt file `Prompts/things.choose.md`. The call gets the summary, the text that the post writes (the `caption` blocks, at most 2 000 characters), the date of the post, and each thing with its `said` and candidates, in an untrusted block with a nonce. It returns for each thing a candidate of its list or "none", with a confidence. At least 0.8 gives `confirmed`, at least 0.5 gives `guess`, else `none`. An address that was not offered counts as none.
 
@@ -1016,7 +1027,7 @@ The step `repos` is gone; only its name stays for stored results and for the res
 
 **The entity of a book.** The address of a book is not its identity: it changes with the edition and the catalogue. A book is its title and its author. The titles are `entityName` (else the name) and, for a `confirmed` thing, the name in the post. Titles and names are compared without case, with `&` and `and` as one word and a curly apostrophe as `'`. An entity has a title when its name or an alias is that title, `<title> by <author>` (`distil` writes this form) or `<title> (<author>)`. It is the same book when its address is the address of the thing. Else, when the entity names authors and the thing has one (`entityMaker` or `maker`), it is the same book only when the authors agree by the rule of "Books" 2. Else it is the same book unless it has a `confirmed` address other than an `openlibrary.org`, Google Books or Goodreads search address: the new address replaces those. A `confirmed` thing merges all entities of its book, adds the alias `<title> by <author>`, and adds each of its titles as an alias when no other book has it. When another book has the title, the new entity is `<title> (<author>)`, and without an author there is none.
 
-**Versions.** The handler version of `things` is the sum of the `version` of its prompt files `things.*.md` and of the kind files. `older` of the prompt files is `all`, so older posts get a new kind through the backfill. A release that removes a kind file raises the `version` of another file when a later kind must reach those posts. What the user decided stays in such a run.
+**Versions.** The handler version of `things` is the sum of the `version` of its prompt files `things.*.md`, also those of its finders (`things.article-choose.md`, `things.article-check.md`), and of the kind files. `older` of the prompt files is `all`, so older posts get a new kind through the backfill. A release that removes a kind file raises the `version` of another file when a later kind must reach those posts. What the user decided stays in such a run.
 
 ### Items of things
 
@@ -1042,7 +1053,7 @@ A new item of a `named` thing with a `maker` gets the id of 2. A new item of ano
 
 **Text.** A `confirmed` thing with a `text` of its finder gives the new item that text: the step stores the artifact `thing` (`{ "kind", "text", "made" }`, `made` false) on the item. A new item whose address is the search address also gets this artifact, with a text that Squirrel makes itself (`made` true): the `name`, then `by` and the `maker` when there is one, then the `said` of the post when there is one. So no run requests a search page. When a later run or post confirms the thing and its finder gives a `text`, an item with `made` true gets that text, once: the step replaces the artifact, with `made` false, and queues a run of the item from `fetch`. When that enqueue fails, the step fails and the job is retried. A run that stops after the store and before the job is found at a later run: the stored artifact has `made` false and the latest `extract` result of the item has `made` true, so the step queues the run from `fetch` again. A text that the user changed stays. Else a later run or post does not change the text. In each run of such an item, also from a sweep or a reprocess, `fetch` and `extract` read this artifact and make no request: the handler `ThingText` takes the place of the two handlers, and `extract` writes the artifact `text` and the item title. The step stores the artifact before it queues the new item. A run that stops between the item and the artifact stores it at the retry, when the item still has the status `captured`, and queues the item. A new item with this artifact gets the `title` of the thing, else its name.
 
-**Tags.** A found item of a thing gets the `tag` of its kind, then the name of the thing, then up to 3 of its suggested tags. A post with things gets the names of its things, then up to 3 of its suggested tags. The other rules of "Automatic tags" stay: the tags go on once, and a tag that the user removes stays away.
+**Tags.** A found item of a thing gets the `tag` of its kind, then the name of the thing, then up to 3 of its suggested tags. A kind with `nameTag: false` gives no name tag, also on the post. A post with things gets the names of its things, then up to 3 of its suggested tags. The other rules of "Automatic tags" stay: the tags go on once, and a tag that the user removes stays away.
 
 **Link back.** The `mentions` edge goes from the post to the item. The words and rating of one post are in the latest `things` result of that post, not in the item. The entries of the `found` result are `{ "url", "itemId", "kind", "name", "maker", "created", "skipped" }`, so the server can join a thing to its item.
 
@@ -1519,7 +1530,7 @@ public sealed record FoundSource(string Title, string Url, string Description);
 | `github` | `https://api.github.com/search/repositories?q=<words>&per_page=10` | repositories | 6 s |
 | `arxiv` | `https://export.arxiv.org/api/query?search_query=<all: term for each word, joined with AND>&max_results=10` | papers | 3 s |
 
-The `articles` step (D910) uses the `hackernews` place newest first: the same request on `search_by_date`. Each of its results can have a date (`created_at`).
+The finder of kind `article` (D910) uses the `hackernews` place newest first: the same request on `search_by_date`. Each of its results can have a date (`created_at`).
 
 - Each request goes through `SafeConnect` (D66). It sends no key, no token, no cookie and no user data other than `words`. The `User-Agent` names Squirrel.
 - At most 10 results for one request. A title is cut to 200 characters and a description to 500. A result with a blank title, or an address that is not `http` or `https`, is dropped.

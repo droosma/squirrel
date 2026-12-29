@@ -173,7 +173,6 @@ public partial class VaultE2ETests : IAsyncLifetime
             ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Links, "FakeLinks", _ => StepOutcome.Done([]))),
             ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Follow, "FakeFollow", _ => StepOutcome.Done([]))),
             ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Confirm, "FakeConfirm", _ => StepOutcome.Done([]))),
-            ServiceDescriptor.Singleton<IHandler>(new FakeHandler(PipelineSteps.Articles, "FakeArticles", _ => StepOutcome.Done([]))),
         };
         foreach (var fake in fakes.Reverse())
         {
