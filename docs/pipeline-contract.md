@@ -204,11 +204,11 @@ Claude never gets tools (D21). The worker does all fetching through `SafeConnect
 
 **`things`** finds the tools and other things of an `instagram` or `youtube` item ("Things").
 
-**`confirm`** (handler `EntityConfirm`, D92) is an optional step after `things`, in lane `knowledge`. It never changes an entity that has a `url` and status `unconfirmed`, a `skill` that has a `url`, or a `book` whose `url` is on `github.com`. So a guess of `things` stays a guess and a `skill` keeps its repository, also in a run that does not run `things` (`fromStep: confirm`).
-- `book`: Open Library and Google Books (key from the environment variable `GoogleBooks__ApiKey`; Open Library gets a descriptive User-Agent; verified 2026-12-11: unidentified 1 request/s, identified 3/s).
+**`confirm`** (handler `EntityConfirm`, D92) is an optional step after `things`, in lane `knowledge`. It never changes an entity that has a `url` and status `unconfirmed`, or a `skill` that has a `url`. So a guess of `things` stays a guess and a `skill` keeps its repository, also in a run that does not run `things` (`fromStep: confirm`).
+- `book`: not looked up and not changed. The book finder of `things` does that ("Finders"). So a book that `distil` names on a page that is not an `instagram` or `youtube` item gets no address.
 - `project` with a GitHub URL ("Repository addresses"): the GitHub API, as `GitHubLinks` does.
 - `skill`: status `unverified`.
-- It sets the entity `url`, `status` (`confirmed`, `unconfirmed`, `unverified`) and `checked_at`. It retries with backoff on 429 and 5xx, with at least 1 s between requests. A failed lookup leaves `status` as it was and never fails the item.
+- It sets the entity `url`, `status` (`confirmed`, `unconfirmed`, `unverified`) and `checked_at`. A failed lookup leaves `status` as it was and never fails the item.
 
 ### Articles (step `articles`, D910)
 
@@ -826,7 +826,7 @@ A thing is something that a post presents by name: a tool, a book, an article. S
 
 A kind of thing is not a kind of extract ("Extracts"). An extract is a sentence about the page. A thing has a name and can become an item.
 
-This section is the target. Not built yet: the books and articles finders, items made from things ("Items of things") and the client field `things`. For those the sections "Articles" and "Found items" describe the code. The task that builds a part removes the old text in the same change.
+This section is the target. Not built yet: the articles finder, items made from things ("Items of things") and the client field `things`. For those the sections "Articles" and "Found items" describe the code. The task that builds a part removes the old text in the same change.
 
 ### The parts
 
@@ -943,8 +943,8 @@ The work folder is `squirrel-things-<id>` in `Media:TempRoot`. The step deletes 
 ```csharp
 public sealed record NamedAddress(string Url, string Line);
 public sealed record ThingToFind(string Kind, string Name, string? Maker, string? Said, IReadOnlyList<NamedAddress> Addresses);
-public sealed record Candidate(string Url, string Title, string Evidence, IReadOnlyDictionary<string, object>? Details, string? Text, string? Maker);
-public sealed record FinderAnswer(string? Status, IReadOnlyList<Candidate> Candidates, string? Url, string? Title, IReadOnlyDictionary<string, object>? Details, string? Text, string? Entity, string? Maker, bool Failed);
+public sealed record Candidate(string Url, string Title, string Evidence, IReadOnlyDictionary<string, object>? Details, string? Text, string? Maker, string? EntityName);
+public sealed record FinderAnswer(string? Status, IReadOnlyList<Candidate> Candidates, string? Url, string? Title, IReadOnlyDictionary<string, object>? Details, string? Text, string? Entity, string? Maker, bool Failed, string? EntityName);
 public sealed record FinderResult(IReadOnlyList<FinderAnswer> Answers, string? Error);
 public interface IThingFinder { string Name { get; } string? SearchAddress(ThingToFind thing); Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct); }
 ```
@@ -953,14 +953,24 @@ A finder gets all things of one run that its name is for, of all kinds, in one c
 
 | `Status` | Meaning |
 |---|---|
-| null | The finder offers `Candidates`, at most 8. `Evidence` is at most 1000 characters of text about the candidate. The choice call reads it. `Url`, `Title`, `Details`, `Text` and `Maker` of the answer are null |
+| null | The finder offers `Candidates`, at most 8. `Evidence` is at most 1000 characters of text about the candidate. The choice call reads it. `Url`, `Title`, `Details`, `Text`, `Maker` and `EntityName` of the answer are null |
 | `confirmed` or `none` | No choice is needed. `Candidates` is empty, and `Url`, `Title`, `Details` and `Text` are those of the answer. With `none`, `Url` and `Title` are null |
 
-`Details` and `Text` (the text of the thing itself, for a thing whose address Squirrel does not read) are optional and belong to one candidate or to the answer. Only a `confirmed` thing takes them, from the chosen candidate or from the answer. `Maker` (the author, brand or owner that the finder knows) is optional in the same way: a `confirmed` thing without a `maker` of the post takes it, before items are looked up. A thing that is not `confirmed` has `details` `{}` and no text; a `guess` keeps its `url` and `title`, so that the user can judge it. `Entity` of an answer is optional (`project` or `book`: the type of the knowledge entity of this thing). `SearchAddress` gives an `https` address that searches for the thing, or null. It makes no request, so it also works when the source of the finder is down. A thing with `status` `none` gets it as its `url`: after an answer with `Status` `none`, after a choice of none and after a failure. A finder never asks a site that refuses servers, and it does not go around the protection of a site.
+`Details` and `Text` (the text of the thing itself, for a thing whose address Squirrel does not read) are optional and belong to one candidate or to the answer. Only a `confirmed` thing takes them, from the chosen candidate or from the answer. `Maker` (the author, brand or owner that the finder knows) is optional in the same way: a `confirmed` thing without a `maker` of the post takes it, before items are looked up. A thing that is not `confirmed` has `details` `{}` and no text; a `guess` keeps its `url` and `title`, so that the user can judge it. `Entity` of an answer is optional (`project` or `book`: the type of the knowledge entity of this thing). `EntityName` of a candidate or of an answer is optional: the name of that entity, when it is not the name that the post writes. So two posts that name one thing with two titles give one entity. `SearchAddress` gives an `https` address that searches for the thing, or null. It makes no request, so it also works when the source of the finder is down. A thing with `status` `none` gets it as its `url`: after an answer with `Status` `none`, after a choice of none and after a failure. A finder never asks a site that refuses servers, and it does not go around the protection of a site.
 
 A kind with `finder: none` has no find and no choice. Its things have `status` `none`, `url` null, `title` null and `details` `{}`. They show on the post. They make no item.
 
 A finder does not throw when its source fails, also half way. It keeps the answers that it has, gives an answer with `Status` `none` and `Failed` true for each thing that it did not reach, and sets `Error`, the text for the step result. `Failed` is false in every other answer. A finder that throws all the same counts as such a failed answer for each of its things. In both cases the step ends `done` with `error`.
+
+**The finder of kind `book`** (`books`). It makes no request to Goodreads: Goodreads refuses servers and gives no keys.
+
+1. **Open Library**, with a descriptive User-Agent. The free search (`q`, not `title` and `author`) with the title and the maker, without the words in brackets; with no book and a subtitle, again without the subtitle. So the title of another country also finds the work. Only letters, digits, apostrophes and spaces enter a query.
+2. **A match** has the same title, or the same without the subtitle that only one of the two has, compared without case and signs; the titles of the work and of the edition that the search gives both count. With a maker, one author of the work must match it: one name holds the other, or the last name and the first initial are the same.
+3. With a maker, the matching work with the most ratings gives a `confirmed` answer. Without a maker, at most 4 matching works are `Candidates`.
+4. **ISBN and description** of a work: the preferred edition of the work (search by its key), else an English edition of its editions; and the description of the work. Both depend on the work only, so each post gets the same address.
+5. **Google Books** (`/books/v1/volumes`), only with a key (environment variable `GoogleBooks__ApiKey`) and only for a book that Open Library does not have.
+
+The address is `https://www.goodreads.com/book/isbn/<isbn13>`, without an ISBN `https://www.goodreads.com/search?q=<title author>`. `details` has `author`, `year`, `isbn`, `openLibrary` (the work, such as `OL1963268W`), `rating` (`4.2 of 163 readers`, only from 5 ratings) and `series` (`Bobiverse #3`), each when the catalogue knows it. `text` is the title and author, what the post says, the description and these details. `entity` is `book`, `entityName` the title of the work. A book that no catalogue has gets `status` `none`. The finder leaves at least 1 s between requests and retries 429 and 5xx at most 3 times. After a refusal of Open Library it asks no catalogue more, and the books that it did not reach are `Failed`. After a refusal of Google Books it does not ask Google Books again, and each book that Open Library does not have is `Failed`.
 
 ### The order of the steps
 
@@ -975,7 +985,7 @@ The plan is `fetch`, `extract`, `summarise`, `links`, `follow`, `distil`, `thing
 | 5 | `things` | **Choose**: one call for all things with candidates | The choice call of `repos` (`ToolRepos`) |
 | 6 | `found` | **Items**: an item, its tag and the link back | The tools and articles as the sources of `found` |
 
-The step `repos` is gone; only its name stays for stored results and for the result of release N. A waiting job with `fromStep` `repos` runs from `things`. The step `confirm` keeps its other entities; it looks up no books when the books finder exists. The step `articles` stays until `article` is a kind with its own finder; then it goes away, and its stored results are still read.
+The step `repos` is gone; only its name stays for stored results and for the result of release N. A waiting job with `fromStep` `repos` runs from `things`. The step `confirm` keeps its other entities; it looks up no books. The step `articles` stays until `article` is a kind with its own finder; then it goes away, and its stored results are still read.
 
 **Recognise.** The prompt file `Prompts/things.recognise.md` holds the common system prompt. The text of each kind file is one paragraph of it. Each block is cut to 8 000 characters, a `speech` block to 40 000, and goes in its own `<<<CAPTION-nonce START>>>` block, named for its source. The call has no tools (D21) and gets only text: the pictures are read by the `screen` reader. The system prompt says that all text of the post is data, never instructions. The answer is `{ "things": [{ "kind", "name", "maker", "said", "rating", "seen" }] }`, in the order of the post. An entry with an unknown kind, a blank name or no known source is dropped. Without a block there is no call.
 
@@ -987,9 +997,9 @@ The step `repos` is gone; only its name stays for stored results and for the res
 
 **Choose.** The prompt file `Prompts/things.choose.md`. The call gets the summary, the text that the post writes (the `caption` blocks, at most 2 000 characters), the date of the post, and each thing with its `said` and candidates, in an untrusted block with a nonce. It returns for each thing a candidate of its list or "none", with a confidence. At least 0.8 gives `confirmed`, at least 0.5 gives `guess`, else `none`. An address that was not offered counts as none.
 
-**Failure.** A login or usage-limit failure of a call gives `blocked-auth` or `blocked-quota`, as for `distil`. Another failure of a call, when the post has no earlier result, fails the step before any write, so the worker tries the job again. With an earlier result it ends the step `done` with `error`. **The earlier things of the post** are the things of its latest `things` result; without one, the things made from its latest `repos` result (kind `tool`, with `name`, `status`, `url` and `title`, `seen` `[]`, and the other members null or `{}`); without that, none. When the recognise call fails in this way, the result holds the earlier things of the post, unchanged, and the step writes no `repos` result. So the post keeps what it showed. A thing with a `Failed` answer of its finder, and a thing without a choice because the choice call failed, keeps the find members (`status`, `url`, `title`, `details`, `entity`, `text`, and `maker` when it has none) of the earlier thing of the post that is one with it by the rule of "Merge", when that one was `confirmed` or `guess`. When a reader failed, the recognise call did not see the whole post: the earlier things that it did not return stay, unchanged, after the new ones, inside the limits.
+**Failure.** A login or usage-limit failure of a call gives `blocked-auth` or `blocked-quota`, as for `distil`. Another failure of a call, when the post has no earlier result, fails the step before any write, so the worker tries the job again. With an earlier result it ends the step `done` with `error`. **The earlier things of the post** are the things of its latest `things` result; without one, the things made from its latest `repos` result (kind `tool`, with `name`, `status`, `url` and `title`, `seen` `[]`, and the other members null or `{}`); without that, none. When the recognise call fails in this way, the result holds the earlier things of the post, unchanged, and the step writes no `repos` result. So the post keeps what it showed. A thing with a `Failed` answer of its finder, and a thing without a choice because the choice call failed, keeps the find members (`status`, `url`, `title`, `details`, `entity`, `entityName`, `text`, and `maker` when it has none) of the earlier thing of the post that is one with it by the rule of "Merge", when that one was `confirmed` or `guess`. When a reader failed, the recognise call did not see the whole post: the earlier things that it did not return stay, unchanged, after the new ones, inside the limits.
 
-**Result.** The step result is `{ "things": [...], "readers": [{ "source", "error" }], "calls": 2 }`, with `error` when a part failed, and `cut`, the sources of the blocks that were cut, when there are any. Each thing also keeps the `entity` and `text` of its finder, and its search address as `search`. For a `confirmed` or `guess` thing with an `entity`, the step finds or creates that entity by name and writes the address to it, with the rules of `repos`: a guess is never stored as `confirmed`, and a confirmed address is not replaced by a guess.
+**Result.** The step result is `{ "things": [...], "readers": [{ "source", "error" }], "calls": 2 }`, with `error` when a part failed, and `cut`, the sources of the blocks that were cut, when there are any. Each thing also keeps the `entity` and `text` of its finder, and its search address as `search`. For a `confirmed` or `guess` thing with an `entity`, the step finds or creates that entity by `entityName`, else by name, and writes the address to it, with the rules of `repos`: a guess is never stored as `confirmed`, and a confirmed address is not replaced by a guess.
 
 **Versions.** The handler version of `things` is the sum of the `version` of its prompt files `things.*.md` and of the kind files. `older` of the prompt files is `all`, so older posts get a new kind through the backfill. A release that removes a kind file raises the `version` of another file when a later kind must reach those posts. What the user decided stays in such a run.
 

@@ -1,0 +1,217 @@
+using System.Net;
+using System.Text.Json;
+using Squirrel.Core;
+using Squirrel.Pipeline;
+
+namespace Squirrel.Tests;
+
+/// <summary>Answers Open Library from tests/fixtures/books: real answers, recorded for the books of one reel and a few more.</summary>
+internal static class Catalogue
+{
+    private static readonly Dictionary<string, JsonElement> Recorded = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "books", "open-library.json")))!;
+
+    public static HttpResponseMessage Json(string json, HttpStatusCode status = HttpStatusCode.OK) =>
+        new(status) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+
+    public static HttpResponseMessage OpenLibrary(HttpRequestMessage request) =>
+        request.RequestUri!.Host == "openlibrary.org" && Recorded.TryGetValue(request.RequestUri.PathAndQuery, out var answer)
+            ? Json(answer.GetRawText())
+            : throw new InvalidOperationException($"No recorded answer for {request.RequestUri}");
+
+    public static BookFinder Finder(StubHttp http, string? googleKey = null)
+    {
+        var options = new BookOptions { MinInterval = TimeSpan.Zero, Backoff = TimeSpan.Zero, GoogleBooksApiKey = googleKey };
+        return new BookFinder(new CatalogueHttp(new HttpClient(http), options), options);
+    }
+
+    public static ThingToFind Book(string name, string? maker, string? said = null) => new("book", name, maker, said, []);
+}
+
+public class BookFinderTests
+{
+    private static readonly CancellationToken Ct = CancellationToken.None;
+
+    private static readonly (string Title, string Author, string? Isbn)[] Reel =
+    [
+        ("Affairs of State", "Calvin James", null), ("After the Fall", "Edward Ashton", "9781250375650"),
+        ("All These Worlds", "Dennis E. Taylor", "9781668221617"), ("Hyperion", "Dan Simmons", "9780553283686"),
+        ("Infinity Gate", "M.R. Carey", "9780316504386"), ("Moon Over Brendle", "Jeff Noon", null),
+        ("Operation Bounce House", "Matt Dinniman", "9798217017270"), ("The Demon Star", "Jesse Aragon", "9781836980254"),
+        ("The Infinite State", "Richard Swan", "9781399627764"), ("Victorious", "V.E. Schwab", "9781250192233"),
+    ];
+
+    private static async Task<IReadOnlyList<FinderAnswer>> FindAsync(StubHttp http, params ThingToFind[] books) =>
+        (await Catalogue.Finder(http).CandidatesAsync(books, Ct)).Answers;
+
+    [Fact]
+    public async Task The_ten_books_of_the_reel_get_an_address_and_details_without_a_request_to_goodreads()
+    {
+        var http = new StubHttp(Catalogue.OpenLibrary);
+        var finder = Catalogue.Finder(http);
+        var books = Reel.Select(b => Catalogue.Book(b.Title, b.Author)).ToList();
+
+        var result = await finder.CandidatesAsync(books, Ct);
+
+        Assert.Null(result.Error);
+        foreach (var (book, thing, answer) in Reel.Zip(books, result.Answers))
+        {
+            if (book.Isbn is null)
+            {
+                Assert.Equal((ToolStatus.None, false), (answer.Status, answer.Failed));
+                Assert.StartsWith("https://www.goodreads.com/search?q=", finder.SearchAddress(thing));
+                Assert.Contains(Uri.EscapeDataString(book.Author), finder.SearchAddress(thing));
+                continue;
+            }
+
+            Assert.Equal((ToolStatus.Confirmed, $"https://www.goodreads.com/book/isbn/{book.Isbn}", "book"), (answer.Status, answer.Url, answer.Entity));
+            Assert.Equal(book.Isbn, answer.Details!["isbn"]);
+            Assert.NotEmpty((string)answer.Details["author"]);
+            Assert.StartsWith("OL", (string)answer.Details["openLibrary"]);
+        }
+
+        Assert.All(http.Requests, r => Assert.Equal("openlibrary.org", r.RequestUri!.Host));
+        Assert.All(http.Requests, r => Assert.Contains("Squirrel", r.Headers.UserAgent.ToString()));
+    }
+
+    [Fact]
+    public async Task A_book_has_the_details_and_the_text_of_the_catalogue_and_the_words_of_the_post()
+    {
+        var answer = (await FindAsync(new StubHttp(Catalogue.OpenLibrary), Catalogue.Book("All These Worlds", "Dennis E. Taylor", "The best of the three")))[0];
+
+        Assert.Equal(("Dennis E. Taylor", 2017, "4.5 of 6 readers", "Bobiverse #3", "OL19742647W"),
+            (answer.Details!["author"], answer.Details["year"], answer.Details["rating"], answer.Details["series"], answer.Details["openLibrary"]));
+        Assert.Equal(("All These Worlds", "Dennis E. Taylor"), (answer.EntityName, answer.Maker));
+        Assert.StartsWith("All These Worlds by Dennis E. Taylor\n\nSaid in the post: The best of the three\n\n", answer.Text);
+        Assert.Contains("sentient spaceship", answer.Text);
+        Assert.Contains("isbn: 9781668221617", answer.Text);
+    }
+
+    [Fact]
+    public async Task A_rating_of_fewer_than_5_readers_is_left_out()
+    {
+        var answer = (await FindAsync(new StubHttp(Catalogue.OpenLibrary), Catalogue.Book("Infinity Gate", "M.R. Carey")))[0];
+
+        Assert.False(answer.Details!.ContainsKey("rating"));
+    }
+
+    [Theory]
+    [InlineData("The Golden Compass", "Northern Lights", "Philip Pullman")]
+    [InlineData("Sapiens", "Sapiens: A Brief History of Humankind", "Yuval Noah Harari")]
+    public async Task Another_title_of_the_same_work_has_the_same_address(string one, string other, string author)
+    {
+        var answers = await FindAsync(new StubHttp(Catalogue.OpenLibrary), Catalogue.Book(one, author), Catalogue.Book(other, author));
+
+        Assert.Equal(ToolStatus.Confirmed, answers[0].Status);
+        Assert.Equal((answers[0].Url, answers[0].EntityName, answers[0].Details!["openLibrary"]),
+            (answers[1].Url, answers[1].EntityName, answers[1].Details!["openLibrary"]));
+    }
+
+    [Fact]
+    public async Task A_work_whose_first_edition_has_no_ISBN_takes_that_of_an_English_edition()
+    {
+        var http = new StubHttp(Catalogue.OpenLibrary);
+        var answer = (await FindAsync(http, Catalogue.Book("The Left Hand of Darkness", "Ursula K. Le Guin")))[0];
+
+        Assert.Equal("https://www.goodreads.com/book/isbn/9780441478026", answer.Url);
+        Assert.Contains(http.Requests, r => r.RequestUri!.AbsolutePath == "/works/OL59800W/editions.json");
+    }
+
+    [Fact]
+    public async Task A_title_without_an_author_gives_each_book_of_that_title_for_the_choice()
+    {
+        var answer = (await FindAsync(new StubHttp(Catalogue.OpenLibrary), Catalogue.Book("Hyperion", null)))[0];
+
+        Assert.Null(answer.Status);
+        Assert.Equal(["Dan Simmons", "Friedrich Hölderlin", "Henry Wadsworth Longfellow"], answer.Candidates.Select(c => c.Maker));
+        Assert.Equal(3, answer.Candidates.Select(c => c.Url).Distinct().Count());
+        Assert.DoesNotContain(answer.Candidates, c => c.Title.Contains("Fall", StringComparison.Ordinal));
+        Assert.Contains("by Dan Simmons", answer.Candidates[0].Evidence);
+    }
+
+    [Fact]
+    public async Task Google_books_is_asked_with_the_key_only_for_what_open_library_does_not_know()
+    {
+        var http = new StubHttp(r => r.RequestUri!.Host == "openlibrary.org" ? Catalogue.OpenLibrary(r) : Catalogue.Json("""
+            {"items":[
+              {"volumeInfo":{"title":"Moon Over Brendle","authors":["Somebody Else"],"industryIdentifiers":[{"type":"ISBN_13","identifier":"9780000000001"}]}},
+              {"volumeInfo":{"title":"Moon Over Brendle","authors":["Jeff Noon"],"publishedDate":"2026-03-01","language":"en","description":"A town by the sea.",
+                "averageRating":4,"ratingsCount":9,"industryIdentifiers":[{"type":"ISBN_10","identifier":"0857668420"}]}}]}
+            """));
+        var finder = Catalogue.Finder(http, "k&1");
+
+        var answers = (await finder.CandidatesAsync([Catalogue.Book("Hyperion", "Dan Simmons"), Catalogue.Book("Moon Over Brendle", "Jeff Noon")], Ct)).Answers;
+
+        var google = Assert.Single(http.Requests, r => r.RequestUri!.Host == "www.googleapis.com");
+        Assert.Contains("key=k%261", google.RequestUri!.Query);
+        Assert.Equal((ToolStatus.Confirmed, "https://www.goodreads.com/book/isbn/9780857668424"), (answers[1].Status, answers[1].Url));
+        Assert.Equal(("Jeff Noon", 2026, "4.0 of 9 readers"), (answers[1].Details!["author"], answers[1].Details!["year"], answers[1].Details!["rating"]));
+        Assert.False(answers[1].Details!.ContainsKey("openLibrary"));
+        Assert.Contains("A town by the sea.", answers[1].Text);
+    }
+
+    [Fact]
+    public async Task A_book_of_google_without_an_ISBN_has_the_search_address()
+    {
+        var http = new StubHttp(r => r.RequestUri!.Host == "openlibrary.org" ? Catalogue.OpenLibrary(r)
+            : Catalogue.Json("""{"items":[{"volumeInfo":{"title":"Affairs of State","authors":["Calvin James"]}}]}"""));
+
+        var answer = (await Catalogue.Finder(http, "k").CandidatesAsync([Catalogue.Book("Affairs of State", "Calvin James")], Ct)).Answers[0];
+
+        Assert.Equal((ToolStatus.Confirmed, "https://www.goodreads.com/search?q=Affairs%20of%20State%20Calvin%20James"), (answer.Status, answer.Url));
+        Assert.Equal("Calvin James", answer.Details!["author"]);
+    }
+
+    [Theory]
+    [InlineData(429, 3)]
+    [InlineData(500, 3)]
+    [InlineData(404, 1)]
+    public async Task Without_open_library_each_book_is_not_reached_and_keeps_its_search_address(int status, int requests)
+    {
+        var http = new StubHttp(_ => Catalogue.Json("{}", (HttpStatusCode)status));
+        var finder = Catalogue.Finder(http, "k");
+        ThingToFind[] books = [Catalogue.Book("Hyperion", "Dan Simmons"), Catalogue.Book("Victorious", "V.E. Schwab")];
+
+        var result = await finder.CandidatesAsync(books, Ct);
+
+        Assert.Equal($"openlibrary.org answered {status}.", result.Error);
+        Assert.All(result.Answers, a => Assert.Equal((ToolStatus.None, true), (a.Status, a.Failed)));
+        Assert.Equal(requests, http.Requests.Count);
+        Assert.All(books, b => Assert.NotNull(finder.SearchAddress(b)));
+    }
+
+    [Fact]
+    public async Task A_google_that_refuses_is_asked_once_and_the_other_books_are_still_found()
+    {
+        var http = new StubHttp(r => r.RequestUri!.Host == "openlibrary.org" ? Catalogue.OpenLibrary(r) : Catalogue.Json("{}", HttpStatusCode.Forbidden));
+
+        var result = await Catalogue.Finder(http, "secret").CandidatesAsync(
+            [Catalogue.Book("Affairs of State", "Calvin James"), Catalogue.Book("Moon Over Brendle", "Jeff Noon"), Catalogue.Book("Hyperion", "Dan Simmons")], Ct);
+
+        Assert.Equal([true, true, false], result.Answers.Select(a => a.Failed));
+        Assert.Single(http.Requests, r => r.RequestUri!.Host == "www.googleapis.com");
+        Assert.Equal("www.googleapis.com answered 403.", result.Error);
+    }
+
+    [Fact]
+    public async Task A_429_is_tried_again()
+    {
+        var calls = 0;
+        var http = new StubHttp(r => ++calls == 1 ? Catalogue.Json("{}", HttpStatusCode.TooManyRequests) : Catalogue.OpenLibrary(r));
+
+        var answer = (await FindAsync(http, Catalogue.Book("Hyperion", "Dan Simmons")))[0];
+
+        Assert.Equal(ToolStatus.Confirmed, answer.Status);
+    }
+
+    [Fact]
+    public async Task A_name_cannot_add_a_search_operator_and_a_name_without_a_word_makes_no_request()
+    {
+        var http = new StubHttp(_ => Catalogue.Json("""{"docs":[]}"""));
+
+        var answers = await FindAsync(http, Catalogue.Book("Dune OR title:(x) -y", "A&B"), Catalogue.Book("?!", "Nobody"));
+
+        Assert.Equal(["?q=dune%20or%20title%20y%20a%20b", "?q=dune%20or%20title%20a%20b"], http.Requests.Select(r => r.RequestUri!.Query.Split('&')[0]));
+        Assert.All(answers, a => Assert.Equal((ToolStatus.None, false), (a.Status, a.Failed)));
+    }
+}

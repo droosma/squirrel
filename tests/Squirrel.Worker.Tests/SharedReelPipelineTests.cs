@@ -56,7 +56,7 @@ public sealed class SharedReelPipelineTests : IDisposable
         var claudeOptions = new ClaudeOptions();
         var media = new MediaOptions { TempRoot = temp };
         var github = new FakeGitHub();
-        var confirm = new ConfirmOptions(Me) { MinInterval = TimeSpan.Zero, Backoff = TimeSpan.Zero };
+        var confirm = new ConfirmOptions(Me);
         var ytDlp = new FakeYtDlp(YtDlp);
         var registry = new HandlerRegistry(
         [
@@ -68,9 +68,9 @@ public sealed class SharedReelPipelineTests : IDisposable
             new ClaudeCodeHeadless(claude, items, new OwnerPolicy(Mine), claudeOptions),
             new GitHubLinks(github),
             new KnowledgeDistil(claude, knowledge, Me, claudeOptions, new InMemoryResearchStore(TimeProvider.System), queue, NullLogger<KnowledgeDistil>.Instance),
-            new ThingsStep(claude, [new CaptionReader(items), new CommentsReader(items), new SpeechReader(items)], ThingKind.LoadAll([GitHubFinder.FinderName]),
+            new ThingsStep(claude, [new CaptionReader(items), new CommentsReader(items), new SpeechReader(items)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]),
                 [new GitHubFinder(github)], knowledge, items, items, Me, claudeOptions, TimeProvider.System),
-            new EntityConfirm(knowledge, [], github, confirm),
+            new EntityConfirm(knowledge, github, confirm),
             new ArticleFind(claude, fetch, new PodcastHttp(web, new FetchOptions()), new HackerNewsSearch(web, TimeProvider.System, NullLogger<HackerNewsSearch>.Instance, newestFirst: true),
                 items, claudeOptions, TimeProvider.System, NullLogger<ArticleFind>.Instance),
             new FoundItems(items, items, items, queue, knowledge, Me, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance),

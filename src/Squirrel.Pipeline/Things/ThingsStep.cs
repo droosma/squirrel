@@ -21,6 +21,8 @@ public sealed record PostThing(string Kind, string Name, string? Maker, string? 
 
     public string? Entity { get; init; }
 
+    public string? EntityName { get; init; }
+
     public string? Text { get; init; }
 
     public string? Search { get; init; }
@@ -448,12 +450,12 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             }
             else if (answer is { Status: ToolStatus.Confirmed })
             {
-                things[i] = Found(thing, ToolStatus.Confirmed, answer.Url, answer.Title, answer.Details, answer.Text, answer.Maker, answer.Entity);
+                things[i] = Found(thing, ToolStatus.Confirmed, answer.Url, answer.Title, answer.Details, answer.Text, answer.Maker, answer.Entity, answer.EntityName);
             }
             else if (choices is not null && choices.TryGetValue(i, out var choice))
             {
                 var (candidate, status) = choice;
-                things[i] = Found(thing, status, candidate.Url, candidate.Title, candidate.Details, candidate.Text, candidate.Maker, answer!.Entity);
+                things[i] = Found(thing, status, candidate.Url, candidate.Title, candidate.Details, candidate.Text, candidate.Maker, answer!.Entity, candidate.EntityName);
             }
             else
             {
@@ -468,7 +470,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         new(thing.Kind, thing.Name, thing.Maker, thing.Said, addresses);
 
     private static PostThing Found(PostThing thing, string status, string? url, string? title, IReadOnlyDictionary<string, object>? details,
-        string? text, string? maker, string? entity)
+        string? text, string? maker, string? entity, string? entityName)
     {
         var confirmed = status == ToolStatus.Confirmed;
         return thing with
@@ -480,6 +482,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             Text = confirmed ? text : null,
             Maker = thing.Maker ?? (confirmed ? maker : null),
             Entity = entity,
+            EntityName = entityName,
         };
     }
 
@@ -492,6 +495,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
                 Title = old.Title,
                 Details = old.Details,
                 Entity = old.Entity,
+                EntityName = old.EntityName,
                 Text = old.Text,
                 Maker = thing.Maker ?? old.Maker,
             }
@@ -553,11 +557,12 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
     {
         foreach (var thing in things.Where(t => t.Status != ToolStatus.None && t.Url is not null && t.Entity is not null))
         {
-            var entity = (await knowledge.FindEntityCandidatesAsync(owner, thing.Name, 20, ct))
-                .Where(e => KnowledgeModel.Key(e.Name) == KnowledgeModel.Key(thing.Name)
-                    || e.Aliases.Any(a => KnowledgeModel.Key(a) == KnowledgeModel.Key(thing.Name)))
+            var name = thing.EntityName ?? thing.Name;
+            var entity = (await knowledge.FindEntityCandidatesAsync(owner, name, 20, ct))
+                .Where(e => KnowledgeModel.Key(e.Name) == KnowledgeModel.Key(name)
+                    || e.Aliases.Any(a => KnowledgeModel.Key(a) == KnowledgeModel.Key(name)))
                 .OrderByDescending(e => e.Type == thing.Entity).FirstOrDefault()
-                ?? await knowledge.UpsertEntityAsync(owner, thing.Entity!, thing.Name, [], ct);
+                ?? await knowledge.UpsertEntityAsync(owner, thing.Entity!, name, [], ct);
             await knowledge.AddLinkAsync(owner, new KnowledgeLink("item-entity", itemId, entity.Id, "model", itemId), ct);
             // Items share entities by name: the guess of one item never replaces the confirmed address of another.
             if (thing.Status == ToolStatus.Confirmed

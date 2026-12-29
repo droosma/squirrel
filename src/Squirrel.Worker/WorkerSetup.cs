@@ -138,7 +138,8 @@ public static class WorkerSetup
                 knowledgeOptions.BackfillPerDay = perDay;
             }
 
-            services.AddSingleton<IHandler>(sp => CreateThings(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IGitHubClient>(), thingKinds,
+            services.AddSingleton<IHandler>(sp => CreateThings(sp.GetRequiredService<IClaudeCli>(), sp.GetRequiredService<IGitHubClient>(),
+                CreateBookFinder(web?.Invoke(), config["GoogleBooks:ApiKey"]), thingKinds,
                 sp.GetRequiredService<IKnowledgeStore>(), sp.GetRequiredService<IStepStore>(), sp.GetRequiredService<IContentStore>(), Owner(sp),
                 sp.GetRequiredService<ClaudeOptions>(), sp.GetRequiredService<TimeProvider>(), sp.GetService<ScreenReader>(), sp.GetService<PostMediaFolder>()));
             services.AddSingleton<IHandler>(sp =>
@@ -169,12 +170,8 @@ public static class WorkerSetup
             services.AddSingleton<IKindJob>(sp => new BackfillKindJob(JobKinds.LearningsBackfill, sp.GetRequiredService<BackfillJob>()));
             services.AddSingleton<IKindJob>(sp => new BackfillKindJob(JobKinds.DistilBackfill, sp.GetRequiredService<BackfillJob>()));
             services.AddHostedService<BackfillStarter>();
-            services.AddSingleton<IHandler>(sp =>
-            {
-                var confirm = new ConfirmOptions(Owner(sp)) { GoogleBooksApiKey = config["GoogleBooks:ApiKey"] };
-                var http = new CatalogueHttp(new HttpClient { Timeout = TimeSpan.FromSeconds(30) }, confirm);
-                return new EntityConfirm(sp.GetRequiredService<IKnowledgeStore>(), [new OpenLibraryCatalogue(http), new GoogleBooksCatalogue(http, confirm)], sp.GetRequiredService<IGitHubClient>(), confirm);
-            });
+            services.AddSingleton<IHandler>(sp => new EntityConfirm(sp.GetRequiredService<IKnowledgeStore>(),
+                sp.GetRequiredService<IGitHubClient>(), new ConfirmOptions(Owner(sp))));
         }
 
         services.AddSingleton<HandlerRegistry>();
@@ -217,12 +214,19 @@ public static class WorkerSetup
         services.AddHostedService<HeartbeatWriter>();
     }
 
-    internal static IReadOnlyList<ThingKind> LoadThingKinds() => ThingKind.LoadAll([GitHubFinder.FinderName]);
+    internal static IReadOnlyList<ThingKind> LoadThingKinds() => ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]);
+
+    internal static BookFinder CreateBookFinder(HttpMessageHandler? web, string? googleBooksApiKey)
+    {
+        var options = new BookOptions { GoogleBooksApiKey = googleBooksApiKey };
+        var http = new HttpClient(web ?? new HttpClientHandler()) { Timeout = TimeSpan.FromSeconds(30) };
+        return new BookFinder(new CatalogueHttp(http, options), options);
+    }
 
     internal static IGitHubClient CreateGitHubClient(HttpMessageHandler? web, GitHubOptions options, TimeProvider time) =>
         new GitHubClient(CreateGitHubHttp(web), options, time);
 
-    internal static ThingsStep CreateThings(IClaudeCli cli, IGitHubClient github, IReadOnlyList<ThingKind> kinds, IKnowledgeStore knowledge,
+    internal static ThingsStep CreateThings(IClaudeCli cli, IGitHubClient github, BookFinder books, IReadOnlyList<ThingKind> kinds, IKnowledgeStore knowledge,
         IStepStore steps, IContentStore content, FallbackOwner owner, ClaudeOptions claude, TimeProvider time,
         ScreenReader? screen = null, PostMediaFolder? media = null)
     {
@@ -232,7 +236,7 @@ public static class WorkerSetup
             readers.Add(screen);
         }
 
-        return new(cli, readers, kinds, [new GitHubFinder(github)], knowledge, steps, content, owner, claude, time, media);
+        return new(cli, readers, kinds, [new GitHubFinder(github), books], knowledge, steps, content, owner, claude, time, media);
     }
 
     internal static ArticleFind CreateArticleFind(IClaudeCli cli, GenericHttpFetch pages, Func<HttpMessageHandler> web, FetchOptions fetch, IContentStore content,

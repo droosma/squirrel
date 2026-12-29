@@ -322,10 +322,10 @@ public class WorkerHostTests
     [Theory]
     [InlineData("github:1", true)]
     [InlineData(null, false)]
-    public void The_confirm_step_needs_a_knowledge_owner_and_asks_both_book_catalogues(string? owner, bool registered)
+    public void The_confirm_step_needs_a_knowledge_owner(string? owner, bool registered)
     {
         var builder = Host.CreateApplicationBuilder();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings) { ["Knowledge:Owner"] = owner, ["GoogleBooks:ApiKey"] = "k" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Settings) { ["Knowledge:Owner"] = owner });
         builder.Services.AddSquirrelStorage(builder.Configuration);
         builder.Services.AddSquirrelWorker(builder.Configuration, builder.Environment);
         using var host = builder.Build();
@@ -335,7 +335,6 @@ public class WorkerHostTests
         if (registered)
         {
             Assert.IsType<EntityConfirm>(confirm!.Handler);
-            Assert.Contains("OpenLibraryCatalogue,GoogleBooksCatalogue", confirm.Handler!.Configuration);
         }
     }
 
