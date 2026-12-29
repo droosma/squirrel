@@ -146,7 +146,7 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
                 Merge();
                 return Answer(new { choices = new[] { new { id = 0, candidate = "https://github.com/acme/alpha", confidence = 0.9 } } });
             });
-        var step = new ThingsStep(cli, [new CaptionReader(content)], ThingKind.LoadAll([GitHubFinder.FinderName]), [new GitHubFinder(github)], knowledge,
+        var step = new ThingsStep(cli, [new CaptionReader(content)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName]), [new GitHubFinder(github)], knowledge,
             provider.GetRequiredService<IStepStore>(), content, Fallback(), new ClaudeOptions(), TimeProvider.System);
 
         await step.RunAsync(new PipelineContext(item) { Text = "alpha" }, Ct);
@@ -165,7 +165,7 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         // The merge comes after the step read the graph and before it writes.
         var merging = MergeAfterRead.Wrap(knowledge, Merge);
 
-        await new EntityConfirm(merging, [], new OneRepository(null), new ConfirmOptions(Fallback())).RunAsync(new PipelineContext(item), Ct);
+        await new EntityConfirm(merging, new OneRepository(null), new ConfirmOptions(Fallback())).RunAsync(new PipelineContext(item), Ct);
 
         Assert.Equal(EntityStatus.Unverified, (await knowledge.GetEntityAsync(New, entity.Id, Ct))!.Status);
     }
@@ -179,7 +179,7 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         Assert.True(await knowledge.AddLinkAsync(Old, new KnowledgeLink("item-entity", "a", entity.Id, "model", "a"), Ct));
         var merging = MergeAfterRead.Wrap(knowledge, Merge);
 
-        var outcome = await new EntityConfirm(merging, [], new OneRepository(null), new ConfirmOptions(Old)).RunAsync(new PipelineContext(item), Ct);
+        var outcome = await new EntityConfirm(merging, new OneRepository(null), new ConfirmOptions(Old)).RunAsync(new PipelineContext(item), Ct);
 
         Assert.Equal(EntityStatus.Unverified, (await knowledge.GetEntityAsync(New, mine.Id, Ct))!.Status);
         Assert.Single(outcome.Result!["entities"]!.AsArray());
@@ -194,7 +194,7 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         var deleting = MergeAfterRead.Wrap(knowledge,
             () => provider.GetRequiredService<IUserDataStore>().DeleteAllAsync(From, Ct).GetAwaiter().GetResult());
 
-        var outcome = await new EntityConfirm(deleting, [], new OneRepository(null), new ConfirmOptions(Old)).RunAsync(new PipelineContext(item), Ct);
+        var outcome = await new EntityConfirm(deleting, new OneRepository(null), new ConfirmOptions(Old)).RunAsync(new PipelineContext(item), Ct);
 
         Assert.Empty(outcome.Result!["entities"]!.AsArray());
     }

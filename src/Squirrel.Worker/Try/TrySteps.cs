@@ -185,7 +185,8 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
                 return new ClaudeCodeHeadless(claude, captures, environment.Owners, environment.Claude);
             case PipelineSteps.Things:
                 var repositories = WorkerSetup.CreateGitHubClient(environment.Web?.Invoke(), environment.GitHub, environment.Time);
-                return WorkerSetup.CreateThings(claude, repositories, WorkerSetup.LoadThingKinds(), Knowledge([], item.Owner),
+                return WorkerSetup.CreateThings(claude, repositories,
+                    WorkerSetup.CreateBookFinder(environment.Web?.Invoke(), environment.GoogleBooksApiKey), WorkerSetup.LoadThingKinds(), Knowledge([], item.Owner),
                     ReadOnlyStore.Over(sources.Steps, (nameof(IStepStore.AddAsync), _ => Task.FromResult(true))), content, owner, environment.Claude, environment.Time);
             case PipelineSteps.Articles:
                 var web = environment.Web ?? (() => GenericHttpFetch.CreateHttpHandler(environment.Fetch));

@@ -22,6 +22,8 @@ public sealed record TryEnvironment(ClaudeOptions Claude, FetchOptions Fetch, Ow
 
     public GitHubOptions GitHub { get; init; } = new();
 
+    public string? GoogleBooksApiKey { get; init; }
+
     public IReadOnlyDictionary<string, PromptFile> Prompts { get; init; } = PromptFile.LoadAll();
 }
 
@@ -70,6 +72,7 @@ public static class TryCommand
             {
                 Cases = new CaseSettings(config, builder.Environment),
                 GitHub = config.GetSection("GitHub").Get<GitHubOptions>() ?? new GitHubOptions(),
+                GoogleBooksApiKey = config["GoogleBooks:ApiKey"],
             };
             return await RunAsync(args, provider, environment, cancel.Token);
         }

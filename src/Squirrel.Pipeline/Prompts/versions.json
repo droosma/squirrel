@@ -13,6 +13,7 @@
   "research.run": { "version": 1, "hash": "1b942eaefccdfee7" },
   "research.search": { "version": 1, "hash": "0a54ba645c6fea26" },
   "summarise.page": { "version": 7, "hash": "ca8c612b8db496e9" },
+  "things.book": { "version": 1, "hash": "7dbceffd7b76d54e" },
   "things.choose": { "version": 1, "hash": "df106f763457ed7e" },
   "things.recognise": { "version": 1, "hash": "8c1cd1d83f80187e" },
   "things.screen": { "version": 1, "hash": "540f9f0e002d7101" },

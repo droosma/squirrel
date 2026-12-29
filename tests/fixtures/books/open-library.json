@@ -1,0 +1,3715 @@
+{
+ "/search.json?q=affairs%20of%20state%20calvin%20james&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "United States. Army Medical Service."
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "November 1945, Volume 4 No. 5",
+       "title": "Bulletin of the United States Army Medical Department"
+      }
+     ],
+     "numFound": 25,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1944,
+    "key": "/works/OL17348025W",
+    "title": "Bulletin of the United States Army Medical Department"
+   },
+   {
+    "author_name": [
+     "John Coleman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "THE STORY OF THE COMMITTEE OF 300",
+       "title": "CONSPIRATORS' HIERARCHY"
+      }
+     ],
+     "numFound": 6,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1992,
+    "key": "/works/OL8090838W",
+    "ratings_average": 4.0,
+    "ratings_count": 1,
+    "title": "The Conspirators Hierarchy"
+   },
+   {
+    "author_name": [
+     "Silas Farmer"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "or, The metropolis illustrated : a chronological cyclopaedia of the past and present, including a full record of territorial days in Michigan, and the annals of Wayne County",
+       "title": "The history of Detroit and Michigan"
+      }
+     ],
+     "numFound": 6,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1884,
+    "key": "/works/OL161752W",
+    "title": "The history of Detroit and Michigan"
+   },
+   {
+    "author_name": [
+     "Fulton, John",
+     "Clinton Locke"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "Volume 9: The Reformation",
+       "title": "Ten epochs of church history"
+      }
+     ],
+     "numFound": 11,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1879,
+    "key": "/works/OL16784319W",
+    "title": "Ten epochs of church history"
+   },
+   {
+    "author_name": [
+     "Wallace K. Ferguson"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "A survey of European civilization."
+      }
+     ],
+     "numFound": 18,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1936,
+    "key": "/works/OL15153470W",
+    "ratings_average": 0.0,
+    "ratings_count": 0,
+    "title": "A survey of European civilization."
+   },
+   {
+    "author_name": [
+     "Heinrich Brück",
+     "Hergenröther, Joseph 1824-1890",
+     "Pruente, E.",
+     "Corcoran, James A."
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "for use in seminaries and colleges, Volume 2",
+       "title": "History Of The Catholic Church"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1884,
+    "key": "/works/OL17224164W",
+    "title": "History Of The Catholic Church"
+   },
+   {
+    "author_name": [
+     "Alphonsus Maria de Liguori"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "or, The triumph of the church.",
+       "title": "The History Of Heresies And Their Refutation"
+      }
+     ],
+     "numFound": 3,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1857,
+    "key": "/works/OL8986771W",
+    "title": "The History Of Heresies And Their Refutation"
+   },
+   {
+    "author_name": [
+     "George P. Hays"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Presbyterians, a popular narrative of their origin, progress, doctrines, and achievements"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1892,
+    "key": "/works/OL7887595W",
+    "title": "Presbyterians, a popular narrative of their origin, progress, doctrines, and achievements"
+   },
+   {
+    "author_name": [
+     "Hays, Geo. P."
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "a popular narrative of their origin, progress, doctrines, and achievements",
+       "title": "Presbyterians"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1892,
+    "key": "/works/OL32860720W",
+    "title": "Presbyterians"
+   },
+   {
+    "author_name": [
+     "Harold Schechter"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "An American Anthology",
+       "title": "True Crime"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2008,
+    "key": "/works/OL18181198W",
+    "ratings_average": 0.0,
+    "ratings_count": 0,
+    "subtitle": "An American Anthology",
+    "title": "True Crime"
+   }
+  ]
+ },
+ "/search.json?q=after%20the%20fall%20edward%20ashton&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Edward Ashton"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "After The Fall"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2026,
+    "key": "/works/OL46030384W",
+    "ratings_average": 0.0,
+    "ratings_count": 0,
+    "title": "After The Fall"
+   },
+   {
+    "author_name": [
+     "Carlo Collodi",
+     "Enrico Mazzanti",
+     "Gioia Fiammenghi",
+     "Charles Copeland",
+     "Patti Mortensen",
+     "Margo Lundell",
+     "Stephanie Laslett",
+     "Sidney G. Firman",
+     "Carlo Chiostri",
+     "C. Collodi",
+     "Maria Czedik-Eysenberg",
+     "Leslie H. Morrill",
+     "W. S. Craig",
+     "GraphicBooks",
+     "Katie Dicker",
+     "Stephanie Dragone",
+     "David Cutts",
+     "Oscar Weigle",
+     "Walter S. Cramp",
+     "Mary Alice Murray",
+     "C. Mazzanti",
+     "Louise R. Bull",
+     "Maria L. Kirk",
+     "Charles Folkard",
+     "Chiesa Della",
+     "Jacopo Gorini",
+     "Carol Chiesa",
+     "Alice Carsey",
+     "Tranzlaty",
+     "Ancient Ink Press",
+     "W. T. Robinson",
+     "Carol Della Chiesa",
+     "Shelia Lane",
+     "Marion Kemp",
+     "L. Frank Baum",
+     "Roger Grass",
+     "F. Chiappelli",
+     "G. Vagnelli",
+     "Mary Murray",
+     "Soren Filipski",
+     "Carol Della Chiesa",
+     "J. M. Barrie",
+     "James Palmer",
+     "Frank La Marra",
+     "Alice Carsby",
+     "Emilio Goggio",
+     "Attilio Mussino",
+     "Lewis Carroll",
+     "Nora Rutanen",
+     "Kirjalito (yhtiö)",
+     "Marjatta Kurenniemi",
+     "Tammi (yhtiö)",
+     "Rafael Calleja",
+     "E. T. Griffiths",
+     "Ivor Owen",
+     "徐亞倩",
+     "Antonio José Restrepo",
+     "Maija Halonen",
+     "Maij Halonen",
+     "Karisto, kustannusosakeyhtiö",
+     "Pdraig Ó Buachalla",
+     "Franco STAINO",
+     "Emily Gray",
+     "Stella Gurney",
+     "Collodi",
+     "et al Bob Blaisdell",
+     "Collodi Charles",
+     "Translated from the Romanian By Andreea Gheorghitoiu; Illustreted By Val Munteanu",
+     "Charles Collodi",
+     "C. Collidi",
+     "C. COLLODI",
+     "c. collodi and fritz kredel",
+     "J. J. Gardner",
+     "Neil Morris",
+     "Fabiana Attanasio",
+     "Gabriella Ballarin",
+     "Giulio Peranzoni",
+     "Howard Pyle C. Collodi ",
+     "G. Ballarin",
+     "PublikumArt",
+     "W. T. ROBINSON",
+     "ALASTAIR GRAHAM",
+     "KATHRYN KNIGHT",
+     "CAROL DELLA CHIESA",
+     "Stuart Ackerman",
+     "Mabel Powers",
+     "Giorgio Agamben",
+     "Adam Kotsko",
+     "Piera M. Weiss",
+     "Anne de la Vergne Weiss",
+     "Walt Disney Productions",
+     "Walt Disney Productions Staff",
+     "Campbell (adapted by) Collodi; Grant",
+     "Rongrong Ren",
+     "Rafael Diaz Santander",
+     "Giada Francia",
+     "Pep Montserrat",
+     "Celia Filipetto",
+     "Carmen Guerra",
+     "Miquel Izquierdo Ramón",
+     "José Sánchez López",
+     "Books",
+     "Miguel Jimenez Hernandez",
+     "Laura Devetach",
+     "Gustavo Roldan",
+     "Mireya Fonseca Leal",
+     "Felipe Garrido",
+     "Germán Berdiales",
+     "ʻAṭarah Ofeḳ",
+     "Binah Ofeḳ"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "The Story of a Puppet",
+       "title": "Pinocchio"
+      }
+     ],
+     "numFound": 843,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1883,
+    "key": "/works/OL1527356W",
+    "ratings_average": 3.8666666,
+    "ratings_count": 30,
+    "title": "Le avventure di Pinocchio"
+   },
+   {
+    "author_name": [
+     "William Wilfred Birdsall",
+     "Rufus Matthew Jones"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "A century of American literature and the lives and portraits of our favorite authors"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1901,
+    "key": "/works/OL16736766W",
+    "title": "A century of American literature and the lives and portraits of our favorite authors"
+   }
+  ]
+ },
+ "/search.json?q=all%20these%20worlds%20dennis%20e%20taylor&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Dennis E. Taylor"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "All These Worlds"
+      }
+     ],
+     "numFound": 5,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL19742647W",
+    "ratings_average": 4.5,
+    "ratings_count": 6,
+    "series_name": [
+     "Bobiverse"
+    ],
+    "series_position": [
+     "3"
+    ],
+    "title": "All These Worlds"
+   },
+   {
+    "author_name": [
+     "American Film Institute"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "March 1976",
+       "title": "American Film, Volume 1, Number 5"
+      }
+     ],
+     "numFound": 83,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1975,
+    "key": "/works/OL17597290W",
+    "ratings_average": 4.5,
+    "ratings_count": 2,
+    "title": "American Film"
+   },
+   {
+    "author_name": [
+     "Aaron Sheehan-Dean"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "the final year told by those who lived it",
+       "title": "The Civil War"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2014,
+    "key": "/works/OL19980538W",
+    "title": "The Civil War"
+   }
+  ]
+ },
+ "/search.json?q=hyperion%20dan%20simmons&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Hyperion"
+      }
+     ],
+     "numFound": 26,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1989,
+    "key": "/works/OL1963268W",
+    "ratings_average": 4.177914,
+    "ratings_count": 163,
+    "series_name": [
+     "Hyperion Cantos"
+    ],
+    "series_position": [
+     "1"
+    ],
+    "title": "Hyperion"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Fall of Hyperion"
+      }
+     ],
+     "numFound": 30,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1990,
+    "key": "/works/OL1963251W",
+    "ratings_average": 4.0793653,
+    "ratings_count": 63,
+    "series_name": [
+     "Hyperion Cantos"
+    ],
+    "series_position": [
+     "2"
+    ],
+    "title": "The Fall of Hyperion"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Endymion"
+      }
+     ],
+     "numFound": 18,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1996,
+    "key": "/works/OL1963279W",
+    "ratings_average": 3.967742,
+    "ratings_count": 31,
+    "series_name": [
+     "Hyperion Cantos"
+    ],
+    "series_position": [
+     "3"
+    ],
+    "title": "Endymion"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Rise of Endymion"
+      }
+     ],
+     "numFound": 14,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1997,
+    "key": "/works/OL1963248W",
+    "ratings_average": 3.9545455,
+    "ratings_count": 22,
+    "series_name": [
+     "Hyperion Cantos"
+    ],
+    "series_position": [
+     "4"
+    ],
+    "title": "The Rise of Endymion"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Hyperion Cantos"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1996,
+    "key": "/works/OL1963254W",
+    "title": "Hyperion Cantos"
+   },
+   {
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "Dan Simmons",
+       "title": "Hyperion"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1989,
+    "key": "/works/OL45818816W",
+    "title": "Hyperion"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "HYPERION CANTOS Including Hyperion and The Fall of Hyperion"
+      }
+     ],
+     "numFound": 3,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1990,
+    "key": "/works/OL19325227W",
+    "subtitle": "Hyperion / The Fall of Hyperion",
+    "title": "Hyperion Cantos"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Hyperion"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2007,
+    "key": "/works/OL34970326W",
+    "ratings_average": 3.5,
+    "ratings_count": 2,
+    "title": "Hyperion"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Hyperion Omnibus"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2004,
+    "key": "/works/OL1963269W",
+    "ratings_average": 5.0,
+    "ratings_count": 2,
+    "title": "The Hyperion Omnibus"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "Libro uno di due",
+       "title": "Hyperion: I canti di Hyperion"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2019,
+    "key": "/works/OL34523825W",
+    "subtitle": "I canti di Hyperion",
+    "title": "Hyperion"
+   }
+  ]
+ },
+ "/search.json?q=hyperion&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Hyperion"
+      }
+     ],
+     "numFound": 26,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1989,
+    "key": "/works/OL1963268W",
+    "ratings_average": 4.177914,
+    "ratings_count": 163,
+    "series_name": [
+     "Hyperion Cantos"
+    ],
+    "series_position": [
+     "1"
+    ],
+    "title": "Hyperion"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Fall of Hyperion"
+      }
+     ],
+     "numFound": 30,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1990,
+    "key": "/works/OL1963251W",
+    "ratings_average": 4.0793653,
+    "ratings_count": 63,
+    "series_name": [
+     "Hyperion Cantos"
+    ],
+    "series_position": [
+     "2"
+    ],
+    "title": "The Fall of Hyperion"
+   },
+   {
+    "author_name": [
+     "Friedrich Hölderlin"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Hyperion; or, The hermit in Greece."
+      }
+     ],
+     "numFound": 22,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1921,
+    "key": "/works/OL684115W",
+    "title": "Hyperion"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Hyperion Cantos"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1996,
+    "key": "/works/OL1963254W",
+    "title": "Hyperion Cantos"
+   },
+   {
+    "author_name": [
+     "Henry Wadsworth Longfellow"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "a romance",
+       "title": "Hyperion"
+      }
+     ],
+     "numFound": 71,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1839,
+    "key": "/works/OL495793W",
+    "ratings_average": 0.0,
+    "ratings_count": 0,
+    "title": "Hyperion, illustr. from drawings by B. Foster"
+   },
+   {
+    "author_name": [
+     "Dan Simmons"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "HYPERION CANTOS Including Hyperion and The Fall of Hyperion"
+      }
+     ],
+     "numFound": 3,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1990,
+    "key": "/works/OL19325227W",
+    "subtitle": "Hyperion / The Fall of Hyperion",
+    "title": "Hyperion Cantos"
+   },
+   {
+    "author_name": [
+     "Richard Carlson"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "DON'T SWEAT THE SMALL STUFF FOR TEENS JOURNAL (Don't Sweat the Small Stuff (Hyperion))"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2002,
+    "key": "/works/OL57929W",
+    "title": "DON'T SWEAT THE SMALL STUFF FOR TEENS JOURNAL (Don't Sweat the Small Stuff (Hyperion))"
+   },
+   {
+    "author_name": [
+     "55 - Hyperion"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "Book for Troll Assosiates",
+       "title": "Dont Sweat the Small Stuff"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1997,
+    "key": "/works/OL8571529W",
+    "title": "Dont Sweat the Small Stuff"
+   },
+   {
+    "author_name": [
+     "Mo Willems"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Can I Play Too? by Willems, Mo [Hyperion,2010] (Hardcover)"
+      }
+     ],
+     "numFound": 10,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2010,
+    "key": "/works/OL14909341W",
+    "ratings_average": 4.8333335,
+    "ratings_count": 12,
+    "title": "Can I play, too?"
+   },
+   {
+    "author_name": [
+     "Mo Willems"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Should I Share My Ice Cream? by Willems, Mo [Disney-Hyperion, 2011] Hardcover [Hardcover]"
+      }
+     ],
+     "numFound": 10,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2011,
+    "key": "/works/OL16450822W",
+    "ratings_average": 4.642857,
+    "ratings_count": 14,
+    "title": "Should I share my ice cream?"
+   }
+  ]
+ },
+ "/search.json?q=infinity%20gate%20m%20r%20carey&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Mike Carey"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Infinity Gate"
+      }
+     ],
+     "numFound": 6,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2023,
+    "key": "/works/OL27814506W",
+    "ratings_average": 3.0,
+    "ratings_count": 1,
+    "title": "Infinity Gate"
+   },
+   {
+    "author_name": [
+     "M. R. Carey"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Infinity Gate"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL45733644W",
+    "title": "Infinity Gate"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL17075811W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "isbn": [
+        "9780771038518",
+        "0771038518"
+       ],
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 88,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL17075811W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL1963268W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "isbn": [
+        "9780553283686",
+        "0553283685"
+       ],
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 26,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL1963268W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL19742647W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "isbn": [
+        "9781668221617",
+        "1668221616"
+       ],
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 5,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL19742647W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL27814506W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "isbn": [
+        "9780316504386",
+        "0316504386"
+       ],
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 6,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL27814506W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL28988W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "isbn": [
+        "9780439950466",
+        "0439950465"
+       ],
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 148,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL28988W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL44660264W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "isbn": [
+        "9798217017270"
+       ],
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 4,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL44660264W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL45607033W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "isbn": [
+        "9781836980254",
+        "1836980256"
+       ],
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL45607033W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL45858476W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "isbn": [
+        "9781250192233",
+        "1250192234"
+       ]
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL45858476W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL45893166W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "isbn": [
+        "9781399627764",
+        "1399627767"
+       ],
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL45893166W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL46030384W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "isbn": [
+        "9781250375650",
+        "1250375657"
+       ]
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL46030384W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL495793W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 71,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL495793W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL59800W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 92,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL59800W"
+   }
+  ]
+ },
+ "/search.json?q=key%3A%2Fworks%2FOL684115W&lang=en&limit=1&fields=key,editions,editions.isbn,editions.language": {
+  "docs": [
+   {
+    "editions": {
+     "docs": [
+      {
+       "language": [
+        "eng"
+       ]
+      }
+     ],
+     "numFound": 22,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL684115W"
+   }
+  ]
+ },
+ "/search.json?q=moon%20over%20brendle%20jeff%20noon&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": []
+ },
+ "/search.json?q=northern%20lights%20philip%20pullman&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Philip Pullman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Northern Lights"
+      }
+     ],
+     "numFound": 148,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1995,
+    "key": "/works/OL28988W",
+    "ratings_average": 3.9399142,
+    "ratings_count": 233,
+    "series_name": [
+     "His Dark Materials"
+    ],
+    "series_position": [
+     "1"
+    ],
+    "title": "Northern Lights"
+   },
+   {
+    "author_name": [
+     "Philip Pullman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Northern Lights"
+      }
+     ],
+     "numFound": 40,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2000,
+    "key": "/works/OL28986W",
+    "ratings_average": 4.0,
+    "ratings_count": 30,
+    "title": "His Dark Materials"
+   },
+   {
+    "author_name": [
+     "Philip Pullman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "The Graphic Novel",
+       "title": "Northern Lights"
+      }
+     ],
+     "numFound": 4,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL20207693W",
+    "ratings_average": 4.0,
+    "ratings_count": 1,
+    "title": "The Golden Compass Graphic Novel, Complete Edition"
+   },
+   {
+    "author_name": [
+     "Philip Pullman",
+     "Stéphane Melchior-Durand",
+     "Clément Oubrerie"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "The Graphic Novel",
+       "title": "Northern Lights Vol. 2"
+      }
+     ],
+     "numFound": 4,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2016,
+    "key": "/works/OL17615692W",
+    "ratings_average": 4.0,
+    "ratings_count": 1,
+    "title": "The Golden Compass Graphic Novel, Volume 2"
+   },
+   {
+    "author_name": [
+     "Philip Pullman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Northern Lights - the Graphic Novel Volume 2"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2016,
+    "key": "/works/OL27413735W",
+    "title": "Northern Lights - the Graphic Novel Volume 2"
+   },
+   {
+    "author_name": [
+     "Philip Pullman",
+     "Stéphane Melchior",
+     "Clément Oubrerie"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Northern Lights - the Graphic Novel"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL27391209W",
+    "title": "Northern Lights - the Graphic Novel"
+   },
+   {
+    "author_name": [
+     "Philip Pullman",
+     "Stéphane Melchior",
+     "Clément Oubrerie"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Northern Lights - the Graphic Novel Volume 1"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2014,
+    "key": "/works/OL27378418W",
+    "title": "Northern Lights - the Graphic Novel Volume 1"
+   },
+   {
+    "author_name": [
+     "Philip Pullman",
+     "Helene Bützow",
+     "Tammi (yhtiö)"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "1 : Kultainen kompassi",
+       "title": "Universumien tomu"
+      }
+     ],
+     "numFound": 11,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1996,
+    "key": "/works/OL46530826W",
+    "title": "Universumien tomu"
+   },
+   {
+    "author_name": [
+     "Jane (Werner) Watson"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "a study of Northern lights and The subtle knife",
+       "title": "Philip Pullman's shadowlands"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1999,
+    "key": "/works/OL8612023W",
+    "title": "Philip Pullman's shadowlands"
+   },
+   {
+    "author_name": [
+     "Millicent Lenz",
+     "Carole E. Scott"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "critical essays on Philip Pullman's trilogy",
+       "title": "His dark materials illuminated"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2005,
+    "key": "/works/OL23886754W",
+    "title": "His dark materials illuminated"
+   }
+  ]
+ },
+ "/search.json?q=operation%20bounce%20house%20matt%20dinniman&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Matt Dinniman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Operation Bounce House"
+      }
+     ],
+     "numFound": 4,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2026,
+    "key": "/works/OL44660264W",
+    "ratings_average": 4.0,
+    "ratings_count": 1,
+    "title": "Operation Bounce House"
+   }
+  ]
+ },
+ "/search.json?q=sapiens%20a%20brief%20history%20of%20humankind%20yuval%20noah%20harari&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "A Brief History of Humankind",
+       "title": "Sapiens"
+      }
+     ],
+     "numFound": 88,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2011,
+    "key": "/works/OL17075811W",
+    "ratings_average": 4.1981983,
+    "ratings_count": 222,
+    "subtitle": "A Brief History of Humankind",
+    "title": "Sapiens"
+   },
+   {
+    "author_name": [
+     "FlashBooks Book Summaries"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "A Brief History of Humankind",
+       "title": "Summary of Sapiens by Yuval Noah Harari"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL29621052W",
+    "title": "Summary of Sapiens by Yuval Noah Harari"
+   },
+   {
+    "author_name": [
+     "Noah Fran"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "a Brief History of Humankind by Yuval Noah Harari",
+       "title": "Summary : Sapiens"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL29618013W",
+    "title": "Summary : Sapiens"
+   },
+   {
+    "author_name": [
+     "Book Addict"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "By Yuval Noah Harari",
+       "title": "Summary of Sapiens A Brief History of Humankind"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2018,
+    "key": "/works/OL31994351W",
+    "title": "Summary of Sapiens A Brief History of Humankind"
+   },
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "A Brief History of Humankind and a Brief History of Tomorrow",
+       "title": "Sapiens and Homo Deus : the e-Book Collection"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL26568922W",
+    "ratings_average": 4.0,
+    "ratings_count": 1,
+    "title": "Sapiens and Homo Deus : the e-Book Collection"
+   },
+   {
+    "author_name": [
+     "Sapiens Editorial"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "a Brief History of Humankind - by Yuval Noah Harari",
+       "title": "Summary of Sapiens"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL29486171W",
+    "title": "Summary of Sapiens"
+   },
+   {
+    "author_name": [
+     "Tania Coen-Uzzielli",
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "A brief history of humankind in the Israel Museum, Jerusalem"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2015,
+    "key": "/works/OL32741911W",
+    "title": "A brief history of humankind in the Israel Museum, Jerusalem"
+   },
+   {
+    "author_name": [
+     "Eureka Books"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "A Brief History of Humankind",
+       "title": "Key Takeaways, Analysis & Review of Yuval Noah Harari's Sapiens"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2015,
+    "key": "/works/OL31360553W",
+    "title": "Key Takeaways, Analysis & Review of Yuval Noah Harari's Sapiens"
+   },
+   {
+    "author_name": [
+     "Instant-Summary"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "- a Brief History of Humankind",
+       "title": "Summary - Sapiens : by Yuval Noah Harari - a Brief History of Humankind"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2018,
+    "key": "/works/OL41092789W",
+    "title": "Summary - Sapiens : by Yuval Noah Harari - a Brief History of Humankind"
+   },
+   {
+    "author_name": [
+     "BookHabits"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "a Brief History of Humankind by Yuval Noah Harari - Conversation Starters",
+       "title": "Summary of Sapiens"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL40546267W",
+    "title": "Summary of Sapiens"
+   }
+  ]
+ },
+ "/search.json?q=sapiens%20yuval%20noah%20harari&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "Indonesia",
+       "title": "Sapiens"
+      }
+     ],
+     "numFound": 88,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2011,
+    "key": "/works/OL17075811W",
+    "ratings_average": 4.1981983,
+    "ratings_count": 222,
+    "subtitle": "A Brief History of Humankind",
+    "title": "Sapiens"
+   },
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Homo Deus: A Brief History of Tomorrow"
+      }
+     ],
+     "numFound": 39,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2015,
+    "key": "/works/OL17641518W",
+    "ratings_average": 4.3055553,
+    "ratings_count": 36,
+    "title": "ההיסטוריה של המחר"
+   },
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "Sapiens - Homo Deus - 21. Yüzyıl İçin 21 Ders",
+       "title": "Yuval Noah Harari Seti"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2018,
+    "key": "/works/OL26159701W",
+    "ratings_average": 4.0,
+    "ratings_count": 2,
+    "title": "Yuval Noah Harari Seti"
+   },
+   {
+    "author_name": [
+     "FlashBooks Book Summaries"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "A Brief History of Humankind",
+       "title": "Summary of Sapiens by Yuval Noah Harari"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL29621052W",
+    "title": "Summary of Sapiens by Yuval Noah Harari"
+   },
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "A Brief History of Mankind",
+       "title": "Sapiens"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2015,
+    "key": "/works/OL43336900W",
+    "ratings_average": 3.0,
+    "ratings_count": 1,
+    "title": "Sapiens"
+   },
+   {
+    "author_name": [
+     "Noah Fran"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "a Brief History of Humankind by Yuval Noah Harari",
+       "title": "Summary : Sapiens"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL29618013W",
+    "title": "Summary : Sapiens"
+   },
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "De animales a dioses: Breve historia de la humanidad"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2018,
+    "key": "/works/OL34306254W",
+    "subtitle": "Breve historia de la humanidad",
+    "title": "De animales a dioses"
+   },
+   {
+    "author_name": [
+     "Ricard Zaplana Ruiz",
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "How Humans Took over the World, from the Author of the Multi-Million Bestselling Sapiens",
+       "title": "Unstoppable Us, Volume 1"
+      }
+     ],
+     "numFound": 7,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2022,
+    "key": "/works/OL28025310W",
+    "ratings_average": 5.0,
+    "ratings_count": 1,
+    "title": "Unstoppable Us, Volume 1"
+   },
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Sapiens/Homo Deus box set"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL20196515W",
+    "title": "Sapiens/Homo Deus box set"
+   },
+   {
+    "author_name": [
+     "Yuval Noah Harari"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "A Brief History of Humankind and a Brief History of Tomorrow",
+       "title": "Sapiens and Homo Deus : the e-Book Collection"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL26568922W",
+    "ratings_average": 4.0,
+    "ratings_count": 1,
+    "title": "Sapiens and Homo Deus : the e-Book Collection"
+   }
+  ]
+ },
+ "/search.json?q=the%20demon%20star%20jesse%20aragon&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Jesse Aragon"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Demon Star"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2026,
+    "key": "/works/OL45607033W",
+    "ratings_average": 0.0,
+    "ratings_count": 0,
+    "title": "The Demon Star"
+   }
+  ]
+ },
+ "/search.json?q=the%20golden%20compass%20philip%20pullman&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Philip Pullman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Golden Compass"
+      }
+     ],
+     "numFound": 148,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1995,
+    "key": "/works/OL28988W",
+    "ratings_average": 3.9399142,
+    "ratings_count": 233,
+    "series_name": [
+     "His Dark Materials"
+    ],
+    "series_position": [
+     "1"
+    ],
+    "title": "Northern Lights"
+   },
+   {
+    "author_name": [
+     "Philip Pullman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "His dark materials"
+      }
+     ],
+     "numFound": 40,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2000,
+    "key": "/works/OL28986W",
+    "ratings_average": 4.0,
+    "ratings_count": 30,
+    "title": "His Dark Materials"
+   },
+   {
+    "author_name": [
+     "Philip Pullman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Golden Compass Graphic Novel, Complete Edition"
+      }
+     ],
+     "numFound": 4,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL20207693W",
+    "ratings_average": 4.0,
+    "ratings_count": 1,
+    "title": "The Golden Compass Graphic Novel, Complete Edition"
+   },
+   {
+    "author_name": [
+     "Philip Pullman",
+     "Stéphane Melchior-Durand",
+     "Clément Oubrerie"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Golden Compass Graphic Novel, Volume 2"
+      }
+     ],
+     "numFound": 4,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2016,
+    "key": "/works/OL17615692W",
+    "ratings_average": 4.0,
+    "ratings_count": 1,
+    "title": "The Golden Compass Graphic Novel, Volume 2"
+   },
+   {
+    "author_name": [
+     "Philip Pullman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Golden Compass Graphic Novel"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2016,
+    "key": "/works/OL28831214W",
+    "title": "Golden Compass Graphic Novel"
+   },
+   {
+    "author_name": [
+     "George W. Beahm"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "A Guide to Philip Pullman's Dark Materials",
+       "title": "Discovering the Golden Compass"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2007,
+    "key": "/works/OL1815033W",
+    "subtitle": "a guide to Philip Pullman's Dark materials",
+    "title": "Discovering The golden compass"
+   },
+   {
+    "author_name": [
+     "Lois H. Gresh"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "an unauthorized adventure through The golden compass, The subtle knife, and The amber spyglass",
+       "title": "Exploring Philip Pullman's His dark materials"
+      }
+     ],
+     "numFound": 3,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2006,
+    "key": "/works/OL8816909W",
+    "title": "Exploring Philip Pullman's His Dark Materials"
+   },
+   {
+    "author_name": [
+     "philip pullman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "the golden compass"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1995,
+    "key": "/works/OL46907754W",
+    "title": "the golden compass"
+   },
+   {
+    "author_name": [
+     "Philip Pullman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Golden Compass"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2015,
+    "key": "/works/OL46869094W",
+    "title": "The Golden Compass"
+   },
+   {
+    "author_name": [
+     "Stéphane Melchior-Durand"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The golden compass, the graphic novel"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2015,
+    "key": "/works/OL19714036W",
+    "ratings_average": 4.0,
+    "ratings_count": 1,
+    "title": "The golden compass, the graphic novel"
+   }
+  ]
+ },
+ "/search.json?q=the%20infinite%20state%20richard%20swan&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Richard Swan"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Infinite State"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2026,
+    "key": "/works/OL45893166W",
+    "title": "The Infinite State"
+   },
+   {
+    "author_name": [
+     "Richard Swan"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Infinite State"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL45987969W",
+    "ratings_average": 0.0,
+    "ratings_count": 0,
+    "title": "The Infinite State"
+   },
+   {
+    "editions": {
+     "docs": [
+      {
+       "title": "The Human Planet"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2009,
+    "key": "/works/OL17198654W",
+    "ratings_average": 1.0,
+    "ratings_count": 1,
+    "title": "The Human Planet"
+   },
+   {
+    "author_name": [
+     "Mr.Avinash Patra"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "Harekrishna.",
+       "title": "Quest for the Historical Jesus Christ and Christianity"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2011,
+    "key": "/works/OL15667613W",
+    "ratings_average": 0.0,
+    "ratings_count": 0,
+    "title": "Quest for the Historical Jesus Christ and Christianity"
+   },
+   {
+    "author_name": [
+     "John Brockman"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "today's most interesting and important scientific ideas, discoveries, and developments",
+       "title": "Know this"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL20050804W",
+    "title": "Know this"
+   }
+  ]
+ },
+ "/search.json?q=the%20left%20hand%20of%20darkness%20ursula%20k%20le%20guin&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "Ursula K. Le Guin"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "The Left Hand of Darkness"
+      }
+     ],
+     "numFound": 92,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1969,
+    "key": "/works/OL59800W",
+    "ratings_average": 4.2711864,
+    "ratings_count": 59,
+    "title": "The Left Hand of Darkness"
+   },
+   {
+    "author_name": [
+     "Harold Bloom"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Ursula K. Le Guin's the left hand of darkness"
+      }
+     ],
+     "numFound": 2,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1987,
+    "key": "/works/OL18955388W",
+    "title": "Ursula K. Le Guin's the left hand of darkness"
+   },
+   {
+    "author_name": [
+     "Ursula K. Le Guin"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Ursula K. Le Guin: Hainish Novels and Stories Vol. 1 (LOA #296): Rocannon's World / Planet of Exile / City of Illusions / The Left Hand of  Darkness / ... of America Ursula K. Le Guin Edition)"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL19306603W",
+    "ratings_average": 0.0,
+    "ratings_count": 0,
+    "title": "Ursula K. Le Guin: Hainish Novels and Stories Vol. 1 (LOA #296): Rocannon's World / Planet of Exile / City of Illusions / The Left Hand of  Darkness / ... of America Ursula K. Le Guin Edition)"
+   },
+   {
+    "author_name": [
+     "Joseph D. Olander",
+     "Martin H. Greenberg"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Ursula K. Le Guin"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1979,
+    "key": "/works/OL16476968W",
+    "title": "Ursula K. Le Guin"
+   },
+   {
+    "author_name": [
+     "Ursula K. Le Guin"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "Two BBC Radio 4 Full-Cast Dramatisations",
+       "title": "Earthsea & The Left Hand of Darkness"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2016,
+    "key": "/works/OL24715772W",
+    "title": "Earthsea & The Left Hand of Darkness"
+   },
+   {
+    "author_name": [
+     "Ursula K. Le Guin"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "A Mão Esquerda da Escuridão"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2019,
+    "key": "/works/OL45588158W",
+    "title": "A Mão Esquerda da Escuridão"
+   },
+   {
+    "author_name": [
+     "Ursula K. Le Guin"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Ursula K. Le Guin: The Hainish Novels and Stories: A Library of America Boxed Set"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2017,
+    "key": "/works/OL19793295W",
+    "ratings_average": 0.0,
+    "ratings_count": 0,
+    "subtitle": "The Hainish Novels and Stories",
+    "title": "Ursula K. Le Guin"
+   },
+   {
+    "author_name": [
+     "Ursula K. Le Guin",
+     "Kalevi Nyytäjä",
+     "Werner Söderström osakeyhtiö"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Pimeyden vasen käsi"
+      }
+     ],
+     "numFound": 3,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1976,
+    "key": "/works/OL46232548W",
+    "title": "Pimeyden vasen käsi"
+   },
+   {
+    "author_name": [
+     "Rebecca Rass"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "subtitle": "A Critical Commentary (Monarch Notes)",
+       "title": "Ursula Le Guin's the Left Hand of Darkness"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 1990,
+    "key": "/works/OL5922289W",
+    "title": "Ursula Le Guin's the Left Hand of Darkness"
+   },
+   {
+    "author_name": [
+     "Ursula K. Le Guin"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Los mundos de Ursula K. Le Guin"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "first_publish_year": 2008,
+    "key": "/works/OL35148039W",
+    "title": "The Left Hand of Darkness/The Word for World Is Forest/The Dispossessed"
+   }
+  ]
+ },
+ "/search.json?q=victorious%20v%20e%20schwab&lang=en&limit=10&fields=key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle": {
+  "docs": [
+   {
+    "author_name": [
+     "V. E. Schwab"
+    ],
+    "editions": {
+     "docs": [
+      {
+       "title": "Victorious"
+      }
+     ],
+     "numFound": 1,
+     "numFoundExact": true,
+     "start": 0
+    },
+    "key": "/works/OL45858476W",
+    "title": "Victorious"
+   }
+  ]
+ },
+ "/works/OL17075811W.json": {
+  "description": "From a renowned historian comes a groundbreaking narrative of humanity’s creation and evolution—a #1 international bestseller—that explores the ways in which biology and history have defined us and enhanced our understanding of what it means to be “human.”\r\n\r\nOne hundred thousand years ago, at least six different species of humans inhabited Earth. Yet today there is only one—homo sapiens. What happened to the others? And what may happen to us?\r\n\r\nMost books about the history of humanity pursue either a historical or a biological approach, but Dr. Yuval Noah Harari breaks the mold with this hig"
+ },
+ "/works/OL1963268W.json": {
+  "description": "In the 29th century, the Hegemony of Man comprises hundreds of planets connected by farcaster portals. The Hegemony maintains an uneasy alliance with the TechnoCore, a civilisation of AIs. Modified humans known as Ousters live in space stations between stars and are engaged in conflict with the Hegemony.\r\n\r\nNumerous \"Outback\" planets have no farcasters and cannot be accessed without incurring significant time dilation. One of these planets is Hyperion, home to structures known as the Time Tombs, which are moving backwards in time and guarded by a legendary creature known as the Shrike. On the "
+ },
+ "/works/OL19742647W.json": {
+  "description": "“Being a sentient spaceship really should be more fun. But after spreading out through space for almost a century, Bob and his clones just can't stay out of trouble. They've created enough colonies so humanity shouldn't go extinct. But political squabbles have a bad habit of dying hard, and the Brazilian probes are still trying to take out the competition. And the Bobs have picked a fight with an older, more powerful species with a large appetite and a short temper. Still stinging from getting their collective butts kicked in their first encounter with the Others, the Bobs now face the prospec"
+ },
+ "/works/OL27814506W.json": {
+  "description": "The Pandominion: a political and trading alliance of a million worlds. Except that they’re really just one world, Earth, in many different realities. And when an A.I. threat arises that could destroy everything the Pandominion has built, they’ll eradicate it by whatever means necessary.\r\n\r\nScientist Hadiz Tambuwal is looking for a solution to her own Earth’s environmental collapse when she stumbles across the secret of inter-dimensional travel, a secret that could save everyone on her dying planet. It leads her into the middle of a war on a scale she never dreamed of. And she needs to choose a"
+ },
+ "/works/OL28988W.json": {
+  "description": "In a landmark epic of fantasy and storytelling, Philip Pullman invites readers into a world as convincing and thoroughly realized as Narnia, Earthsea, or Redwall. Here lives an orphaned ward named Lyra Belacqua, whose carefree life among the scholars at Oxford's Jordan College is shattered by the arrival of two powerful visitors. First, her fearsome uncle, Lord Asriel, appears with evidence of mystery and danger in the far North, including photographs of a mysterious celestial phenomenon called Dust and the dim outline of a city suspended in the Aurora Borealis that he suspects is part of an a"
+ },
+ "/works/OL44660264W.json": {
+  "description": "All New Sonoran colonist Oliver Lewis ever wanted to do is run the family ranch and keep their aging fleet of intelligent agriculture bots ticking.\r\n\r\nBut now the colossal Apex Corporation has been hired to commence an “eviction action” – exterminate all life on New Sonora in preparation for a reboot. And they charge bored Earthers for the opportunity to design their own war machines, remotely pilot them, and make it a game.\r\n\r\nThe game is called Operation Bounce House . . .\r\n\r\nAnd New Sonora is its playing field.\r\n\r\nDetermined to defend the only home he’s ever known, Oliver and his friends fi"
+ },
+ "/works/OL45607033W.json": {
+  "description": "**Gods rule this planet. Demons stalk its canyons while Kings beg for mercy. Can three mere humans rewrite its destiny?**\r\n\r\n**The otherworldly religious conflict of *Dune,* the cosmic strangeness of *Gideon the Ninth,* and the heart-pounding action of *Red Rising* converge in this horror-tinged epic science fantasy debut**\r\n\r\nYsira Naktis was a human sacrifice, marked for death. Unlike the thousands ‘harvested’ each year, though, she did the unthinkable. She survived—and what she brought back with her could change the fate of worlds.\r\n\r\nWhen Ysira’s estranged son is chosen to become the vesse"
+ },
+ "/works/OL45858476W.json": {
+  "description": null
+ },
+ "/works/OL45893166W.json": {
+  "description": "**WHO GIVES YOU LIFE?**\r\n*PATER AETERNUS.*\r\n\r\nKatherine Fuller’s husband is dead. As an esteemed member of Pater Aeternus – governing party of the fascist, galaxy-spanning Decurion Empire – he has left behind an estate of immeasurable wealth. And Katherine is going to inherit it.\r\n\r\n**WHO GIVES YOU PURPOSE?**\r\n*PATER AETERNUS.*\r\n\r\nLife under the Eternal Father is rigidly stratified, surveilled, and controlled – each new day to be endured, not lived. But with Katherine’s newfound fortune, she is presented with a rare and dangerous opportunity: purchase a virgin world, and create a better, faire"
+ },
+ "/works/OL46030384W.json": {
+  "description": "*Humans must be silent. Humans must be obedient. Humans must be good*.\r\n\r\nAll his life, John has tried to live by those rules. Most days, it’s not too difficult. A hundred and twenty years after The Fall, and a hundred years after the grays swept in to pick the last dregs of humanity out of the wreckage of a ruined world, John has found himself bonded to Martok Barden nee Black Hand, one of the \"good\" grays. Sure, Martok is broke, homeless, and borderline manic, but he’s always treated John like an actual person, and sometimes like a friend. It’s a better deal than most humans get.\r\n\r\nBut when"
+ },
+ "/works/OL495793W.json": {
+  "description": null
+ },
+ "/works/OL495793W/editions.json?limit=50": {
+  "entries": [
+   {
+    "key": "/books/OL44953188M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_13": [
+     "9781513278346"
+    ],
+    "key": "/books/OL33913397M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_13": [
+     "9781513206998"
+    ],
+    "key": "/books/OL34791940M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_13": [
+     "9798469584742"
+    ],
+    "key": "/books/OL36121789M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "1374855731"
+    ],
+    "isbn_13": [
+     "9781374855731"
+    ],
+    "key": "/books/OL32804497M"
+   },
+   {
+    "isbn_10": [
+     "0464290589"
+    ],
+    "isbn_13": [
+     "9780464290582"
+    ],
+    "key": "/books/OL32416711M"
+   },
+   {
+    "isbn_13": [
+     "9780461844412"
+    ],
+    "key": "/books/OL30293622M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL26558345M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL26433818M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL26319200M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL25599358M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL25400143M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL7118553M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL20452645M"
+   },
+   {
+    "key": "/books/OL6983666M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL24870008M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL24869926M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL7033464M"
+   },
+   {
+    "key": "/books/OL23339601M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL22465393M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "1587156067"
+    ],
+    "isbn_13": [
+     "9781587156069"
+    ],
+    "key": "/books/OL12320685M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL22465381M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL24178995M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL7004701M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL23763647M"
+   },
+   {
+    "key": "/books/OL18431151M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL6983665M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "1434676536"
+    ],
+    "isbn_13": [
+     "9781434676535"
+    ],
+    "key": "/books/OL11980910M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL22771355M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL17512318M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "1414254598"
+    ],
+    "isbn_13": [
+     "9781414254593"
+    ],
+    "key": "/books/OL11752562M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL7061487M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL6980007M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL17814510M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL17814835M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL17814842M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "1434676528"
+    ],
+    "isbn_13": [
+     "9781434676528"
+    ],
+    "key": "/books/OL11980909M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL7239225M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL22011324M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL17794951M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL15345191M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL7027423M"
+   },
+   {
+    "key": "/books/OL7227451M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL17139686M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL6912539M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "1421807580"
+    ],
+    "isbn_13": [
+     "9781421807584"
+    ],
+    "key": "/books/OL11823352M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "1435348095"
+    ],
+    "isbn_13": [
+     "9781435348097"
+    ],
+    "key": "/books/OL11985392M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "143531056X"
+    ],
+    "isbn_13": [
+     "9781435310568"
+    ],
+    "key": "/books/OL11982353M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "1414266448"
+    ],
+    "isbn_13": [
+     "9781414266442"
+    ],
+    "key": "/books/OL11753365M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL17510411M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   }
+  ]
+ },
+ "/works/OL59800W.json": {
+  "description": "[Comment by Kim Stanley Robinson, on The Guardian's website](https://www.theguardian.com/books/2011/may/14/science-fiction-authors-choice):\r\nThe Left Hand of Darkness by Ursula K Le Guin (1969)\r\n\r\n> One of my favorite novels is The Left Hand of Darkness, by Ursula K Le Guin. For more than 40 years I've been recommending this book to people who want to try science fiction for the first time, and it still serves very well for that. One of the things I like about it is how clearly it demonstrates that science fiction can have not only the usual virtues and pleasures of the novel, but also the sta"
+ },
+ "/works/OL59800W/editions.json?limit=50": {
+  "entries": [
+   {
+    "isbn_13": [
+     "9781399638319"
+    ],
+    "key": "/books/OL62675099M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "2266014633"
+    ],
+    "isbn_13": [
+     "9782266014632"
+    ],
+    "key": "/books/OL12509193M",
+    "languages": [
+     {
+      "key": "/languages/fre"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "2253021490"
+    ],
+    "isbn_13": [
+     "9782253021490"
+    ],
+    "key": "/books/OL33036131M",
+    "languages": [
+     {
+      "key": "/languages/fre"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL58916236M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL58688990M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_13": [
+     "9788804732051"
+    ],
+    "key": "/books/OL57929894M",
+    "languages": [
+     {
+      "key": "/languages/ita"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL57361363M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL50179038M",
+    "languages": [
+     {
+      "key": "/languages/heb"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8325000295"
+    ],
+    "isbn_13": [
+     "9788325000295"
+    ],
+    "key": "/books/OL32576277M",
+    "languages": [
+     {
+      "key": "/languages/pol"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "972232988X"
+    ],
+    "isbn_13": [
+     "9789722329880"
+    ],
+    "key": "/books/OL27289471M",
+    "languages": [
+     {
+      "key": "/languages/por"
+     }
+    ]
+   },
+   {
+    "isbn_13": [
+     "9781473221635"
+    ],
+    "key": "/books/OL51009297M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL35658818M",
+    "languages": [
+     {
+      "key": "/languages/tur"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "9755390448"
+    ],
+    "isbn_13": [
+     "9789755390444"
+    ],
+    "key": "/books/OL35614636M",
+    "languages": [
+     {
+      "key": "/languages/tur"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "2253113166"
+    ],
+    "isbn_13": [
+     "9782253113164"
+    ],
+    "key": "/books/OL26837444M",
+    "languages": [
+     {
+      "key": "/languages/fre"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL49650549M",
+    "languages": [
+     {
+      "key": "/languages/fre"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8419206679"
+    ],
+    "isbn_13": [
+     "9788419206671"
+    ],
+    "key": "/books/OL47221192M",
+    "languages": [
+     {
+      "key": "/languages/cat"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8417925295"
+    ],
+    "isbn_13": [
+     "9788417925291"
+    ],
+    "key": "/books/OL47221217M",
+    "languages": [
+     {
+      "key": "/languages/cat"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "841792504X"
+    ],
+    "isbn_13": [
+     "9788417925048"
+    ],
+    "key": "/books/OL28617045M",
+    "languages": [
+     {
+      "key": "/languages/spa"
+     }
+    ]
+   },
+   {
+    "isbn_13": [
+     "9788419206947"
+    ],
+    "key": "/books/OL46523988M",
+    "languages": [
+     {
+      "key": "/languages/cat"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8445076787"
+    ],
+    "isbn_13": [
+     "9788445076781"
+    ],
+    "key": "/books/OL47362576M",
+    "languages": [
+     {
+      "key": "/languages/spa"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8445005324"
+    ],
+    "isbn_13": [
+     "9788445005323"
+    ],
+    "key": "/books/OL47507098M",
+    "languages": [
+     {
+      "key": "/languages/spa"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8445076787"
+    ],
+    "isbn_13": [
+     "9788445076781"
+    ],
+    "key": "/books/OL47362575M",
+    "languages": [
+     {
+      "key": "/languages/spa"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8445070231"
+    ],
+    "key": "/books/OL32003578M",
+    "languages": [
+     {
+      "key": "/languages/spa"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "3453315944"
+    ],
+    "isbn_13": [
+     "9783453315945"
+    ],
+    "key": "/books/OL27314810M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "3453050266"
+    ],
+    "isbn_13": [
+     "9783453050266"
+    ],
+    "key": "/books/OL26800524M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "3453164156"
+    ],
+    "isbn_13": [
+     "9783453164154"
+    ],
+    "key": "/books/OL9041080M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0394299922"
+    ],
+    "isbn_13": [
+     "9780394299921"
+    ],
+    "key": "/books/OL7456283M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0394299922"
+    ],
+    "isbn_13": [
+     "9780394299921"
+    ],
+    "key": "/books/OL7459800M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0871881128"
+    ],
+    "isbn_13": [
+     "9780871881120"
+    ],
+    "key": "/books/OL8350044M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "9994886371"
+    ],
+    "isbn_13": [
+     "9789994886371"
+    ],
+    "key": "/books/OL9207602M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8952771826"
+    ],
+    "isbn_13": [
+     "9788952771827"
+    ],
+    "key": "/books/OL42997476M",
+    "languages": [
+     {
+      "key": "/languages/kor"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL43373375M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0441478034"
+    ],
+    "isbn_13": [
+     "9780441478033"
+    ],
+    "key": "/books/OL47706784M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8576571846"
+    ],
+    "isbn_13": [
+     "9788576571841"
+    ],
+    "key": "/books/OL27321373M",
+    "languages": [
+     {
+      "key": "/languages/por"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8576570572"
+    ],
+    "isbn_13": [
+     "9788576570578"
+    ],
+    "key": "/books/OL26466164M",
+    "languages": [
+     {
+      "key": "/languages/por"
+     }
+    ]
+   },
+   {
+    "isbn_13": [
+     "9788445009949"
+    ],
+    "key": "/books/OL35887886M",
+    "languages": [
+     {
+      "key": "/languages/spa"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0760759146"
+    ],
+    "isbn_13": [
+     "9780760759141"
+    ],
+    "key": "/books/OL8014319M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL14974738M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0739448811"
+    ],
+    "isbn_13": [
+     "9780739448816"
+    ],
+    "key": "/books/OL7916646M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0441478042"
+    ],
+    "isbn_13": [
+     "9780441478040"
+    ],
+    "key": "/books/OL35256337M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "7550291225"
+    ],
+    "isbn_13": [
+     "9787550291225"
+    ],
+    "key": "/books/OL32844423M",
+    "languages": [
+     {
+      "key": "/languages/chi"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0441478026"
+    ],
+    "isbn_13": [
+     "9780441478026"
+    ],
+    "key": "/books/OL32880751M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_13": [
+     "9781405525275"
+    ],
+    "key": "/books/OL33445301M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_13": [
+     "9780356507460"
+    ],
+    "key": "/books/OL33517960M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "1473225949"
+    ],
+    "isbn_13": [
+     "9781473225947"
+    ],
+    "key": "/books/OL33220502M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8445077546"
+    ],
+    "isbn_13": [
+     "9788445077542"
+    ],
+    "key": "/books/OL32330389M",
+    "languages": [
+     {
+      "key": "/languages/spa"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "8445009311"
+    ],
+    "isbn_13": [
+     "9788445009314"
+    ],
+    "key": "/books/OL31390107M",
+    "languages": [
+     {
+      "key": "/languages/spa"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0441478085"
+    ],
+    "isbn_13": [
+     "9780441478088"
+    ],
+    "key": "/books/OL7525845M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0441478077"
+    ],
+    "isbn_13": [
+     "9780441478071"
+    ],
+    "key": "/books/OL7525844M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0441478115"
+    ],
+    "isbn_13": [
+     "9780441478118"
+    ],
+    "key": "/books/OL7525848M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   }
+  ]
+ },
+ "/works/OL684115W.json": {
+  "description": "\"A Greek hermit recounts the pivotal phases of his life, from his discovery of the vanished glory of antiquity, through his encounter with his beloved Diotima, who embodies his goal of merging with \"the All of nature,\" to his participation in a Greek uprising against Ottoman Turkish tyranny.\"--book jacket."
+ },
+ "/works/OL684115W/editions.json?limit=50": {
+  "entries": [
+   {
+    "key": "/books/OL60309680M",
+    "languages": [
+     {
+      "key": "/languages/cze"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL21036351M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL23375460M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL13965280M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL14411063M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL15244845M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL14075885M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL18680463M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL19787151M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "isbn_13": [
+     "9780979333026"
+    ],
+    "key": "/books/OL18267608M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0979333024"
+    ],
+    "isbn_13": [
+     "9780979333026"
+    ],
+    "key": "/books/OL11840154M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "0451502914"
+    ],
+    "isbn_13": [
+     "9780451502919"
+    ],
+    "key": "/books/OL9421821M"
+   },
+   {
+    "isbn_10": [
+     "3150005590"
+    ],
+    "isbn_13": [
+     "9783150005590"
+    ],
+    "key": "/books/OL9018596M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "3920947649"
+    ],
+    "isbn_13": [
+     "9783920947648"
+    ],
+    "key": "/books/OL9022512M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL20552078M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL21713829M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL231866M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL5975142M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     },
+     {
+      "key": "/languages/ara"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "3920947649"
+    ],
+    "key": "/books/OL2765532M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL21036283M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   },
+   {
+    "key": "/books/OL18877029M",
+    "languages": [
+     {
+      "key": "/languages/eng"
+     }
+    ]
+   },
+   {
+    "isbn_10": [
+     "3458320652"
+    ],
+    "key": "/books/OL4193720M",
+    "languages": [
+     {
+      "key": "/languages/ger"
+     }
+    ]
+   }
+  ]
+ }
+}

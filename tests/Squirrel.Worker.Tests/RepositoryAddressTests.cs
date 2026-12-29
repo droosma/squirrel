@@ -83,7 +83,7 @@ public class RepositoryAddressTests
         await knowledge.AddLinkAsync(Me, new KnowledgeLink("item-entity", item.Id, entity.Id, "model", item.Id), Ct);
         var github = new RecordingGitHub();
 
-        await new EntityConfirm(knowledge, [], github, new ConfirmOptions(Me)).RunAsync(new PipelineContext(item), Ct);
+        await new EntityConfirm(knowledge, github, new ConfirmOptions(Me)).RunAsync(new PipelineContext(item), Ct);
 
         Assert.Equal(Expected(repository, root, deep: true), github.Asked);
     }

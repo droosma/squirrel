@@ -159,7 +159,7 @@ public class ThingsStepTests
         var cli = new QueueClaude(Recognised(Entry("alpha")), Chosen((0, "https://github.com/acme/alpha", 0.6)));
         await Step(cli, Offering("https://github.com/acme/alpha")).RunAsync(context, Ct);
 
-        await new EntityConfirm(knowledge, [], new NoGitHub(), new ConfirmOptions(Me)).RunAsync(context, Ct);
+        await new EntityConfirm(knowledge, new NoGitHub(), new ConfirmOptions(Me)).RunAsync(context, Ct);
 
         var stored = await EntityAsync("alpha");
         Assert.Equal(("unconfirmed", "https://github.com/acme/alpha"), (stored.Status, stored.Url));
