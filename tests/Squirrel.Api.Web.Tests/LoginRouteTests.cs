@@ -269,6 +269,22 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Null(await store.FindAsync("github", "79", Both, default));
     }
 
+    [Fact]
+    public async Task A_ticket_adds_nothing_when_the_sign_in_is_no_longer_fresh()
+    {
+        var host = Host();
+        await Reload(host);
+        var me = SignedInNow(host);
+        time.Advance(TimeSpan.FromMinutes(9));
+        var url = await Ticket(me);
+        var late = await Challenge(me, url);
+        time.Advance(TimeSpan.FromMinutes(2));
+
+        await AssertExpired(me, url);
+        Assert.Equal(Landing("expired"), await Return(me, late, "79"));
+        Assert.Null(await store.FindAsync("github", "79", Both, default));
+    }
+
     private static async Task AssertExpired(HttpClient client, string url)
     {
         var response = await client.GetAsync(url);

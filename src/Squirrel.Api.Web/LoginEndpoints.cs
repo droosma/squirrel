@@ -272,7 +272,7 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
         lock (gate)
         {
             if (!tickets.TryGetValue(session.User, out var stored) || stored.Value != ticket || stored.Provider != provider
-                || stored.Session != session || time.GetUtcNow() >= stored.ExpiresAt)
+                || stored.Session != session || time.GetUtcNow() >= stored.ExpiresAt || !IsFresh(session))
             {
                 return null;
             }
