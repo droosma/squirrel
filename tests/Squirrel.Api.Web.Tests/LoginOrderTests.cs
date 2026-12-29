@@ -185,7 +185,7 @@ public class LoginOrderTests
             Tick();
             browser.Ticket = null;
             using var challenge = await browser.Client.GetAsync(url);
-            if (challenge.Headers.Location is not { Host: "github.com" } github)
+            if (challenge.Headers.Location is not { IsAbsoluteUri: true, Host: "github.com" } github)
             {
                 return false;
             }
