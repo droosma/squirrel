@@ -19,7 +19,10 @@ public sealed class BookOptions
     public string UserAgent { get; init; } = "Squirrel/1 (self-hosted knowledge map; book lookup)";
 }
 
-public sealed class CatalogueUnavailableException(string message) : Exception(message);
+public sealed class CatalogueUnavailableException(string message, HttpStatusCode? status = null) : Exception(message)
+{
+    public HttpStatusCode? Status { get; } = status;
+}
 
 /// <summary>GET with at least <see cref="BookOptions.MinInterval"/> between requests and a retry with back-off on 429 and 5xx, at most <see cref="BookOptions.MaxTries"/> tries.</summary>
 public sealed class CatalogueHttp(HttpClient http, BookOptions options)
@@ -57,7 +60,7 @@ public sealed class CatalogueHttp(HttpClient http, BookOptions options)
 
                 if (response.StatusCode != HttpStatusCode.TooManyRequests && (int)response.StatusCode < 500 || attempt >= options.MaxTries)
                 {
-                    throw new CatalogueUnavailableException($"{url.Host} answered {(int)response.StatusCode}.");
+                    throw new CatalogueUnavailableException($"{url.Host} answered {(int)response.StatusCode}.", response.StatusCode);
                 }
 
                 await Task.Delay(backoff, cancellationToken);

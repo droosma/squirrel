@@ -14,6 +14,13 @@ internal static class Catalogue
     public static HttpResponseMessage Json(string json, HttpStatusCode status = HttpStatusCode.OK) =>
         new(status) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
 
+    public static HttpResponseMessage Refusal(string kind) => kind switch
+    {
+        "timeout" => throw new TaskCanceledException("The request timed out."),
+        "unreadable" => Json("<html>"),
+        _ => Json("{}", HttpStatusCode.ServiceUnavailable),
+    };
+
     public static HttpResponseMessage OpenLibrary(HttpRequestMessage request) =>
         request.RequestUri!.Host == "openlibrary.org" && Recorded.TryGetValue(request.RequestUri.PathAndQuery, out var answer)
             ? Json(answer.GetRawText())
@@ -26,7 +33,7 @@ internal static class Catalogue
     }
 
     /// <summary>Made answers: each search gives all these works; a work of <paramref name="missing"/> has no record.</summary>
-    public static StubHttp Made(MadeWork[] works, string? missing = null, string? noEditions = null) => new(request =>
+    public static StubHttp Made(MadeWork[] works, string? missing = null, string? noEditions = null, string? refused = null) => new(request =>
     {
         var url = Uri.UnescapeDataString(request.RequestUri!.PathAndQuery);
         if (url.StartsWith("/search.json?q=key:", StringComparison.Ordinal))
@@ -38,6 +45,11 @@ internal static class Catalogue
         if (url.StartsWith("/search.json", StringComparison.Ordinal))
         {
             return Json(JsonSerializer.Serialize(new { docs = works.Select(w => new { key = $"/works/{w.Id}", title = w.Title, author_name = w.Authors }) }));
+        }
+
+        if (refused is not null && url.Contains("/editions.json", StringComparison.Ordinal))
+        {
+            return Refusal(refused);
         }
 
         return url == $"/works/{missing}.json" || url.StartsWith($"/works/{noEditions}/editions.json", StringComparison.Ordinal) ? Json("{}", HttpStatusCode.NotFound)
@@ -289,6 +301,47 @@ public class BookFinderTests
         Assert.Equal("openlibrary.org answered 404.", result.Error);
     }
 
+    [Theory]
+    [InlineData("503")]
+    [InlineData("timeout")]
+    [InlineData("unreadable")]
+    public async Task A_temporary_refusal_of_the_editions_leaves_that_book_and_the_next_ones_unreached(string refusal)
+    {
+        MadeWork[] works = [new("OL1W", "Before", ["Ann Writer"]), new("OL2W", "Stale", ["Ann Writer"], "", "dut"), new("OL3W", "After", ["Ann Writer"])];
+        var http = Catalogue.Made(works, refused: refusal);
+
+        var result = await Catalogue.Finder(http).CandidatesAsync(
+            [Catalogue.Book("Before", "Ann Writer"), Catalogue.Book("Stale", "Ann Writer"), Catalogue.Book("After", "Ann Writer")], Ct);
+
+        Assert.Equal([false, true, true], result.Answers.Select(a => a.Failed));
+        Assert.Equal(ToolStatus.Confirmed, result.Answers[0].Status);
+        Assert.NotNull(result.Error);
+        Assert.EndsWith("/editions.json", http.Requests[^1].RequestUri!.AbsolutePath);
+    }
+
+    [Theory]
+    [InlineData("Pride & Prejudice", "Pride and Prejudice")]
+    [InlineData("Pride and Prejudice", "Pride & Prejudice")]
+    [InlineData("War&Peace", "War and Peace")]
+    public async Task The_sign_and_the_word_and_are_the_same(string title, string catalogueTitle)
+    {
+        var answer = (await FindAsync(Catalogue.Made([new("OL1W", catalogueTitle, ["Ann Writer"])]), Catalogue.Book(title, "Ann Writer")))[0];
+
+        Assert.Equal(ToolStatus.Confirmed, answer.Status);
+    }
+
+    [Theory]
+    [InlineData("The Handmaid\u2019s Tale")]
+    [InlineData("The Handmaid\u2018s Tale")]
+    public async Task A_curly_apostrophe_is_searched_as_an_apostrophe(string title)
+    {
+        var http = new StubHttp(_ => Catalogue.Json("""{"docs":[]}"""));
+
+        await FindAsync(http, Catalogue.Book(title, null));
+
+        Assert.StartsWith("?q=the handmaid's tale&", Uri.UnescapeDataString(Assert.Single(http.Requests).RequestUri!.Query));
+    }
+
     [Fact]
     public async Task A_book_without_an_English_edition_keeps_the_ISBN_of_its_preferred_edition()
     {
@@ -319,7 +372,7 @@ public class BookFinderTests
 
         var answers = await FindAsync(http, Catalogue.Book("Dune OR title:(x) -y", "A&B"), Catalogue.Book("?!", "Nobody"));
 
-        Assert.Equal(["?q=dune%20or%20title%20y%20a%20b", "?q=dune%20or%20title%20a%20b"], http.Requests.Select(r => r.RequestUri!.Query.Split('&')[0]));
+        Assert.Equal(["?q=dune%20or%20title%20y%20a%20and%20b", "?q=dune%20or%20title%20a%20and%20b"], http.Requests.Select(r => r.RequestUri!.Query.Split('&')[0]));
         Assert.All(answers, a => Assert.Equal((ToolStatus.None, false), (a.Status, a.Failed)));
     }
 }

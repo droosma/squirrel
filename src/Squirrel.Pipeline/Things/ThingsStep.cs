@@ -600,7 +600,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         var makers = new[] { thing.EntityMaker, thing.Maker }.OfType<string>().ToList();
 
         var found = new Dictionary<string, KnowledgeEntity>(StringComparer.Ordinal);
-        foreach (var prefix in titles.SelectMany(t => new[] { t, $"{t} by ", $"{t} (" }))
+        foreach (var prefix in titles.SelectMany(BookFinder.Spellings).Distinct().SelectMany(t => new[] { t, $"{t} by ", $"{t} (" }))
         {
             foreach (var e in await knowledge.FindEntityCandidatesAsync(owner, prefix, 20, ct))
             {
@@ -615,9 +615,9 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         var taken = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in found.Values)
         {
-            var keys = e.Aliases.Prepend(e.Name).Select(KnowledgeModel.Key).ToList();
-            var has = titles.Where(t => keys.Contains(KnowledgeModel.Key(t))).ToList();
-            var authors = titles.SelectMany(t => keys.Select(k => AuthorAfter(k, KnowledgeModel.Key(t)))).OfType<string>().ToList();
+            var keys = e.Aliases.Prepend(e.Name).Select(BookFinder.TitleKey).ToList();
+            var has = titles.Where(t => keys.Contains(BookFinder.TitleKey(t))).ToList();
+            var authors = titles.SelectMany(t => keys.Select(k => AuthorAfter(k, BookFinder.TitleKey(t)))).OfType<string>().ToList();
             if (has.Count == 0 && authors.Count == 0)
             {
                 continue;
@@ -633,7 +633,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             }
         }
 
-        var existing = same.OrderByDescending(e => KnowledgeModel.Key(e.Name) == KnowledgeModel.Key(title))
+        var existing = same.OrderByDescending(e => BookFinder.TitleKey(e.Name) == BookFinder.TitleKey(title))
             .ThenBy(e => e.Name, StringComparer.Ordinal).FirstOrDefault();
         var maker = makers.FirstOrDefault();
         var name = existing?.Name ?? title;
