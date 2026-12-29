@@ -275,6 +275,7 @@ const PROGRESS = (done, total, current = 'Hyperion') => ({ done, total, current 
 const first = (done, total, current) => connection({ written: done, lastSyncedAt: null, folderUrl: 'https://onedrive.live.com/squirrel', progress: PROGRESS(done, total, current) });
 const bar = () => p.evaluate(`(() => { const b = document.getElementById('onedrive-bar'); return [b.getAttribute('role'), b.getAttribute('aria-valuenow'), b.getAttribute('aria-valuemax'), b.firstElementChild.style.width, b.checkVisibility()]; })()`);
 const art = () => p.evaluate(`document.querySelector('#onedrive-art img')?.currentSrc.split('?')[0].split('/').pop() ?? null`);
+const showsArt = (file) => shows(`document.querySelector('#onedrive-art img')?.currentSrc.split('?')[0].endsWith('/${file}')`, file);
 const rowState = () => p.evaluate(`document.querySelector('#onedrive .row-state').textContent`);
 const finish = (written) => Object.assign(mock.state.oneDrive.connection, { written, progress: null, lastSyncedAt: new Date().toISOString() });
 
@@ -283,7 +284,7 @@ test('a first fill shows the squirrel, the bar and the note at hand, and ends wi
   await open();
   await says('onedrive-count', '0 of 318 notes');
   assert.equal(await text('onedrive-current'), 'Ada Lovelace');
-  assert.equal(await art(), 'burying.webp');
+  await showsArt('burying.webp');
   assert.equal(await visible('onedrive-notes'), false);
   assert.equal(await text('onedrive-heard'), 'Squirrel writes your notes to your OneDrive.');
   assert.equal(await rowState(), 'Writing: 0 of 318');
@@ -302,7 +303,7 @@ test('a first fill shows the squirrel, the bar and the note at hand, and ends wi
 
   finish(318);
   await says('onedrive-count', '318 notes are in your OneDrive');
-  assert.equal(await art(), 'stashed.webp');
+  await showsArt('stashed.webp');
   assert.equal((await bar())[4], false);
   assert.equal(await p.evaluate(`document.getElementById('onedrive-folder-open').checkVisibility() && document.getElementById('onedrive-folder-open').href`), 'https://onedrive.live.com/squirrel');
   assert.equal(await text('onedrive-heard'), '318 notes are in your OneDrive.');
