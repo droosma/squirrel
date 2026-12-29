@@ -35,6 +35,12 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
 
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
+    /// <summary>The query parameter of the login route that asks the provider for a real sign-in.</summary>
+    public const string Again = "again";
+
+    /// <summary>How old a sign-in can be to change the logins of a user.</summary>
+    public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
+
     private const string Expired = "expired";
     private const string Failed = "failed";
     private const string HasProvider = "has-provider";
@@ -69,6 +75,11 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
     public async Task<EndpointResult> StartAsync(CallerIdentity caller, string provider, CancellationToken ct)
     {
         var session = LoginSession.Of(caller);
+        if (!IsFresh(session))
+        {
+            return SignInAgain();
+        }
+
         var on = await providersOn();
         if (!on.Contains(provider))
         {
@@ -92,7 +103,13 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
 
     public async Task<EndpointResult> RemoveAsync(CallerIdentity caller, string provider, CancellationToken ct)
     {
-        var user = LoginSession.Of(caller).User;
+        var session = LoginSession.Of(caller);
+        if (!IsFresh(session))
+        {
+            return SignInAgain();
+        }
+
+        var user = session.User;
         var change = await logins.RemoveAsync(user, provider, await providersOn(), ct);
         switch (change)
         {
@@ -131,6 +148,11 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
     public async Task<EndpointResult> MergeAsync(CallerIdentity caller, IDisposable? ownRequest, CancellationToken ct)
     {
         var session = LoginSession.Of(caller);
+        if (!IsFresh(session))
+        {
+            return SignInAgain();
+        }
+
         if ((await ReadOfferAsync(session, ct)).Refusal is { } early)
         {
             return early;
@@ -381,7 +403,8 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
             offers.TryGetValue(session.User, out offer);
         }
 
-        if (offer is null || offer.Session != session || time.GetUtcNow() >= offer.ExpiresAt)
+        // A sign-in after the offer keeps it: the user can have to sign in again before the merge.
+        if (offer is null || (offer.Session != session && !(session.SignedInAt > offer.ExpiresAt - Lifetime)) || time.GetUtcNow() >= offer.ExpiresAt)
         {
             return (null, none);
         }
@@ -405,6 +428,10 @@ public sealed class LoginEndpoints(IUserLogins logins, IUserStore store, IUserDa
             _ => (offer, null),
         };
     }
+
+    private bool IsFresh(LoginSession session) => session.SignedInAt is { } at && time.GetUtcNow() - at <= FreshFor;
+
+    private static EndpointResult SignInAgain() => Error(403, "sign-in-again", "To change how you sign in, first sign in again.");
 
     private static EndpointResult Error(int status, string code, string message) => new(status, new ErrorResponse(code, message));
 

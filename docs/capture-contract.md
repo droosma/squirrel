@@ -94,7 +94,7 @@ v30 lets the self-hosted host use a Microsoft app for personal accounts only: th
 
 ## What is new in v29
 
-v29 lets one user sign in with more than one account (DESIGN.md [D1030](decisions/D1030.md)): the routes under `/api/logins`, the parameter `add` of `GET /.auth/login/{provider}`, the field `clientPrincipal.login` of `GET /.auth/me`, the request status `removed` and the error `login-removed`. No field or route of v28 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47). See "Logins of a user (v29)".
+v29 lets one user sign in with more than one account (DESIGN.md [D1030](decisions/D1030.md)): the routes under `/api/logins`, the parameter `add` of `GET /.auth/login/{provider}`, the field `clientPrincipal.login` of `GET /.auth/me`, the request status `removed` and the errors `login-removed` and `sign-in-again`. A change of the logins needs a fresh sign-in (`?again=1`). No field or route of v28 goes away, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only (D47). See "Logins of a user (v29)".
 
 ## What is new in v28
 
@@ -1273,6 +1273,7 @@ Both hosts apply the 403 and 415 checks with the same code (`WriteRules` in Core
 |---|---|
 | `GET /.auth/login/{provider}` | Starts the login with `aad` (Microsoft) or `github`. After login, redirects to `post_login_redirect_uri`, else to `/`. A provider that is not enabled returns 404. **(v16)** Self-hosted: the parameter `setup=<ticket>` is for "Setup (self-hosted host only)". |
 | `GET /.auth/login/{provider}?add=<ticket>` | **(v29)** Self-hosted host. Signs in at the provider to add that account as a login of the signed-in user. See "Adding a login". |
+| `GET /.auth/login/{provider}?again=1` | **(v29)** Self-hosted host. A normal sign-in that asks the provider for a real sign-in. See "A fresh sign-in". |
 | `POST /.auth/logout` | Self-hosted host. Ends the session, then redirects (302) to `post_logout_redirect_uri` (query string), else to `/`. The same origin check as "Request checks" applies (403 without a body). (SEC-3) |
 | `GET /.auth/logout` | Self-hosted host: does not end the session. Returns an HTML page with a logout button that sends the POST above, so a plain link still works. SWA: ends the session and redirects. |
 | `GET /.auth/me` | Returns the current user (below). Always 200. |
@@ -1505,6 +1506,16 @@ Each route needs a user with access and shows only the logins of the caller. The
 
 A provider is **on** when `GET /.auth/providers` lists it.
 
+### A fresh sign-in
+
+`POST /api/logins/{provider}`, `POST /api/logins/merge` and `DELETE /api/logins/{provider}` change how a user signs in. They need a **fresh** session: one that comes from a sign-in at most 10 minutes ago with a login of the user. A session from before v29 has no time of sign-in, so it is not fresh. Else the answer is 403 `{ "error": "sign-in-again", "message": "<text>" }`. The server checks this after the caller and the request checks, and before anything else: it gives no ticket, merges nothing and removes nothing. The two `GET` routes and `DELETE /api/logins/merge` do not need a fresh session.
+
+The client then sends the browser to `/.auth/login/{provider}?again=1` with a login that the user has. This is a normal sign-in: the session is the one of the user of the account. When that is another user, the client goes on with nothing. It does nothing by itself after the return.
+
+- Microsoft: the server sends `prompt=login`, so the user must sign in again at Microsoft.
+- GitHub has no such option. A browser that is still signed in at GitHub comes back without a password, so the new sign-in does not prove who holds the device.
+- A sign-in without `again=1` also gives a fresh session, and the provider can do it without a question.
+
 ### GET /api/logins (v29)
 
 ```json
@@ -1535,7 +1546,7 @@ Starts adding a login. It gives a ticket that works once, for 10 minutes, for th
 |---|---|---|
 | 200 | | `{ "url": "/.auth/login/aad?add=4f0c2a9e1b7d4c36" }` |
 | 401 | Not logged in | none |
-| 403 | No access; or the request is from another site | none; or `forbidden-origin` |
+| 403 | No access; or the request is from another site; or the session is not fresh | none; or `forbidden-origin`; or `sign-in-again` |
 | 404 | The provider is unknown or not on | `not-found` |
 | 409 | The caller has a login of this provider | `has-provider` |
 
@@ -1559,7 +1570,7 @@ Two users who add the same new account at the same moment: the server does one a
 
 ### GET /api/logins/merge (v29)
 
-An offer to merge says that the caller signed in with an account of another user, so the caller can bring that user in. It belongs to the user and the session that added the account, lives 10 minutes and is in memory. A later `offer` or `not-allowed` replaces it, and `POST /api/logins/{provider}` forgets it.
+An offer to merge says that the caller signed in with an account of another user, so the caller can bring that user in. It belongs to the user and the session that added the account, lives 10 minutes and is in memory. A session of the same user whose sign-in is later than the offer has it too, so a user who must sign in again keeps it. A later `offer` or `not-allowed` replaces it, and `POST /api/logins/{provider}` forgets it.
 
 ```json
 { "provider": "aad", "name": "octo@outlook.com", "items": 12, "learnings": 30, "sameAddress": 3,
@@ -1586,7 +1597,7 @@ The host refuses the requests of the other user from the start of the merge, and
 |---|---|---|
 | 200 | Merged. The offer is used up. | `{ "items": 12 }`, the number of items that moved |
 | 401 | Not logged in | none |
-| 403 | No access; or the request is from another site | none; or `forbidden-origin` |
+| 403 | No access; or the request is from another site; or the session is not fresh | none; or `forbidden-origin`; or `sign-in-again` |
 | 404 | No offer (as for `GET`, also a second POST) | `no-offer` |
 | 409 | The other user is now `blocked` or `declined` | `not-allowed` |
 | 500 | The merge failed. Nothing changed and the offer stays. | none |
@@ -1603,7 +1614,7 @@ Removes the caller's login of this provider. The data does not move.
 |---|---|---|
 | 204 | Removed | none |
 | 401 | Not logged in | none |
-| 403 | No access; or the request is from another site | none; or `forbidden-origin` |
+| 403 | No access; or the request is from another site; or the session is not fresh | none; or `forbidden-origin`; or `sign-in-again` |
 | 404 | The caller has no login of this provider | `not-found` |
 | 409 | No other login of the caller has a provider that is on | `last-login` |
 | 409 | The login is the key of a user of rule 4 of "Sign-in", and the stored login points to another user | `not-allowed` |

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { markUsed, mergeFailure, offerText, removeBlock, removeQuestion, returnText, wasUsed } from '../lib/logins.js';
+import { goOnText, keepWanted, markUsed, mergeFailure, offerText, removeBlock, removeQuestion, returnText, takeWanted, wasUsed } from '../lib/logins.js';
 
 const github = { provider: 'github', addedAt: '2026-12-01T10:00:00.000Z', current: true, removable: true };
 const aad = { provider: 'aad', addedAt: '2026-12-02T10:00:00.000Z', current: false, removable: true };
@@ -49,4 +49,22 @@ test('a failed merge says that nothing was changed, except when the server did n
   assert.match(mergeFailure({ status: 500, body: null }), /Nothing was changed/);
   assert.match(mergeFailure({ status: 403, body: null }), /Nothing was changed/);
   assert.doesNotMatch(mergeFailure({ status: 0, body: null }), /Nothing was changed/);
+});
+
+test('what the user wanted comes back once, and only for the same user', () => {
+  const stored = new Map();
+  const storage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: (k) => stored.delete(k) };
+  const wanted = { user: 'github:1', action: 'add', provider: 'aad' };
+  keepWanted(wanted, storage);
+  assert.deepEqual(takeWanted('github:1', storage), wanted);
+  assert.equal(takeWanted('github:1', storage), null, 'once');
+  keepWanted(wanted, storage);
+  assert.equal(takeWanted('github:2', storage), null, 'another user');
+  assert.equal(takeWanted('github:1', storage), null, 'forgotten');
+  assert.equal(goOnText(wanted), 'You are signed in again. Choose Add Microsoft to go on.');
+});
+
+test('a browser without storage keeps nothing', () => {
+  assert.doesNotThrow(() => keepWanted({ user: 'github:1' }, {}));
+  assert.equal(takeWanted('github:1', {}), null);
 });

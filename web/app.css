@@ -571,7 +571,7 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .settings #logins { padding: 0 1rem 1rem; }
 .settings #logins p:empty { margin: 0; }
 .settings #logins .items { margin-top: 0.5rem; }
-.settings #login-offer { padding: 0.5rem; margin-bottom: 0.5rem; }
+.settings #login-offer, .settings #login-again { padding: 0.5rem; margin-bottom: 0.5rem; }
 .settings #login-add a { display: inline-flex; align-items: center; min-height: 44px; }
 .settings #export-download { display: inline-flex; align-items: center; min-height: 44px; }
 .settings #move p:has(> #export-download[hidden]) { display: none; }

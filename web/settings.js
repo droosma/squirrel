@@ -5,7 +5,7 @@
 // Section "How you sign in" (capture contract v29): for every user. Add, merge and remove a login.
 // Card "Obsidian in OneDrive" (capture contract v28): for every user. An admin also sees that the server has no OneDrive.
 // Section "Move or keep a copy" (capture contract v21): one export of the whole server, followed until it is gone.
-import { getPrincipal, logoutForm, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
+import { getPrincipal, getProviders, logoutForm, renderAuthLink, showAuthProblem, signInButtons, startServiceWorker } from './lib/page.js';
 import { mountAir } from './lib/scene.js';
 import {
   addUser, changeUser, deleteUser, displayName, failureText, isAdmin, isLastAdmin, LAST_ADMIN_REASON, listUsers,
@@ -21,13 +21,14 @@ import {
   spelled, troubleAdvice, writeNotes,
 } from './lib/onedrive.js';
 import {
-  acceptOffer, leaveOffer, markUsed, mergeFailure, offerGoneText, offerText, PROVIDER_NAMES, readLogins, readOffer, removeBlock,
-  removeLogin, removeQuestion, returnText, startLogin,
+  acceptOffer, goOnText, keepWanted, leaveOffer, markUsed, mergeFailure, offerGoneText, offerText, PROVIDER_NAMES, readLogins, readOffer,
+  removeBlock, removeLogin, removeQuestion, returnText, startLogin, takeWanted,
 } from './lib/logins.js';
 
 const $ = (id) => document.getElementById(id);
 const PROVIDERS = { github: 'GitHub', aad: 'Microsoft' };
 const ADMIN_ONLY = 'Only an admin can open this';
+const AGAIN_URL = '/settings.html?again=1#logins';
 const RELOAD_MS = 2000; // long enough to read "Updated to"
 let users = [];
 let loadSeq = 0; // only the newest read of the list is shown
@@ -44,6 +45,7 @@ let driveTimer;
 let logins = null; // the last answer of GET /api/logins
 let loginsRead; // its first read
 let loginsLoaded; // and what the return from a provider says after it
+let me = ''; // provider:userId of this session
 
 const el = (tag, className, value) => {
   const node = document.createElement(tag);
@@ -62,6 +64,7 @@ async function start() {
   if (!principal) return showAuthProblem($('banner'));
   admin = isAdmin(principal);
   setUpOneDrive();
+  me = `${principal.identityProvider}:${principal.userId}`;
   setUpLogins();
   if (!admin) return adminOnly();
   await header; // its request count must not overwrite a newer one
@@ -664,6 +667,7 @@ function addControls() {
     if (logins.available.includes(id)) {
       const add = el('button', '', `Add ${provider}`);
       add.type = 'button';
+      add.dataset.provider = id;
       add.addEventListener('click', () => addLogin(id, add));
       return add;
     }
@@ -684,7 +688,9 @@ function renderLogins() {
 
 /** The return from the provider (`?login=`): says what happened, or asks about the merge. */
 async function afterReturn(loaded) {
-  const result = new URLSearchParams(location.search).get('login');
+  const query = new URLSearchParams(location.search);
+  if (loaded && query.has('again')) return goOn();
+  const result = query.get('login');
   if (!loaded || !result) return;
   if (result === 'offer') return showOffer();
   const added = logins.logins.find((l) => !l.current);
@@ -695,6 +701,39 @@ async function afterReturn(loaded) {
   forgetReturn();
   say('logins-result', returnText(result, added) ?? '');
   $('logins-heading').focus();
+}
+
+/** The return from a new sign-in: points at what the user wanted, and does nothing by itself. */
+async function goOn() {
+  const wanted = takeWanted(me);
+  forgetReturn();
+  if (!wanted) return;
+  if (wanted.action === 'merge') {
+    history.replaceState({ offered: wanted.provider }, '', '?login=offer#logins');
+    await showOffer();
+    if ($('login-offer').hidden) return;
+    say('logins-result', goOnText(wanted));
+    $('login-merge').focus();
+    return;
+  }
+  const button = wanted.action === 'add'
+    ? $('login-add').querySelector(`button[data-provider="${wanted.provider}"]`)
+    : $('login-list').querySelector(`li[data-provider="${wanted.provider}"] button:enabled`);
+  say('logins-result', button ? goOnText(wanted) : 'You are signed in again.');
+  (button ?? $('logins-heading')).focus();
+}
+
+/** The server refused a change of the logins: offers a new sign-in with each login of the user. */
+async function askAgain(action, provider) {
+  const on = await getProviders();
+  const buttons = signInButtons(logins.logins.map((l) => l.provider).filter((p) => on.includes(p)), AGAIN_URL, true);
+  buttons.addEventListener('click', (event) => {
+    if (event.target.closest('a')) keepWanted({ user: me, action, provider });
+  });
+  $('login-again-buttons').replaceChildren(buttons);
+  say('logins-result', '');
+  $('login-again').hidden = false;
+  $('login-again').focus();
 }
 
 /** A reload must not say it again. */
@@ -750,6 +789,7 @@ async function merge() {
   say('logins-result', 'Bringing together\u2026');
   const response = await acceptOffer();
   offerBusy(false);
+  if (response.body?.error === 'sign-in-again') return askAgain('merge', $('login-offer').dataset.provider);
   if (response.status !== 200) {
     if (response.body?.error === 'no-offer') return offerGone($('login-offer').dataset.provider);
     if (response.body?.error === 'not-allowed') return endOffer(mergeFailure(response));
@@ -789,6 +829,7 @@ async function addLogin(provider, button) {
   const response = await startLogin(provider);
   if (response.status === 200 && response.body?.url) return location.assign(response.body.url);
   button.disabled = false;
+  if (response.body?.error === 'sign-in-again') return askAgain('add', provider);
   say('logins-result', failureText(response));
   if (response.body?.error === 'has-provider') await loadLogins();
   $('logins-heading').focus();
@@ -806,6 +847,7 @@ function confirmRemove(login) {
 async function remove(login) {
   say('logins-result', '');
   const response = await removeLogin(login.provider);
+  if (response.body?.error === 'sign-in-again') return askAgain('remove', login.provider);
   if (response.status !== 204) {
     if (response.status) await loadLogins(); // offline, what the page shows stays
     say('logins-result', failureText(response));

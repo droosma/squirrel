@@ -12,6 +12,31 @@ export const readOffer = () => call(`${LOGINS_URL}/merge`);
 export const acceptOffer = () => call(`${LOGINS_URL}/merge`, 'POST');
 export const leaveOffer = () => call(`${LOGINS_URL}/merge`, 'DELETE');
 
+const WANTED = 'squirrel.sign-in-again';
+
+/** Keeps over the sign-in what the user wanted: `{ user, action, provider }`. */
+export function keepWanted(wanted, storage) {
+  try { (storage ?? globalThis.sessionStorage).setItem(WANTED, JSON.stringify(wanted)); } catch { /* no storage: the user starts over */ }
+}
+
+/** What `user` wanted before the sign-in, once. Null when another user signed in. */
+export function takeWanted(user, storage) {
+  try {
+    const store = storage ?? globalThis.sessionStorage;
+    const wanted = JSON.parse(store.getItem(WANTED));
+    store.removeItem(WANTED);
+    return wanted?.user === user ? wanted : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What to say after the user signed in again. */
+export function goOnText({ action, provider }) {
+  const button = { add: `Add ${name(provider)}`, merge: 'Bring together', remove: `Remove ${name(provider)}` }[action];
+  return `You are signed in again. Choose ${button} to go on.`;
+}
+
 const usedKey = (login) => `squirrel.login-used:${login.provider}:${login.addedAt}`;
 
 export function markUsed(login, storage) {
