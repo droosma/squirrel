@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Squirrel.Core;
@@ -18,6 +19,7 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
     private const int MaxDescription = 4_000;
     private const int MaxEvidenceDescription = 600;
     private const int MinRatings = 5;
+    private const int MaxAuthors = 3;
     private const string Fields =
         "key,title,subtitle,author_name,first_publish_year,ratings_average,ratings_count,series_name,series_position,editions,editions.title,editions.subtitle";
 
@@ -40,6 +42,8 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
         public string? Series { get; init; }
 
         public string? Description { get; init; }
+
+        public bool PrefixOnly { get; init; }
     }
 
     private sealed class Run
@@ -65,7 +69,7 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
     {
         if (Words(Strip(thing.Name)).Length == 0)
         {
-            return new FinderAnswer(ToolStatus.None, []);
+            return NotFound(thing);
         }
 
         if (run.OpenLibraryDown)
@@ -79,7 +83,7 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
             books = await OpenLibraryAsync(thing, ct);
             for (var i = 0; i < books.Count; i++)
             {
-                books[i] = await CompleteAsync(books[i], ct);
+                books[i] = await CompleteAsync(books[i], run, ct);
             }
         }
         catch (Exception ex) when (Refused(ex, ct))
@@ -108,20 +112,23 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
 
         if (books.Count == 0)
         {
-            return new FinderAnswer(ToolStatus.None, []);
+            return NotFound(thing);
         }
 
-        if (thing.Maker is null)
+        if (thing.Maker is null || books[0].PrefixOnly)
         {
             var candidates = books.Select(b => new Candidate(Address(b), b.Title, Evidence(b), Details(b), Text(b, thing.Said), b.Authors.FirstOrDefault(), b.Title))
                 .DistinctBy(c => c.Url).ToList();
-            return new FinderAnswer(null, candidates, Entity: "book");
+            return new FinderAnswer(null, candidates, Details: NotFound(thing).Details, Entity: "book");
         }
 
         var book = books[0];
         return new FinderAnswer(ToolStatus.Confirmed, [], Address(book), book.Title, Details(book), Text(book, thing.Said), "book",
             book.Authors.FirstOrDefault(), EntityName: book.Title);
     }
+
+    private static FinderAnswer NotFound(ThingToFind thing) => new(ToolStatus.None, [],
+        Details: thing.Maker is { } maker ? new Dictionary<string, object> { ["author"] = maker } : null);
 
     private static FinderAnswer Unreached() => new(ToolStatus.None, [], Failed: true);
 
@@ -133,7 +140,7 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
         found.Select(f => (f.Book, Rank: f.Titles.Min(t => Rank(thing.Name, t.Title, t.Subtitle))))
             .Where(f => f.Rank < NoMatch && (thing.Maker is null || f.Book.Authors.Any(a => SameAuthor(thing.Maker, a))))
             .OrderBy(f => f.Rank).ThenByDescending(f => f.Book.Ratings)
-            .Select(f => f.Book)
+            .Select(f => f.Book with { PrefixOnly = f.Rank == Prefix })
             .Take(thing.Maker is null ? MaxCandidates : 1)
             .ToList();
 
@@ -174,23 +181,44 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
     }
 
     /// <summary>
-    /// The ISBN and the description of the work. Both come from the work, not from the words of the post, so each post that names the
-    /// book, also with another title, gets the same address.
+    /// The readable title, the ISBN and the description of the work. All come from the work, not from the words of the post, so each post
+    /// that names the book, also with another title, gets the same title and address.
     /// </summary>
-    private async Task<Book> CompleteAsync(Book book, CancellationToken ct)
+    private async Task<Book> CompleteAsync(Book book, Run run, CancellationToken ct)
     {
-        var docs = await SearchAsync($"key:{book.Work}", "key,editions,editions.isbn,editions.language", 1, ct);
+        var docs = await SearchAsync($"key:{book.Work}", "key,editions,editions.title,editions.subtitle,editions.isbn,editions.language", 1, ct);
         var preferred = docs.SelectMany(Editions).FirstOrDefault();
-        var isbn = preferred.ValueKind == JsonValueKind.Object && (Strings(preferred, "language") is var languages && (languages.Count == 0 || languages.Contains("eng")))
-            ? Isbn13(Strings(preferred, "isbn"))
-            : null;
-        isbn ??= await EnglishIsbnAsync(book.Work!, ct);
+        string? isbn = null, other = null;
+        if (preferred.ValueKind == JsonValueKind.Object)
+        {
+            var languages = Strings(preferred, "language");
+            if (languages.Contains("eng") && Strip(String(preferred, "title") ?? "") is { Length: > 0 } english)
+            {
+                book = book with { Title = english, Subtitle = String(preferred, "subtitle") };
+            }
 
-        var work = await http.GetJsonAsync(new Uri($"https://openlibrary.org{book.Work}.json"), true, ct);
-        var description = work.ValueKind == JsonValueKind.Object && work.TryGetProperty("description", out var d)
-            ? d.ValueKind == JsonValueKind.String ? d.GetString() : d.ValueKind == JsonValueKind.Object ? String(d, "value") : null
-            : null;
-        return book with { Isbn = isbn, Description = Clean(description) };
+            var own = Isbn13(Strings(preferred, "isbn"));
+            (isbn, other) = languages.Count == 0 || languages.Contains("eng") ? (own, null) : ((string?)null, own);
+        }
+
+        isbn ??= await EnglishIsbnAsync(book.Work!, ct) ?? other;
+        return book with { Isbn = isbn, Description = await DescriptionAsync(book.Work!, run, ct) };
+    }
+
+    private async Task<string?> DescriptionAsync(string work, Run run, CancellationToken ct)
+    {
+        try
+        {
+            var root = await http.GetJsonAsync(new Uri($"https://openlibrary.org{work}.json"), true, ct);
+            return Clean(root.ValueKind == JsonValueKind.Object && root.TryGetProperty("description", out var d)
+                ? d.ValueKind == JsonValueKind.String ? d.GetString() : d.ValueKind == JsonValueKind.Object ? String(d, "value") : null
+                : null);
+        }
+        catch (Exception ex) when (Refused(ex, ct))
+        {
+            run.Error = ex.Message;
+            return null;
+        }
     }
 
     private async Task<string?> EnglishIsbnAsync(string work, CancellationToken ct)
@@ -253,7 +281,7 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
             }
         }
 
-        Add("author", book.Authors.Count > 0 ? string.Join(", ", book.Authors) : null);
+        Add("author", book.Authors.Count > 0 ? Authors(book) : null);
         Add("year", book.Year);
         Add("isbn", book.Isbn);
         Add("openLibrary", book.Work?.Split('/')[^1]);
@@ -282,8 +310,10 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
         return string.Join("\n\n", parts.Where(p => p.Length > 0));
     }
 
+    private static string Authors(Book book) => string.Join(", ", book.Authors.Take(MaxAuthors));
+
     private static string Heading(Book book) =>
-        book.Title + (book.Subtitle is null ? "" : $": {book.Subtitle}") + (book.Authors.Count > 0 ? $" by {string.Join(", ", book.Authors)}" : "");
+        book.Title + (book.Subtitle is null ? "" : $": {book.Subtitle}") + (book.Authors.Count > 0 ? $" by {Authors(book)}" : "");
 
     private static string Evidence(Book book)
     {
@@ -295,7 +325,7 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
             lines.Add($"description: {TextCut.AtWord(description, MaxEvidenceDescription)}");
         }
 
-        return string.Join('\n', lines);
+        return TextCut.AtWord(string.Join('\n', lines), ThingsStep.MaxEvidence);
     }
 
     private static string? Clean(string? description)
@@ -310,9 +340,13 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
         return text.Length == 0 ? null : TextCut.AtWord(text, MaxDescription);
     }
 
-    private const int NoMatch = 2;
+    private const int Prefix = 2;
+    private const int NoMatch = 3;
 
-    /// <summary>0: the same title. 1: the same, where only one of the two has a subtitle. So "Hyperion" is not "The Fall of Hyperion".</summary>
+    /// <summary>
+    /// 0: the same title. 1: the same without the subtitle that only the catalogue has, or without the series that only the post writes
+    /// before a colon. 2: only the words before the colon of the post are the title. So "Hyperion" is not "The Fall of Hyperion".
+    /// </summary>
     private static int Rank(string wanted, string title, string? subtitle)
     {
         var (a, b) = (Strip(wanted), Strip(subtitle is null ? title : $"{title}: {subtitle}"));
@@ -321,7 +355,19 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
             return 0;
         }
 
-        return a.Contains(':') != b.Contains(':') && Squash(a.Split(':')[0]) == Squash(b.Split(':')[0]) ? 1 : NoMatch;
+        if (a.Contains(':') == b.Contains(':'))
+        {
+            return NoMatch;
+        }
+
+        var parts = (a.Contains(':') ? a : b).Split(':', 2);
+        var whole = Squash(a.Contains(':') ? b : a);
+        if (!a.Contains(':'))
+        {
+            return Squash(parts[0]) == whole ? 1 : NoMatch;
+        }
+
+        return Squash(parts[1]) == whole ? 1 : Squash(parts[0]) == whole ? Prefix : NoMatch;
     }
 
     /// <summary>One name holds the other, or the last name and the first initial are the same ("M.R. Carey" and "Mike Carey").</summary>
@@ -333,14 +379,43 @@ public sealed partial class BookFinder(CatalogueHttp http, BookOptions options) 
             return false;
         }
 
-        var (x, y) = (Words(maker).Split(' '), Words(author).Split(' '));
+        var (x, y) = (Words(Fold(maker)).Split(' '), Words(Fold(author)).Split(' '));
         return a == b || b.Length >= 3 && a.Contains(b, StringComparison.Ordinal) || a.Length >= 3 && b.Contains(a, StringComparison.Ordinal)
             || x.Length > 1 && y.Length > 1 && x[^1] == y[^1] && x[0][0] == y[0][0];
     }
 
     private static string Strip(string title) => Aside().Replace(title, "").Trim();
 
-    private static string Squash(string text) => new(text.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+    private static string Squash(string text) => new(Fold(text).Where(char.IsLetterOrDigit).ToArray());
+
+    /// <summary>Lower case without accents, so "Garcia" is "García" and "Nesbo" is "Nesbø".</summary>
+    private static string Fold(string text)
+    {
+        var folded = new StringBuilder(text.Length);
+        foreach (var c in text.ToLowerInvariant().Normalize(NormalizationForm.FormD))
+        {
+            if (c is >= '\u0300' and <= '\u036f')
+            {
+                continue;
+            }
+
+            folded.Append(c switch
+            {
+                'ø' => "o",
+                'ł' => "l",
+                'đ' or 'ð' => "d",
+                'ħ' => "h",
+                'ı' => "i",
+                'æ' => "ae",
+                'œ' => "oe",
+                'ß' => "ss",
+                'þ' => "th",
+                _ => c.ToString(),
+            });
+        }
+
+        return folded.ToString().Normalize(NormalizationForm.FormC);
+    }
 
     /// <summary>Lower case, so a word cannot be the search operator AND, OR or NOT.</summary>
     private static string Words(string? text) => string.Join(' ',

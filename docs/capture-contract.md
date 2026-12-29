@@ -71,14 +71,14 @@ In `CaptureItem` and `CaptureListItem`. The things of a post, in the order of th
 | `status` | string | `confirmed`: `url` is the address of the thing. `guess`: it can be; a client shows it as a guess, never as confirmed. `none`: no sure address. |
 | `url` | string or null | An `https` URL. With `none` it is `null`, or an address that searches for the thing. |
 | `title` | string or null | The title at `url`. |
-| `details` | object | Strings and numbers about the thing, for example `author` and `year`. `{}` when there are none, and when `status` is not `confirmed`. A client shows the keys that it knows and ignores the others. |
+| `details` | object | Strings and numbers about the thing, for example `author` and `year`. `{}` when there are none, and when `status` is `guess`. With `status` `none` it holds only what the post says, for example the `author` of a book that no catalogue has. A client shows the keys that it knows and ignores the others. |
 | `itemId` | string or null | The item of this thing. `null` when it has none, also after the user deleted it. |
 
 `name`, `maker`, `said`, `rating`, `title` and the strings of `details` are model output or text of web pages: render them as text, never as HTML. The server checks the stored data again: it drops an entry with a blank name or an unknown status, and a `confirmed` or `guess` entry without an `https` URL.
 
 ### `thing` (v32)
 
-In `CaptureItem` only. For an item of a thing: `{ "kind", "label", "name", "maker", "details" }`, from the oldest item that mentions it and has this thing. `details` is `{}` when the thing there is not `confirmed`. `null` for every other item.
+In `CaptureItem` only. For an item of a thing: `{ "kind", "label", "name", "maker", "details" }`, from the oldest item that mentions it and has this thing. `details` are those of the thing there. `null` for every other item.
 
 ```json
 { "thing": { "kind": "book", "label": "Books", "name": "Project Hail Mary", "maker": "Andy Weir", "details": { "year": 2021 } } }

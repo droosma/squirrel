@@ -52,6 +52,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
 
     public const double GuessThreshold = 0.5;
 
+    private const string BookEntity = "book";
     private const int MaxName = 200;
     private const int MaxSaid = 500;
     private const int MaxRating = 40;
@@ -459,7 +460,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             }
             else
             {
-                things[i] = thing with { Url = thing.Search };
+                things[i] = thing with { Url = thing.Search, Details = answer?.Details ?? thing.Details };
             }
         }
 
@@ -557,12 +558,15 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
     {
         foreach (var thing in things.Where(t => t.Status != ToolStatus.None && t.Url is not null && t.Entity is not null))
         {
-            var name = thing.EntityName ?? thing.Name;
-            var entity = (await knowledge.FindEntityCandidatesAsync(owner, name, 20, ct))
-                .Where(e => KnowledgeModel.Key(e.Name) == KnowledgeModel.Key(name)
-                    || e.Aliases.Any(a => KnowledgeModel.Key(a) == KnowledgeModel.Key(name)))
-                .OrderByDescending(e => e.Type == thing.Entity).FirstOrDefault()
-                ?? await knowledge.UpsertEntityAsync(owner, thing.Entity!, name, [], ct);
+            var entity = thing.Entity == BookEntity
+                ? await BookEntityAsync(owner, thing, ct)
+                : (await NamedAsync(owner, thing.EntityName ?? thing.Name, ct)).OrderByDescending(e => e.Type == thing.Entity).FirstOrDefault()
+                    ?? await knowledge.UpsertEntityAsync(owner, thing.Entity!, thing.EntityName ?? thing.Name, [], ct);
+            if (entity is null)
+            {
+                continue;
+            }
+
             await knowledge.AddLinkAsync(owner, new KnowledgeLink("item-entity", itemId, entity.Id, "model", itemId), ct);
             // Items share entities by name: the guess of one item never replaces the confirmed address of another.
             if (thing.Status == ToolStatus.Confirmed
@@ -572,6 +576,52 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
                     thing.Status == ToolStatus.Confirmed ? EntityStatus.Confirmed : EntityStatus.Unconfirmed, ct);
             }
         }
+    }
+
+    private async Task<IReadOnlyList<KnowledgeEntity>> NamedAsync(KnowledgeOwner owner, string name, CancellationToken ct) =>
+        (await knowledge.FindEntityCandidatesAsync(owner, name, 20, ct))
+            .Where(e => KnowledgeModel.Key(e.Name) == KnowledgeModel.Key(name)
+                || e.Aliases.Any(a => KnowledgeModel.Key(a) == KnowledgeModel.Key(name)))
+            .ToList();
+
+    /// <summary>
+    /// The entity of one book: of type <c>book</c>, by the name of the finder or by the name that the post (and so <c>distil</c>) writes,
+    /// never one with the confirmed address of another book. Two entities of the book are merged. Null when another book has the title and
+    /// no author tells them apart.
+    /// </summary>
+    private async Task<KnowledgeEntity?> BookEntityAsync(KnowledgeOwner owner, PostThing thing, CancellationToken ct)
+    {
+        bool Free(KnowledgeEntity e) => e.Type == BookEntity && (e.Status != EntityStatus.Confirmed || e.Url is null || e.Url == thing.Url);
+
+        var name = thing.EntityName ?? thing.Name;
+        var named = await NamedAsync(owner, name, ct);
+        var found = named.FirstOrDefault(Free);
+        if (found is null && named.Any(e => e.Type == BookEntity))
+        {
+            if (thing.Maker is null)
+            {
+                return null;
+            }
+
+            name = $"{name} ({thing.Maker})";
+            found = (await NamedAsync(owner, name, ct)).FirstOrDefault(Free);
+        }
+
+        var confirmed = thing.Status == ToolStatus.Confirmed;
+        var written = confirmed && KnowledgeModel.Key(thing.Name) != KnowledgeModel.Key(thing.EntityName ?? thing.Name)
+            ? await NamedAsync(owner, thing.Name, ct)
+            : null;
+        var other = written?.FirstOrDefault(e => Free(e) && e.Id != found?.Id);
+        if (found is not null && other is not null)
+        {
+            await knowledge.MergeEntityAsync(owner, other.Id, found.Id, ct);
+        }
+
+        // The name of the post becomes an alias only when no other book has it.
+        string[] alias = written is { Count: 0 } ? [thing.Name] : [];
+        var existing = found ?? other;
+        return await knowledge.UpsertEntityAsync(owner, BookEntity, existing?.Name ?? name,
+            found is null && other is not null ? [name] : alias, ct);
     }
 
     /// <summary>The things of the latest <c>things</c> result of the post, else those of its latest <c>repos</c> result.</summary>
