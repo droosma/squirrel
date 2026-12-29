@@ -30,7 +30,8 @@ Find(S, x) == IF S.row[x] # NoRow /\ ~Ignored(S, x) THEN S.row[x]
               ELSE NoRow
 Live(S, u) == {x \in Acc : Find(S, x).u = u /\ ~Find(S, x).rem}
 
-Removed(S, s) == LET l == Find(S, s.login) IN l # NoRow /\ (l.rem \/ (l.ended /\ s.old))
+Removed(S, s) == LET l == Find(S, s.login)
+                 IN l # NoRow /\ ((Fault # "only-old-sessions-end" /\ l.rem) \/ (l.ended /\ s.old))
 UserOf(S, s) == IF ~Removed(S, s) /\ Find(S, s.login) # NoRow THEN Find(S, s.login).u ELSE s.login
 Access(S, s) == s # None /\ ~Removed(S, s) /\ S.st[UserOf(S, s)] = "active"
 IsAdmin(S, s) == Access(S, s) /\ S.adm[UserOf(S, s)]
@@ -84,10 +85,11 @@ Save == \E p \in Person :
     /\ UNCHANGED <<db, seen, gone, sess, asking, rm, ticket, adding, offer, mop, dop, n>>
 
 Patched(S, v) ==
-    {[S EXCEPT !.st[v] = "active"] : i \in IF S.st[v] \in {"requested", "blocked"} THEN {1} ELSE {}}
+    {[S EXCEPT !.st[v] = "active"] : i \in IF S.st[v] \in {"requested", "blocked", "declined"} THEN {1} ELSE {}}
     \cup {[S EXCEPT !.st[v] = "blocked"] : i \in IF S.st[v] = "active" /\ ~LastAdmin(S, v) THEN {1} ELSE {}}
+    \cup {[S EXCEPT !.st[v] = "declined"] : i \in IF S.st[v] \in {"requested", "blocked", "active"} /\ ~LastAdmin(S, v) THEN {1} ELSE {}}
     \cup {[S EXCEPT !.adm[v] = ~S.adm[v]] : i \in IF S.st[v] = "active" /\ ~LastAdmin(S, v) THEN {1} ELSE {}}
-\* step: A request of an admin accepts, blocks, unblocks or changes the role of a user
+\* step: A request of an admin accepts, declines, blocks, unblocks or changes the role of a user
 Patch == \E p \in Person, v \in Acc :
     /\ req[p] # None /\ req[p].admin
     /\ db' \in Patched(db, v)
@@ -168,7 +170,7 @@ Look == LET x == adding.x
         IN
     /\ adding # None /\ adding.pc = "look"
     /\ IF f.u = u /\ ~f.rem THEN adding' = None /\ UNCHANGED offer
-       ELSE IF other /\ (has \/ (f.rem /\ f.u = x) \/ (~f.rem /\ db.st[f.u] = "blocked")) THEN adding' = None /\ UNCHANGED offer
+       ELSE IF other /\ (has \/ (f.rem /\ f.u = x) \/ (~f.rem /\ db.st[f.u] \in {"blocked", "declined"})) THEN adding' = None /\ UNCHANGED offer
        ELSE IF other /\ ~f.rem /\ db.st[f.u] # "requested" THEN MakeOffer(f.u) /\ adding' = None
        ELSE IF other /\ ~f.rem /\ data[f.u] # {} THEN MakeOffer(f.u) /\ adding' = None
        ELSE adding' = [adding EXCEPT !.pc = IF other /\ ~f.rem THEN "drop" ELSE "write"] /\ UNCHANGED offer
@@ -312,7 +314,7 @@ OwnDataOnly == \A p \in Person : Access(seen, sess[p]) => data[Me(p)] \subseteq 
 \* A removed login has no access, from the next read of the users.
 RemovedHasNoAccess == seen = db => \A p \in Person : Access(seen, sess[p]) => <<sess[p].login, Me(p)>> \notin gone
 \* A user keeps a login.
-UserKeepsALogin == \A u \in Acc : db.st[u] \in {"active", "blocked"} => Live(db, u) # {}
+UserKeepsALogin == \A u \in Acc : db.st[u] \in {"active", "blocked", "declined"} => Live(db, u) # {}
 \* There is an admin.
 ThereIsAnAdmin == \E u \in Acc : db.st[u] = "active" /\ db.adm[u]
 \* Nothing belongs to a user that is gone.
