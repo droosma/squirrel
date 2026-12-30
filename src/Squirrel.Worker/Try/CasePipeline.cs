@@ -44,8 +44,6 @@ public sealed class CaseStopped(string message) : Exception(message);
 
 public sealed class CasePipeline(CaseSettings settings, TryEnvironment environment)
 {
-    private const string ArticleKind = "article";
-
     private static readonly KnowledgeOwner Owner = new("cases", "cases");
 
     private static readonly string[] Kept = [Artifacts.Text, Artifacts.Title, Artifacts.VideoJson, Artifacts.EpisodeJson];
@@ -139,7 +137,7 @@ public sealed class CasePipeline(CaseSettings settings, TryEnvironment environme
         var found = await ResultAsync(steps, item.Id, PipelineSteps.Found, "found", ct);
         return new CaseOutcome(learnings, tools,
             found.Select(f => Text(f, "url")).OfType<string>().Where(u => PageAddress.RepositoryOf(u) is not null).ToList(),
-            thingResults.Where(t => Text(t, "kind") == ArticleKind && Text(t, "status") == ToolStatus.Confirmed)
+            thingResults.Where(t => Text(t, "kind") == StoredThing.ArticleKind && Text(t, "status") == ToolStatus.Confirmed)
                 .Select(t => Text(t, "url")).OfType<string>().ToList(),
             costs, errors)
         { Extracts = entries, Things = things };
