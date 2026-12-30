@@ -1,6 +1,7 @@
 // Stored settings for an admin (capture contract v15, "Settings"): the calls and the rules of the Settings page.
 // No DOM here. A secret never comes back from the server and is never put into a field.
 import { PROVIDER_NAMES } from './logins.js';
+import { failureSentences, stepName } from './update-steps.js';
 import { call } from './users.js';
 
 export const SETTINGS_URL = '/api/settings';
@@ -21,6 +22,8 @@ export const startExport = (password) => call(EXPORT_URL, 'POST', { password });
 // Update from the app (capture contract v20).
 export const UPDATE_URL = '/api/update';
 export const UPDATE_POLL_MS = 3000;
+/** Once the server tells its step (v40), the page asks each second. */
+export const UPDATE_STEP_POLL_MS = 1000;
 export const UPDATE_SILENCE_MS = 5 * 60_000;
 /** The most that one failed request adds to the silence: a longer gap is a device that slept, not a page that asked. */
 export const UPDATE_GAP_MS = 30_000;
@@ -59,9 +62,13 @@ export async function followProxy(address, {
 }
 
 /** What the section Version says for an update shape: { text, reason?, offer? }. `offer`: show the link and the button. */
-export function versionView({ current, latest, available, state, message }) {
+export function versionView({ current, latest, available, state, message, step, from }) {
   if (state === 'running') return { text: 'Updating\u2026' };
-  if (state === 'failed') return { text: `The update did not work. Squirrel still runs ${current}.`, reason: message ?? '', offer: available };
+  if (state === 'failed') {
+    const runs = failureSentences({ step, current, from });
+    const reason = step ? [`It stopped at \u201c${stepName(step === 'back' ? 'check' : step)}\u201d.`, message].filter(Boolean).join(' ') : message ?? '';
+    return { text: `The update did not work. ${runs}`, reason, offer: available };
+  }
   if (available) return { text: `Version ${latest} is ready`, offer: true };
   return { text: latest ? `Squirrel ${current} is up to date` : 'Could not check for a new version' };
 }
@@ -171,22 +178,27 @@ export async function healthy() {
 }
 
 /**
- * Asks for the update every 3 seconds until it no longer runs. The server restarts meanwhile, so a failed request is
- * normal. Returns the last { status, body }: 200 with the ended update, 401, 403, or 0 after 5 minutes of asking without an
- * answer.
+ * Asks for the update every 3 seconds, or each second when it tells its step, until it no longer runs. The server
+ * restarts meanwhile, so a failed request is normal. `seen` gets each answer with a state, and null for a failed
+ * request. `first`: what is already known. Returns the last { status, body }: 200 with the ended update, 401, 403, or 0
+ * after 5 minutes of asking without an answer.
  */
-export async function followUpdate({ read = readUpdate, wait = sleep, now = () => Date.now() } = {}) {
+export async function followUpdate({ read = readUpdate, wait = sleep, now = () => Date.now(), first = null, seen = () => {} } = {}) {
   let failedAt = null;
   let silence = 0;
+  let steps = Boolean(first?.step);
   for (;;) {
-    await wait(UPDATE_POLL_MS);
+    await wait(steps ? UPDATE_STEP_POLL_MS : UPDATE_POLL_MS);
     const { status, body } = await read();
     if (status === 401 || status === 403) return { status, body };
     if (status === 200 && body?.state) {
+      steps ||= Boolean(body.step);
+      seen(body);
       if (body.state !== 'running') return { status, body };
       failedAt = null;
       silence = 0;
     } else {
+      seen(null);
       const at = now();
       if (failedAt !== null) silence += Math.min(at - failedAt, UPDATE_GAP_MS);
       failedAt = at;

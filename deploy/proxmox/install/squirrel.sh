@@ -268,6 +268,30 @@ github_get() {
     case "$HTTP_STATUS" in 403 | 429) die "$(github_refused "$HTTP_STATUS" "$headers")" ;; esac
 }
 
+# github_download <headers file> <url> <file>: as github_get for a file, and writes its size and its bytes to the update
+# state, at most once a second. The size is the content-length of the answer after the redirect (#1171).
+github_download() {
+    local headers="$1" url="$2" file="$3" written=-1 rc=0
+    : > "$headers"
+    curl -sS --connect-timeout 30 -D "$headers" -w '%{http_code}' -L -o "$file" "$url" > "$headers.status" &
+    DOWNLOAD_PID=$!
+    while kill -0 "$DOWNLOAD_PID" 2>/dev/null; do
+        if [ "$SECONDS" != "$written" ]; then
+            written=$SECONDS
+            DL_SIZE="$(sed -n 's/^content-length: *\([1-9][0-9]\{0,14\}\)\r*$/\1/Ip' "$headers" | tail -n 1)"
+            DL_BYTES="$(stat -c %s "$file" 2>/dev/null || echo 0)"
+            write_state running "$STATE_FROM" "${STATE_TO:-}" ""
+        fi
+        sleep 0.2
+    done
+    wait "$DOWNLOAD_PID" || rc=$?
+    DOWNLOAD_PID=""
+    [ "$rc" = 0 ] \
+        || die "no answer from $GITHUB_URL: check that this server reaches it and run update again, or use update --from <tarball>"
+    HTTP_STATUS="$(cat "$headers.status")"
+    case "$HTTP_STATUS" in 403 | 429) die "$(github_refused "$HTTP_STATUS" "$headers")" ;; esac
+}
+
 # find_latest_tag <folder>: sets LATEST_TAG from the redirect of releases/latest to the page of the newest release.
 find_latest_tag() {
     local headers="${1:?}/headers" url="$GITHUB_URL/$SQUIRREL_REPO/releases/latest"
@@ -287,7 +311,11 @@ download_release() {
     esac
     name="squirrel-${tag#v}-$rid.tar.gz"
     for file in "$name" "$name.sha256" "$name.sigstore.json"; do
-        github_get "$dir/headers" "$GITHUB_URL/$SQUIRREL_REPO/releases/download/$tag/$file" -L -o "$dir/$file"
+        if [ "$file" = "$name" ] && [ -n "${STATE_FROM:-}" ]; then
+            github_download "$dir/headers" "$GITHUB_URL/$SQUIRREL_REPO/releases/download/$tag/$file" "$dir/$file"
+        else
+            github_get "$dir/headers" "$GITHUB_URL/$SQUIRREL_REPO/releases/download/$tag/$file" -L -o "$dir/$file"
+        fi
         case "$HTTP_STATUS" in
             200) ;;
             404)
@@ -297,7 +325,7 @@ download_release() {
             *) die "cannot download $file (HTTP $HTTP_STATUS)" ;;
         esac
     done
-    rm -f "${dir:?}/headers"
+    rm -f "${dir:?}/headers" "${dir:?}/headers.status"
     TARBALL="$dir/$name"
 }
 
@@ -312,6 +340,7 @@ get_release() {
         log "Downloading Squirrel $tag from $SQUIRREL_REPO"
         download_release "$tag" "$dir"
     fi
+    step verify
     verify_checksum "$TARBALL"
     # Only reads VERSION: nothing in the tarball runs before the checks.
     RELEASE_VERSION="$(tar -xzf "$TARBALL" -O VERSION 2>/dev/null)" || die "$TARBALL has no VERSION file"
@@ -856,16 +885,31 @@ process_start() {
     echo "${20}"
 }
 
+utc_time() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# step <name>: the step of the update that runs now (capture contract v40, "The update shape"). Only cmd_update of a
+# server with a release has STATE_FROM and tells the web host.
+step() {
+    STEP="$1"
+    STEPS="${STEPS:-}$1 $(utc_time)"$'\n'
+    if [ -n "${STATE_FROM:-}" ]; then write_state running "$STATE_FROM" "${STATE_TO:-}" ""; fi
+}
+
 # write_state <running|done|failed> <from> <to> <message>. The web host reads it: root writes, everybody reads, no secret.
-# pid and start name this process, so the web host sees a running update that is gone.
+# pid and start name this process, so the web host sees a running update that is gone. The steps come from step().
 write_state() {
     local start
     start="$(process_start)"
     mkdir -p "$(dirname "$UPDATE_STATE")" \
-        && jq -n --arg state "$1" --arg from "$2" --arg to "$3" --arg message "$4" --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        && jq -n --arg state "$1" --arg from "$2" --arg to "$3" --arg message "$4" --arg time "$(utc_time)" \
+            --arg started "${STARTED_AT:-}" --arg steps "${STEPS:-}" --arg step "${STEP:-}" --arg bytes "${DL_BYTES:-}" --arg size "${DL_SIZE:-}" \
             --argjson pid "$$" --argjson start "$start" \
             'def text: if . == "" then null else .[:300] end;
-             {state: $state, from: ($from | text), to: ($to | text), time: $time, message: ($message | text), pid: $pid, start: $start}' \
+             def number: if . == "" or $step != "download" then null else tonumber end;
+             ($steps | split("\n") | map(select(. != "") | split(" ") | {step: .[0], at: .[1]})) as $all
+             | {state: $state, from: ($from | text), to: ($to | text), time: $time, message: ($message | text), pid: $pid, start: $start,
+                startedAt: ($started | text), step: ($step | text), stepAt: ([$all[] | select(.step == $step)][0].at), steps: $all,
+                bytes: ($bytes | number), size: ($size | number)}' \
             > "$UPDATE_STATE.new" \
         && chmod 0644 "$UPDATE_STATE.new" \
         && mv -f "$UPDATE_STATE.new" "$UPDATE_STATE" \
@@ -1216,6 +1260,7 @@ end_update() {
             write_state failed "$STATE_FROM" "$STATE_TO" "${DIE_MESSAGE:-the update failed: see $UPDATE_LOG}"
         fi
     fi
+    [ -z "${DOWNLOAD_PID:-}" ] || kill "$DOWNLOAD_PID" 2>/dev/null || true
     rm -rf "${WORK:-}"
     rm -f "${BACKUP_TMP:-}"
     [ -z "$TTY_STATE" ] || { stty "$TTY_STATE" < /dev/tty; } 2>/dev/null || true
@@ -1291,6 +1336,7 @@ cmd_update() {
     trap 'echo "error: the terminal closed: nothing changed" >&2; exit 1' HUP
     start_update_log
     WORK="" BACKUP_TMP="" TTY_STATE="" STATE_FROM="" STATE_TO="" DIE_MESSAGE="" UPDATE_DONE=""
+    STARTED_AT="$(utc_time)" STEP="" STEPS="" DL_BYTES="" DL_SIZE="" DOWNLOAD_PID=""
     trap end_update EXIT
     load_env
     old="$(current_version)"
@@ -1299,6 +1345,7 @@ cmd_update() {
     if [ -n "$old" ]; then write_state running "$old" "" ""; fi
     WORK="$(mktemp -d)"
     if [ -z "$OPT_FROM" ]; then
+        step download
         need_tools
         tag="$OPT_TAG"
         if [ -z "$tag" ]; then find_latest_tag "$WORK"; tag="$LATEST_TAG"; fi
@@ -1331,7 +1378,9 @@ cmd_update() {
     # The first install has no release, no tables and no data yet.
     if [ -n "$old" ]; then
         log "Waiting until no job runs (up to $QUIET_WAIT s)"
+        step quiet
         require_quiet "$QUIET_WAIT"
+        step backup
         cmd_backup || die "the backup failed: nothing changed"
         backup="$BACKUP_FILE"
         require_quiet 0
@@ -1342,6 +1391,7 @@ cmd_update() {
     # su catches SIGINT even when this script ignores it, so the terminal must not send it: no Ctrl-C until the end.
     if TTY_STATE="$( { stty -g < /dev/tty; } 2>/dev/null)"; then { stty -isig < /dev/tty; } 2>/dev/null || true; fi
 
+    step install
     log "Installing release $new"
     mkdir -p "$ROOT/releases"
     rm -rf "${ROOT:?}/releases/$new"
@@ -1357,6 +1407,7 @@ cmd_update() {
     bash "$LIB_DIR/squirrel.sh" runtime
 
     # Expand/contract (D31): the previous release keeps working on the new schema, so a failed start can switch back.
+    step database
     ensure_utf8_database
     log "Applying database migrations"
     if [ -z "$old" ]; then
@@ -1365,9 +1416,11 @@ cmd_update() {
     migrate "$new"
     grant_app_role
 
+    step restart
     switch_to "$new"
     restart_at="$(now_utc)"
     restart_services || echo "warning: a service did not restart" >&2
+    step check
     if wait_healthy "$restart_at"; then
         if [ -n "$old" ]; then echo "$old" > "$ROOT/previous"; fi
         prune_releases
@@ -1381,6 +1434,7 @@ cmd_update() {
     fi
     if [ -n "$old" ]; then
         echo "error: release $new is not healthy, switching back to $old" >&2
+        step back
         switch_to "$old"
         # The tools of the old release may not know the timer's action, so the port closes now.
         (close_setup) || echo "warning: the setup port is still open" >&2
@@ -1389,7 +1443,8 @@ cmd_update() {
         bash "$ROOT/releases/$old/deploy/proxmox/install/squirrel.sh" tools "$ROOT/releases/$old" || echo "warning: the tools of release $old were not restored" >&2
         restart_at="$(now_utc)"
         restart_services || echo "warning: a service did not restart" >&2
-        wait_healthy "$restart_at" || echo "error: release $old is not healthy either" >&2
+        # Not "back": the app must not say that the old release runs well.
+        wait_healthy "$restart_at" || { echo "error: release $old is not healthy either" >&2; STEP=check; }
     fi
     die "update to $new failed. Logs: /var/log/squirrel/web.log, /var/log/squirrel/worker.log"
 }

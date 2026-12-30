@@ -10,6 +10,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$work/repo/deploy/proxmox" "$work/repo/src/Squirrel.Api.Web" "$work/repo/src/Squirrel.Worker" "$work/bin"
 cp deploy/build-release.sh "$work/repo/deploy/"
+cp CHANGELOG.md "$work/repo/"
 cp src/Squirrel.Api.Web/appsettings.json "$work/repo/src/Squirrel.Api.Web/"
 cp src/Squirrel.Worker/appsettings.json "$work/repo/src/Squirrel.Worker/"
 # shellcheck disable=SC2016 # the stub expands it, not this script
@@ -42,6 +43,8 @@ for part in app worker; do
     cmp -s <(settings "$part") "$(source_of "$part")" || fail "without a client id the settings of $part differ from the source"
     echo "ok: without a client id the settings of $part are those of the source"
 done
+cmp -s <(tar -xzOf "$tgz" CHANGELOG.md) "$repo/CHANGELOG.md" || fail "the tarball has no CHANGELOG.md"
+echo "ok: the tarball has CHANGELOG.md, from which the app shows what is new"
 
 client_id=01234567-89ab-cdef-0123-456789ABCDEF
 build "$client_id" >/dev/null || fail "a build with a client id failed"

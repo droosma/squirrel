@@ -8,7 +8,7 @@ using Squirrel.Api.Web;
 
 namespace Squirrel.Tests;
 
-/// <summary>GET and POST /api/update (capture contract v20).</summary>
+/// <summary>GET and POST /api/update (capture contract v20, and the steps of v40).</summary>
 public sealed class UpdateTests : IDisposable
 {
     private const string Admin = "github:42";
@@ -22,6 +22,8 @@ public sealed class UpdateTests : IDisposable
     private string Requests => Path.Combine(root, "requests");
     private string StateFile => Path.Combine(root, "update-state.json");
     private string Proc => Path.Combine(root, "proc");
+
+    private string Changelog => Path.Combine(root, "CHANGELOG.md");
 
     public UpdateTests()
     {
@@ -330,6 +332,143 @@ public sealed class UpdateTests : IDisposable
         {
             File.Delete(file);
         }
+    }
+
+    private void WriteSteps(string state, string step, long? bytes = null, long? size = null) =>
+        File.WriteAllText(StateFile, JsonSerializer.Serialize(new
+        {
+            state,
+            from = "0.23.0",
+            to = "0.24.0",
+            time = "2026-12-30T10:00:09Z",
+            message = (string?)null,
+            pid = 100,
+            start = 5000,
+            startedAt = "2026-12-30T10:00:00Z",
+            step,
+            stepAt = "2026-12-30T10:00:05Z",
+            steps = new[] { new { step = "download", at = "2026-12-30T10:00:00Z" }, new { step, at = "2026-12-30T10:00:05Z" } },
+            bytes,
+            size,
+        }));
+
+    private static void AssertNull(JsonElement view, params string[] names) =>
+        Assert.All(names, name => Assert.Equal(JsonValueKind.Null, view.GetProperty(name).ValueKind));
+
+    [Theory]
+    [InlineData("verify")]
+    [InlineData("a-step-of-a-later-release")]
+    public async Task The_step_of_a_running_update_is_passed_on(string step)
+    {
+        WriteSteps("running", step);
+        WriteProcess(100, 5000);
+
+        var view = await Get(Start());
+
+        Assert.Equal((step, "2026-12-30T10:00:05Z", "2026-12-30T10:00:00Z"), (Text(view, "step"), Text(view, "stepAt"), Text(view, "startedAt")));
+        Assert.Equal(["download", step], view.GetProperty("steps").EnumerateArray().Select(entry => Text(entry, "step")));
+        Assert.Equal("2026-12-30T10:00:00Z", Text(view.GetProperty("steps")[0], "at"));
+        AssertNull(view, "progress", "size");
+    }
+
+    [Theory]
+    [InlineData(24L, 96L, 0.25)]
+    [InlineData(200L, 96L, 1.0)]
+    public async Task The_download_says_how_far_it_is(long bytes, long size, double progress)
+    {
+        WriteSteps("running", "download", bytes, size);
+        WriteProcess(100, 5000);
+
+        var view = await Get(Start());
+
+        Assert.Equal(progress, view.GetProperty("progress").GetDouble());
+        Assert.Equal(size, view.GetProperty("size").GetInt64());
+    }
+
+    [Theory]
+    [InlineData("download", 24L, null)]
+    [InlineData("download", 24L, 0L)]
+    [InlineData("download", null, 96L)]
+    [InlineData("verify", 24L, 96L)]
+    public async Task Progress_is_null_when_it_is_not_known(string step, long? bytes, long? size)
+    {
+        WriteSteps("running", step, bytes, size);
+        WriteProcess(100, 5000);
+
+        AssertNull(await Get(Start()), "progress", "size");
+    }
+
+    [Fact]
+    public async Task A_failed_and_a_stopped_update_keep_their_step()
+    {
+        WriteSteps("failed", "backup");
+        Assert.Equal(("failed", "backup"), (Text(await Get(Start()), "state"), Text(await Get(Start()), "step")));
+
+        WriteSteps("running", "download", 24, 96);
+        var stopped = await Get(Start());
+        Assert.Equal(("failed", "download"), (Text(stopped, "state"), Text(stopped, "step")));
+        AssertNull(stopped, "progress", "size");
+    }
+
+    [Fact]
+    public async Task A_state_without_steps_from_an_older_script_has_none()
+    {
+        WriteState("running");
+        WriteProcess(100, 5000);
+
+        var view = await Get(Start());
+
+        Assert.Equal("running", Text(view, "state"));
+        AssertNull(view, "step", "stepAt", "startedAt", "progress", "size", "steps");
+    }
+
+    [Fact]
+    public async Task Half_a_state_file_is_ignored()
+    {
+        WriteSteps("running", "download", 24, 96);
+        var whole = File.ReadAllText(StateFile);
+        File.WriteAllText(StateFile, whole[..(whole.Length / 2)]);
+
+        var view = await Get(Start());
+
+        Assert.Equal("idle", Text(view, "state"));
+        AssertNull(view, "step", "steps");
+    }
+
+    [Fact]
+    public async Task A_request_that_waits_shows_no_step_of_the_update_before()
+    {
+        WriteSteps("done", "check");
+        var client = Start();
+
+        var (_, body) = await Send(client, HttpMethod.Post);
+
+        AssertNull(JsonDocument.Parse(body).RootElement, "step", "stepAt", "startedAt", "progress", "size", "steps");
+        AssertNull(await Get(client), "step", "steps");
+    }
+
+    [Fact]
+    public async Task The_news_are_the_first_three_lines_of_the_notes_of_the_installed_release()
+    {
+        File.WriteAllText(Changelog, $"# Changelog\r\n\r\n## [Unreleased]\r\n\r\nNot out.\r\n\r\n## [0.23.0] - 2026-12-30\r\n\r\nSquirrel now [shows](https://example.com) each step.\r\n\r\n### Added\r\n\r\n- You see **how far** the `download` is. (#1171)\r\n- {new string('x', 300)}\r\n- a fourth line\r\n");
+
+        var news = (await Get(Start())).GetProperty("news").EnumerateArray().Select(line => line.GetString()!).ToList();
+
+        Assert.Equal(["Squirrel now shows each step.", "You see how far the download is.", new string('x', 199) + "\u2026"], news);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("## [0.22.0]\n\nOlder.\n")]
+    [InlineData("## [0.23.0]\n\n### Added\n\n## [0.22.0]\n\nOlder.\n")]
+    public async Task A_release_without_notes_has_no_news(string? changelog)
+    {
+        if (changelog is not null)
+        {
+            File.WriteAllText(Changelog, changelog);
+        }
+
+        AssertNull(await Get(Start()), "news");
     }
 
     [Fact]

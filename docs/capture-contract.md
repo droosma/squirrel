@@ -1,10 +1,14 @@
-# Capture contract v39
+# Capture contract v40
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v40
+
+v40 shows the steps of an update ([#1171](https://github.com/droosma/squirrel/issues/1171)): the update shape of `GET /api/update` and of the 202 answer of `POST /api/update` has the fields `step`, `stepAt`, `startedAt`, `progress`, `size`, `steps` and `news` ("The update shape"). It is additive: no field or route of v40 goes away, and the `schemaVersion` of capture bodies stays 2. A client of an earlier release ignores them. Self-hosted host only (D47).
 
 ## What is new in v39
 
@@ -547,7 +551,9 @@ The server checks the caller first: 401, then 403 without a body (no access, or 
 ```json
 { "current": "0.23.0", "latest": "0.24.0", "available": true,
   "notesUrl": "https://github.com/droosma/squirrel/releases/tag/v0.24.0",
-  "state": "idle", "from": null, "to": null, "message": null }
+  "state": "idle", "from": null, "to": null, "message": null,
+  "step": null, "stepAt": null, "startedAt": null, "progress": null, "size": null,
+  "steps": null, "news": ["Squirrel now shows each step of an update."] }
 ```
 
 | Field | Meaning |
@@ -559,8 +565,29 @@ The server checks the caller first: 401, then 403 without a body (no access, or 
 | `state` | `idle` (no update is known), `running`, `done` or `failed`. `done` and `failed` stay until the next update. An update from the terminal of the server shows here too. |
 | `from`, `to` | The release before the update and the one that it installs. Both are null when `state` is `idle`. Each can be null when it is not known. |
 | `message` | With `failed`: one line that says why, else null. When GitHub did not give the release, it says so: no answer, a release without a file for this processor, or too many requests from this address, with the minutes to wait when GitHub says them. It holds no secret. |
+| `step` | **(v40)** The step that runs, or with `done` and `failed` the last one (the table below). A client shows an unknown value as "Working on it". Null when it is not known: `idle`, an update that waits for its start, or an update script from before v40. |
+| `stepAt` | **(v40)** When that step started (UTC, `YYYY-MM-DDTHH:MM:SSZ`), or null. |
+| `startedAt` | **(v40)** When the update started, in the same format, or null. |
+| `progress` | **(v40)** 0 to 1: how much of the download is there. Null when the step is not `download`, when the state is not `running` or when the size is not known. |
+| `size` | **(v40)** The size of the download in bytes, set together with `progress`, else null. |
+| `steps` | **(v40)** Each step that started, in order, as `{ "step": "…", "at": "…" }`. The last one is `step` and `stepAt`. A step ends where the next one starts. Null when `step` is null. |
+| `news` | **(v40)** At most three lines of the section `## [<current>]` of `CHANGELOG.md` in the folder of the installed release, as plain text without headings and issue numbers, each at most 200 characters. These are the notes of `current`, not of `latest`. Null when the release has no such file or section, or when the server cannot update from the app. A client renders it as text. |
 
-The server asks GitHub only for a `GET` or a `POST` of this route, and at most once an hour, also after a failure. It does not use the GitHub API: it sends `HEAD https://github.com/<repo>/releases/latest`, does not follow the redirect, and reads the version from the `location` header, which ends in `/releases/tag/v<version>`. The update on the server gets the release the same way. There is no background request. The web host restarts during an update, so a `GET` can fail for a short time: a client tries again.
+The steps of an update **(v40)**, in this order:
+
+| `step` | What runs |
+|---|---|
+| `download` | The download of the release. Not there for an update from a file. |
+| `verify` | The checksum and the build provenance. |
+| `quiet` | The wait until no job runs, at most 500 seconds. |
+| `backup` | The backup. |
+| `install` | The files, the tools and the runtime. |
+| `database` | The database. |
+| `restart` | The restart of the services. The server can be away. |
+| `check` | The health check. |
+| `back` | Only when the health check failed: the way back to the old release. A `failed` update with `step` `back` failed its health check, and the old release runs again. |
+
+The server asks GitHub only for a `GET` or a `POST` of this route, and at most once an hour, also after a failure. It does not use the GitHub API: it sends `HEAD https://github.com/<repo>/releases/latest`, does not follow the redirect, and reads the version from the `location` header, which ends in `/releases/tag/v<version>`. The update on the server gets the release the same way. There is no background request. The web host restarts during an update, so a `GET` can fail for a short time: a client tries again. **(v40)** While `step` is known, a client asks each second.
 
 ### GET /api/update (v20)
 

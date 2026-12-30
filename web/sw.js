@@ -88,6 +88,7 @@ const SHELL_FILES = [
   '/lib/things.js',
   '/lib/things-view.js',
   '/lib/update.js',
+  '/lib/update-steps.js',
   '/lib/users.js',
   '/lib/watch.js',
   '/manifest.webmanifest',
