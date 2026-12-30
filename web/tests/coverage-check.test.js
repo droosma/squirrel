@@ -16,7 +16,7 @@ const lines = (count) => Array.from({ length: count }, (_, i) => `var a${i + 1} 
 function run({ before = {}, after = {}, moves = [], hits, reports = 1 }) {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'coverage-check-')));
   const results = join(repo, '.results');
-  const git = (...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: repo, stdio: 'pipe' });
+  const git = (...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'pipe' });
   const put = (files) => {
     for (const [path, content] of Object.entries(files)) {
       if (content === null) rmSync(join(repo, path));
