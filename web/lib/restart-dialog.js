@@ -91,6 +91,7 @@ export async function whileRestarting(wait, {
   let shown;
   let hidden = false;
   let board = null;
+  let boardWords = [];
   let onHide = () => {};
   const open = () => {
     hidden = false;
@@ -114,6 +115,7 @@ export async function whileRestarting(wait, {
       // Only a change is written: the live region reads each new text.
       if (heading.textContent !== headline) heading.textContent = headline;
       if (text.textContent !== line) text.textContent = line;
+      boardWords = [headline, line];
     },
     show: open,
   };
@@ -151,7 +153,7 @@ export async function whileRestarting(wait, {
       const from = Date.now();
       const tick = () => { seconds.textContent = `${Math.floor((Date.now() - from) / 1000)} s`; };
       // With a board the title and the line are already there.
-      if (board) show('holding', heading.textContent, text.textContent);
+      if (board) show('holding', ...boardWords);
       else show('holding', title, note);
       tick();
       clock = setInterval(tick, 250);

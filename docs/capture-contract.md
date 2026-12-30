@@ -570,7 +570,7 @@ The server checks the caller first: 401, then 403 without a body (no access, or 
 | `startedAt` | **(v40)** When the update started, in the same format, or null. |
 | `progress` | **(v40)** 0 to 1: how much of the download is there. Null when the step is not `download`, when the state is not `running` or when the size is not known. |
 | `size` | **(v40)** The size of the download in bytes, set together with `progress`, else null. |
-| `steps` | **(v40)** Each step that started, in order, as `{ "step": "…", "at": "…" }`. The last one is `step` and `stepAt`. A step ends where the next one starts. Null when `step` is null. |
+| `steps` | **(v40)** Each step that started, in order, as `{ "step": "…", "at": "…" }`. The last one is `step` and `stepAt`, except when the old release is not healthy either (below the table of steps). A step ends where the next one starts. Null when `step` is null. |
 | `news` | **(v40)** At most three lines of the section `## [<current>]` of `CHANGELOG.md` in the folder of the installed release, as plain text without headings and issue numbers, each at most 200 characters. These are the notes of `current`, not of `latest`. Null when the release has no such file or section, or when the server cannot update from the app. A client renders it as text. |
 
 The steps of an update **(v40)**, in this order:
@@ -586,6 +586,8 @@ The steps of an update **(v40)**, in this order:
 | `restart` | The restart of the services. The server can be away. |
 | `check` | The health check. |
 | `back` | Only when the health check failed: the way back to the old release. A `failed` update with `step` `back` failed its health check, and the old release runs again. |
+
+**(v40)** When the old release is not healthy either, the update ends `failed` with `step` `check`: `steps` has `back` before its end, and `stepAt` is the start of `check`. A client does not say that the old release runs well: it says that it is not healthy either.
 
 The server asks GitHub only for a `GET` or a `POST` of this route, and at most once an hour, also after a failure. It does not use the GitHub API: it sends `HEAD https://github.com/<repo>/releases/latest`, does not follow the redirect, and reads the version from the `location` header, which ends in `/releases/tag/v<version>`. The update on the server gets the release the same way. There is no background request. The web host restarts during an update, so a `GET` can fail for a short time: a client tries again. **(v40)** While `step` is known, a client asks each second.
 

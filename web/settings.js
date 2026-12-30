@@ -37,6 +37,7 @@ const $ = (id) => document.getElementById(id);
 const PROVIDERS = { github: 'GitHub', aad: 'Microsoft' };
 const ADMIN_ONLY = 'Only an admin can open this';
 const AGAIN_URL = '/settings.html?again=1#logins';
+const UPDATING = 'squirrel.updating'; // sessionStorage: the version of the update that this tab follows
 const RELOAD_MS = 2000; // long enough to read "Updated to"
 const COPIED_MS = 2000;
 const ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
@@ -537,10 +538,16 @@ async function loadVersion() {
   const { status, body } = await readUpdate();
   if (status === 401) return showAuthProblem($('banner'));
   if (status === 403 || status === 404) return showRow('version', false); // no admin, or a host without updates (D47)
-  if (status !== 200 || !body?.state) return showVersion(versionView({ state: 'idle' }), undefined, { text: 'Could not check' });
+  if (status !== 200 || !body?.state) {
+    showVersion(versionView({ state: 'idle' }), undefined, { text: 'Could not check' });
+    // A reload while the web host restarts: this tab saw the update run, so it waits for the server again.
+    if (sessionStorage.getItem(UPDATING) !== null) watchUpdate(sessionStorage.getItem(UPDATING));
+    return;
+  }
   if (!body.current) return showRow('version', false); // not installed from a release: nothing to say
   showUpdate(body);
   if (body.state === 'running') watchUpdate(body.to, body);
+  else sessionStorage.removeItem(UPDATING);
 }
 
 function updateLost({ status, body }) {
@@ -558,13 +565,14 @@ function updateDone({ to, current, latest, news, notesUrl }) {
   return {
     title: `Squirrel ${installed} is here`,
     lines: installed === current ? news ?? [] : [],
-    link: notesUrl ? { href: notesUrl, label: 'All news' } : null,
+    link: latest === installed && notesUrl ? { href: notesUrl, label: 'All news' } : null,
     label: 'Go on',
   };
 }
 
 async function watchUpdate(version, first) {
   const run = ++updateRun;
+  sessionStorage.setItem(UPDATING, version ?? '');
   const reopen = $('version-progress');
   let list = null;
   let view = null;
@@ -605,6 +613,7 @@ async function watchUpdate(version, first) {
     lost: updateLost,
   });
   if (run !== updateRun) return;
+  sessionStorage.removeItem(UPDATING);
   reopen.hidden = true;
   // "Go on" was pressed: the new page loads.
   if (body?.state === 'done' && body.step) return location.reload();
