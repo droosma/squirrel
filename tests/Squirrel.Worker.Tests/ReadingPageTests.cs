@@ -151,6 +151,10 @@ public class ReadingPageTests
     }
 
     [Fact]
+    public void The_extract_step_gives_the_reading_version_as_an_output() =>
+        Assert.Equal([Artifacts.Text, Artifacts.Title, Artifacts.Reading], new ReadabilityExtract(new ExtractOptions()).Outputs);
+
+    [Fact]
     public async Task Only_a_web_item_has_a_reading_version()
     {
         var context = new PipelineContext(Items.New("a", url: "https://arxiv.org/abs/1")) { Page = new FetchedPage(new Uri("https://arxiv.org/abs/1"), "text/html", Page("list")) };

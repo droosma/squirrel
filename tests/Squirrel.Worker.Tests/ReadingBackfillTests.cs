@@ -203,6 +203,39 @@ public class ReadingBackfillTests
         Assert.Contains("Thin content", log.Messages[0]);
     }
 
+    [Fact]
+    public async Task The_error_of_a_failed_reading_version_is_logged()
+    {
+        await SaveAsync(store, store, Items.New("a", status: CaptureStatus.Summarised));
+        var log = new JobWarnings();
+        var broken = new ReadabilityExtract(new ExtractOptions()) { Read = (_, _, _, _, _) => throw new InvalidOperationException("broken parse") };
+
+        await new ReadingBackfillJob(store, store, broken, log).RunAsync(Message, false, Ct);
+
+        Assert.Contains("broken parse", Assert.Single(log.Messages));
+    }
+
+    [Fact]
+    public async Task An_item_that_is_deleted_during_the_parse_gets_no_reading_version()
+    {
+        var artifacts = new InMemoryCaptureStore();
+        var item = Items.New("a", status: CaptureStatus.Summarised);
+        await store.CreateIfAbsentAsync(item, Ct);
+        await SaveAsync(artifacts, artifacts, item);
+        var reads = 0;
+        var content = new Hooked(artifacts, async () =>
+        {
+            if (++reads == 3)
+            {
+                Assert.True(await store.DeleteAsync(new OwnerScope(new ItemOwner("", ""), true), "a", Ct));
+            }
+        });
+
+        await Job(store, content).RunAsync(Message, false, Ct);
+
+        Assert.Null(await artifacts.ReadAsync("a", Artifacts.Reading, Ct));
+    }
+
     private sealed class JobWarnings : ILogger<ReadingBackfillJob>
     {
         public List<string> Messages { get; } = [];
