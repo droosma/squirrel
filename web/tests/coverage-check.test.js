@@ -104,7 +104,46 @@ test('a missing report fails', () => {
 test('a project that no report has fails', () => {
   const { status, out } = run({ before: { [file]: lines(1) }, after: { 'src/Q/New.cs': lines(1) }, hits: { [file]: { 1: 1 } } });
   assert.equal(status, 1);
-  assert.match(out, /src\/Q\/New\.cs:1: no coverage report has the project src\/Q/);
+  assert.match(out, /src\/Q\/New\.cs:1: no coverage report has the project src\/Q, .*a test project must reference it/);
+});
+
+test('a project that no report has passes with a marker or with only comments, and a marker needs a reason', () => {
+  const change = (content) => run({ before: { [file]: lines(1) }, after: { 'src/Q/New.cs': content }, hits: { [file]: { 1: 1 } } });
+  const excused = change(['// no-test: needs real hardware', 'class New;']);
+  assert.equal(excused.status, 0, excused.out);
+  assert.match(excused.out, /EXCEPTION src\/Q\/New\.cs:1: needs real hardware/);
+  const comments = change(['// a note', '', '/* more */']);
+  assert.equal(comments.status, 0, comments.out);
+  const bare = change(['class New; // no-test:']);
+  assert.equal(bare.status, 1);
+  assert.match(bare.out, /has no reason/);
+});
+
+test('a changed line without a branch passes in a statement with an old untaken branch', () => {
+  const dto = ['var d = new Dto', '{', '    Note = i.Note ?? "",'];
+  const call = 'var d = Make(a ?? b,';
+  const cases = [
+    { before: [...dto, '};'], after: [...dto, '    Title = i.Title,', '};'], added: 4 },
+    { before: ['if (x)', '    Run(1);'], after: ['if (x)', '    Run();'], added: 2 },
+    ...['string? name,', 'List<int?>? all, int?[] some, "a ? b && c",', 'x => x.Id,'].map((line) => ({ before: [call, ');'], after: [call, line, ');'], added: 2 })),
+  ];
+  for (const { before, after, added } of cases) {
+    const hits = { ...Object.fromEntries(after.map((_, i) => [i + 1, 1])), 1: [1, [1, 0]] };
+    const { status, out } = run({ before: { [file]: before }, after: { [file]: after }, hits: { [file]: hits } });
+    assert.equal(status, 0, `${after[added - 1]}\n${out}`);
+    assert.match(out, /1 lines of code checked/);
+  }
+});
+
+test('a changed line that can hold a branch answers for the branches of its statement', () => {
+  const added = ['&& c', '|| c', '?? fallback', 'B = x ? y : z,', 'B = x?.Y,', '? y : z', 'is A or B', 'or B', 'and > 1', 'when ready', 'x switch { _ => 1 },'];
+  for (const text of [...added, '2 => "b",']) {
+    const before = ['var x = y switch', '{', '    1 => "a",', '};'];
+    const after = before.toSpliced(3, 0, text);
+    const { status, out } = run({ before: { [file]: before }, after: { [file]: after }, hits: { [file]: { 1: [1, [1, 0]], 4: 1 } } });
+    assert.equal(status, 1, `${text}\n${out}`);
+    assert.match(out, /A\.cs:4: the tests take 1 of 2 branches of the statement at line 1:/);
+  }
 });
 
 test('a changed line with a branch that no test takes fails', () => {
