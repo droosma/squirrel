@@ -63,13 +63,13 @@ public static partial class ReadingVersion
     [GeneratedRegex(@"\b(copy|copied|kopieer|kopiëren|gekopieerd)\b", RegexOptions.IgnoreCase)]
     private static partial Regex CopyWord();
 
-    [GeneratedRegex(@"\b(our newsletter|share (this|on)|(sign|log) ?in to (continue|read|keep)|follow (us|me)|accept (all )?cookies|we use cookies|read next|related (articles|posts|stories)|you (may|might) also like|abonneer|meld je aan voor|onze nieuwsbrief|deel (dit|op)|volg (ons|mij)|cookies accepteren|wij gebruiken cookies|lees ook|gerelateerde (artikelen|berichten))\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(our newsletter|(sign|log) ?in to (continue|read|keep)|accept (all )?cookies|we use cookies|read next|related (articles|posts|stories)|abonneer|meld je aan voor|onze nieuwsbrief|cookies accepteren|wij gebruiken cookies|lees ook|gerelateerde (artikelen|berichten)|^share this (post|article|story)|^deel dit (artikel|bericht)|^follow us on|^volg ons (op|voor))\b", RegexOptions.IgnoreCase)]
     private static partial Regex PromotionPhrase();
 
-    [GeneratedRegex(@"\b(subscribe (to|now|for)|sign up (for|to|now)|sign in (to|with)|log ?in (to|with)|read more|more from|meld je aan|inloggen om|log in om|lees (meer|verder))\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(subscribe (to|now|for)|sign up (for|to|now)|sign in (to|with)|log ?in (to|with)|read more|more from|meld je aan|inloggen om|log in om|lees (meer|verder)|share (this|on)|follow (us|me)|you (may|might) also like|deel (dit|op)|volg (ons|mij))\b", RegexOptions.IgnoreCase)]
     private static partial Regex WeakPromotionPhrase();
 
-    [GeneratedRegex(@"^(subscribe|share|sign in|sign up|log in|follow|abonneren|delen|inloggen|volgen)[!.]?$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(subscribe|share|sign in|sign up|log in|follow|abonneren|delen|inloggen|volgen|share this( (post|article|story|page))?|follow us|you (may|might) also like|deel dit( (artikel|bericht))?|volg ons)[!.:]?$", RegexOptions.IgnoreCase)]
     private static partial Regex PromotionLine();
 
     [GeneratedRegex(@"^(by|door|written by|geschreven door)\s|(^|[·•|—–]\s*)\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\.?\s*($|[·•|—–])|\b\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\s+(read|lezen|leestijd)\b|\b(reading time|leestijd)\b\W*\d|\b\d{1,2}\s+(jan|feb|mar|maa|mrt|apr|may|mei|jun|jul|aug|sep|oct|okt|nov|dec)\p{L}*\.?,?\s+\d{4}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}*\.?\s+\d{1,2},?\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b", RegexOptions.IgnoreCase)]
@@ -97,6 +97,11 @@ public static partial class ReadingVersion
         var marks = 0;
         foreach (var control in document.QuerySelectorAll("button,[role=button],[class*=copy],[class*=Copy]").Where(IsCopyControl).ToList())
         {
+            if (control.LocalName != "button" && !IsHeadingOrList(control) && IsLabel(control.TextContent))
+            {
+                marks += control.Descendants<IText>().ToList().Sum(text => SetMark(document, text));
+            }
+
             var box = control.ParentElement;
             for (var up = 0; up < 2 && box is not null && string.IsNullOrWhiteSpace(Outside(box)); up++)
             {
@@ -117,11 +122,6 @@ public static partial class ReadingVersion
                     marks += SetMark(document, text);
                 }
             }
-
-            if (control.LocalName != "button" && IsLabel(control.TextContent))
-            {
-                marks += control.Descendants<IText>().ToList().Sum(text => SetMark(document, text));
-            }
         }
 
         foreach (var pre in document.QuerySelectorAll("pre"))
@@ -132,9 +132,13 @@ public static partial class ReadingVersion
                 node = parent;
             }
 
-            if (PreviousContent(node) is IElement head && !IsHeadingOrList(head) && head.QuerySelector("pre,h1,h2,h3,h4,h5,h6,li") is null && IsLabel(LineEndingWith(head)))
+            if (PreviousContent(node) is IElement head && !IsHeadingOrList(head) && head.Closest("li") is null && head.QuerySelector("pre,h1,h2,h3,h4,h5,h6,li") is null)
             {
-                marks += head.Descendants<IText>().ToList().Sum(text => SetMark(document, text));
+                var line = LineEndingWith(head);
+                if (IsLabel(string.Concat(line.Select(n => n.TextContent))))
+                {
+                    marks += line.SelectMany(TextsOf).ToList().Sum(text => SetMark(document, text));
+                }
             }
         }
 
@@ -153,19 +157,21 @@ public static partial class ReadingVersion
     }
 
     // An inline element before a code block can be the end of a sentence: the text and inline elements before it are the same line.
-    private static string LineEndingWith(IElement head)
+    private static List<INode> LineEndingWith(IElement head)
     {
-        var line = head.TextContent;
+        var line = new List<INode> { head };
         if (Inline.Contains(head.LocalName))
         {
             for (var node = head.PreviousSibling; node is IText || node is IElement e && Inline.Contains(e.LocalName); node = node.PreviousSibling)
             {
-                line = node.TextContent + line;
+                line.Insert(0, node);
             }
         }
 
         return line;
     }
+
+    private static IEnumerable<IText> TextsOf(INode node) => node is IText text ? [text] : node.Descendants<IText>();
 
     /// <summary>The blocks of the content of Readability, after the rules.</summary>
     public static ReadingResult Build(string content, string? title, string? author, string? language, string text)
@@ -340,6 +346,15 @@ public static partial class ReadingVersion
                 return;
             }
 
+            // A block element in a heading is a part of that heading, so the block keeps its level.
+            if (kind == "heading")
+            {
+                line.Append(' ');
+                Children(element, kind);
+                line.Append(' ');
+                return;
+            }
+
             Flush(kind);
             if (tag == "pre")
             {
@@ -456,6 +471,11 @@ public static partial class ReadingVersion
         {
             var words = Words(text.Data);
             return (words, linked ? words : 0);
+        }
+
+        if (node is IElement { LocalName: "pre" or "code" or "kbd" or "samp" })
+        {
+            return (0, 0);
         }
 
         // A link to a place in the same page is part of the article: a table of contents, a footnote or the anchor of a heading.

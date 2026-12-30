@@ -67,14 +67,17 @@ public class ReadingRuleTests
     [Theory]
     [InlineData("<ul><li><a href=\"/a\">Another story about the garden</a></li><li><a href=\"/b\">A second one</a></li></ul>")]
     [InlineData("<div><h3>Our newsletter</h3><p>One letter each month.</p></div>")]
-    [InlineData("<p>Share this with a friend.</p>")]
+    [InlineData("<p>Share this with a friend. <button>Go</button></p>")]
     [InlineData("<p>Please sign in to continue reading.</p>")]
-    [InlineData("<p>Follow us on the network.</p>")]
+    [InlineData("<p>Follow us on the network. <button>Go</button></p>")]
     [InlineData("<p>We use cookies to count visits.</p>")]
     [InlineData("<div>Read next</div>")]
     [InlineData("<div>Subscribe</div>")]
+    [InlineData("<p>Share this article</p>")]
+    [InlineData("<div>You may also like:</div>")]
+    [InlineData("<p>Deel dit artikel</p>")]
     [InlineData("<p>Meld je aan voor de brief.</p>")]
-    [InlineData("<p>Volg ons voor meer.</p>")]
+    [InlineData("<p>Volg ons voor meer. <button>Go</button></p>")]
     [InlineData("<p>Wij gebruiken cookies.</p>")]
     public void A_block_that_asks_something_or_lists_other_articles_is_out(string block)
     {
@@ -169,6 +172,48 @@ public class ReadingRuleTests
     }
 
     [Theory]
+    [InlineData("<ol><li><p>Install the package</p><pre>npm i x</pre></li></ol>")]
+    [InlineData("<ul><li>Install <code>foo</code><pre>npm i foo</pre></li></ul>")]
+    public void A_step_of_a_list_before_code_is_not_a_label(string html)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+
+        Assert.Equal(0, ReadingVersion.Mark(document));
+    }
+
+    [Fact]
+    public void A_short_line_before_code_is_marked_as_a_whole()
+    {
+        var document = new HtmlParser().ParseDocument("<div>Install <code>foo</code><pre>npm i foo</pre></div>");
+
+        ReadingVersion.Mark(document);
+
+        Assert.Equal(["Install ", "foo"], document.QuerySelectorAll("[data-squirrel-label]").Select(mark => mark.TextContent));
+    }
+
+    [Fact]
+    public void A_copy_control_that_is_not_a_button_is_out_also_after_the_code()
+    {
+        var document = new HtmlParser().ParseDocument($"<article><p>{Filler}</p><div class=\"highlight\"><pre>run</pre><div class=\"copy-btn\">Copy</div></div></article>");
+
+        ReadingVersion.Mark(document);
+        var result = Build(document.Body!.InnerHtml);
+
+        Assert.Equal(["paragraph: " + Filler, "code: run"], Lines(result));
+    }
+
+    [Theory]
+    [InlineData("<h2><div>Set it up</div></h2>", "Set it up")]
+    [InlineData("<h2><div>Set</div><div>it <em>up</em></div></h2>", "Set it up")]
+    public void A_block_element_in_a_heading_is_a_part_of_that_heading(string heading, string text)
+    {
+        var result = Build($"{heading}<p>{Filler}</p>");
+
+        Assert.Equal(new ReadingBlock("heading", text, 2), result.Version.Blocks[0]);
+        Assert.Equal(2, result.Version.Blocks.Count);
+    }
+
+    [Theory]
     [InlineData("<ol><li>Log in to the server.</li><li>Run the installer.</li></ol>", 2)]
     [InlineData("<h2>Log in to your server</h2>", 1)]
     [InlineData("<h2><a href=\"#login\">Log in to your server</a></h2>", 1)]
@@ -178,7 +223,13 @@ public class ReadingRuleTests
     [InlineData("<div><p>See <a href=\"/guide\">the official installation guide</a>.</p></div>", 1)]
     [InlineData("<div class=\"highlight\"><pre># Log in to Azure\naz login</pre></div>", 1)]
     [InlineData("<div><pre># we use cookies\ncurl</pre></div>", 1)]
-    [InlineData("<ul><li>Share this file with them</li><li>Open the file</li></ul>", 1)]
+    [InlineData("<ul><li>Share this file with them</li><li>Open the file</li></ul>", 2)]
+    [InlineData("<p>All three services share this database, so you need a lock.</p>", 1)]
+    [InlineData("<h2>How to share this file</h2>", 1)]
+    [InlineData("<p>The two clients follow me through the same steps.</p>", 1)]
+    [InlineData("<p>You might also like the older format for small files.</p>", 1)]
+    [InlineData("<p>Deel dit getal door twee.</p>", 1)]
+    [InlineData("<div class=\"highlight\"><pre><code><a href=\"https://example.com/x\">https://example.com/x</a></code></pre></div>", 1)]
     public void Article_text_with_words_of_a_promotion_stays(string html, int blocks)
     {
         var result = Build($"<p>{Filler}</p>{html}");
