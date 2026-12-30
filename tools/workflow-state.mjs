@@ -18,7 +18,7 @@ export function parseWorkflows(text) {
 export function workflowsFromGitHub(exec = execFileSync, repository = process.env.GITHUB_REPOSITORY) {
   return parseWorkflows(exec('gh', ['api', '--paginate', `repos/${repository}/actions/workflows`, '--jq', '.workflows[] | [.name, .state] | @json'], {
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 60_000,
   }));
 }
@@ -33,7 +33,13 @@ export function run(list = workflowsFromGitHub, allowed = offOnPurpose, log = co
       log(`::error::The answer of GitHub cannot be read: ${error.message.split('\n')[0]}`);
       return 1;
     }
-    log(`::warning::The state of the workflows is not known, GitHub gave no answer: ${error.message.split('\n')[0]}`);
+    const said = `${error.stderr ?? ''}${error.message}`.trim().split('\n')[0];
+    // A refusal stays until somebody repairs it; a rate limit, a timeout or a 5xx does not.
+    if (/HTTP 40[134]\b/.test(said) && !/rate limit/i.test(said)) {
+      log(`::error::GitHub refuses the list of the workflows: ${said}`);
+      return 1;
+    }
+    log(`::warning::The state of the workflows is not known, GitHub gave no answer: ${said}`);
     return 0;
   }
   let off = 0;
