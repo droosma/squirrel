@@ -505,15 +505,18 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 .row-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .row .row-card h3 { font-size: 1.0625rem; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .row-line, .row-found { font-size: 0.875rem; color: var(--muted); }
-.row-found a { display: inline-flex; align-items: center; min-height: 44px; }
+.row-found a { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 8px 0 16px; margin: -8px 0 -16px; }
+.row-card > :is(.row-found, .row-state) { margin-top: -4px; }
 .row-fresh { color: var(--leaf); font-weight: 600; }
 .row-summary { display: none; }
 .row-card .row-menu { top: 4px; right: 4px; }
 .row-card .row-menu, .row-found a, .row-finds, .row-card .row-tail { position: relative; z-index: 1; }
 .row-card .row-menu { position: absolute; }
 .row-card .row-menu[open] { z-index: 3; }
-.row-card .row-tail > .status:empty { margin-top: -4px; }
+.row-card .row-tail:not(:has(> :not([hidden], .status:empty))) { margin-top: -4px; }
 .row-state { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.875rem; }
+.row-state picture { margin: -7px 0; }
+.row .row-card:has(> .row-found):has(> .row-state) h3 { -webkit-line-clamp: 1; line-clamp: 1; }
 .row-problem { color: var(--warn); }
 .finds-box { display: block; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; font-weight: 400; font-size: 0.875rem; }
 .finds { list-style: none; margin: 4px 0 0; padding: 0; }

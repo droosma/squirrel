@@ -1,6 +1,21 @@
 import { anchor, el } from './page.js';
 import { linkHref } from './learnings.js';
 import { groupsOf, SHOWN } from './things.js';
+import { linksBesideThings } from './found.js';
+
+/** CaptureItem.links (D59): a confirmed link is shown as found, a guess is labeled as a guess. Text only; only https links become anchors. */
+export function linksList(item) {
+  const links = linksBesideThings(item);
+  if (links.length === 0) return null;
+  const items = links.map((link) => {
+    const a = anchor(link.url, '', link.title);
+    a.rel = 'noopener noreferrer';
+    return el('li', `link-${link.status}`, el('span', 'link-label', link.status === 'confirmed' ? 'Link: ' : 'Possible link (a guess): '), a);
+  });
+  const ul = el('ul', 'links', ...items);
+  ul.dataset.key = JSON.stringify(links);
+  return ul;
+}
 
 export function thingsSection(things, { open, onAnswer }) {
   if (!things.length) return null;

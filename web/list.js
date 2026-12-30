@@ -7,7 +7,8 @@ import { isHttpUrl, normalizeNote, resolveUrl, STATE, summaryOf } from './lib/ca
 import { deleteRecord, listAll, putRecord } from './lib/db.js';
 import { showAccessRequest } from './lib/access-request.js';
 import { createDraft, draftKeys } from './lib/draft.js';
-import { foundViaOf, linksBesideThings, relatedOf } from './lib/found.js';
+import { foundViaOf, relatedOf } from './lib/found.js';
+import { linksList } from './lib/things-view.js';
 import { buildQuery, editBody, failureMessage, fetchCounts, FROM_STEPS, hasFilters, linkCountLabel, matchesFilters, parseFilters, queueItem, reprocessBody, statusHelp, stepLines } from './lib/list-api.js';
 import { onSyncResult, renderAuthLink, requestSyncAfterClose, showAuthProblem as showAuth, startServiceWorker } from './lib/page.js';
 import { focusTarget, SHOW_MS } from './lib/remove-item.js';
@@ -35,6 +36,7 @@ const params = new URLSearchParams(location.search);
 const filters = parseFilters(params);
 const itemId = params.get('item'); // index.html?item=<id>: that one item only (the Ask view links here)
 const EDIT_DRAFT = 'draft:edit:';
+const CHECK_PAGES = 10;
 let continuationToken = null;
 let tagList = [];
 let loadSeq = 0; // the latest loadServer call; an older answer is ignored
@@ -108,8 +110,9 @@ async function loadTopics() {
   if (!body || body.topics.length === 0) return;
   $('topic-filter').hidden = false;
   $('topic-filter-options').replaceChildren(...body.topics.map((t) => topicLink(t, 'chip suggestion')));
+  if (itemId === null) return;
   topicsOfItem = topicsByItem(await Promise.all(body.topics.map((t) => getTopic(t.id))));
-  if (itemId !== null) for (const li of $('server-list').children) addTopicChips(li);
+  for (const li of $('server-list').children) addTopicChips(li);
 }
 
 function topicLink(topic, className) {
@@ -398,8 +401,6 @@ function setUpDays() {
   atMidnight();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) drawDays(); });
 }
-
-const CHECK_PAGES = 10;
 
 // The rows show no suggested tags, so the filters say how many links have some, and where. Read when the filters first show.
 function setUpTagsToCheck() {
@@ -905,12 +906,6 @@ function itemLink(href, text) {
   return a;
 }
 
-function externalLink(url, text) {
-  const a = itemLink(url, text);
-  a.rel = 'noopener noreferrer';
-  return a;
-}
-
 function section(className, heading, rows, data) {
   const box = line(className, '', 'div');
   box.dataset.key = JSON.stringify(data);
@@ -934,23 +929,6 @@ function relatedSection(item) {
 
 // The row after a PATCH: the response has no `related`, so the row keeps what it had.
 const patchedItem = (li, body) => (isRow(li) ? rowItem(entryOf(body, li.entry)) : cardItem({ related: li.related, ...body }));
-
-/** CaptureItem.links (D59): a confirmed link is shown as found, a guess is labeled as a guess. Text only; only https links become anchors. */
-function linksList(item) {
-  const links = linksBesideThings(item);
-  if (links.length === 0) return null;
-  const ul = document.createElement('ul');
-  ul.className = 'links';
-  ul.dataset.key = JSON.stringify(links);
-  for (const link of links) {
-    const li = document.createElement('li');
-    li.className = `link-${link.status}`;
-    li.append(line('link-label', link.status === 'confirmed' ? 'Link: ' : 'Possible link (a guess): ', 'span'));
-    li.append(externalLink(link.url, link.title));
-    ul.append(li);
-  }
-  return ul;
-}
 
 // Suggested tags (D39) as tap-to-add chips, the same look as the editor's suggestions. A tap sends the PATCH; nothing else applies a tag.
 function showSuggestions(li, item) {
@@ -1060,7 +1038,8 @@ function itemActions(item, li, { title, archived, full = null }) {
     return true;
   };
   const archive = button(archiveWords(), 'secondary', async () => {
-    if (!await readArchived()) return;
+    const pressed = archive.textContent;
+    if (!await readArchived() || archive.textContent !== pressed) return;
     const result = await callApi('PATCH', item.id, { archived: !archived }, message);
     if (!result) return;
     if (!archived) queuedIds.delete(item.id); // archive marks the entry done
