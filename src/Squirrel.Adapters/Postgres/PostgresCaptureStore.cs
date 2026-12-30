@@ -43,13 +43,19 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
     private async Task<CapturePage> ListPageAsync(OwnerScope? scope, CaptureQuery query, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await PageAsync(db, scope, query, captures => captures, cancellationToken);
+    }
+
+    internal static async Task<CapturePage> PageAsync(SquirrelDbContext db, OwnerScope? scope, CaptureQuery query,
+        Func<IQueryable<CaptureItem>, IQueryable<CaptureItem>> narrow, CancellationToken cancellationToken)
+    {
         var after = query.ContinuationToken is null ? null : KeysetToken.Decode(query, query.ContinuationToken);
         // The token values go in as parameters, so a crafted token cannot change the query (SEC: a bad token is a 400, never a 500).
         var captures = (after is null
             ? db.Captures
             : db.Captures.FromSqlInterpolated($"SELECT * FROM captures WHERE (captured_at, id) < ({after.CapturedAt}, {after.Id})")).AsNoTracking();
 
-        captures = Filter(captures, scope, query);
+        captures = narrow(Filter(captures, scope, query));
 
         // The list projection (contract v3, BUG-9): text and steps are not read. The owner is stored, never returned (contract v8).
         var matches = await captures.OrderByDescending(c => c.CapturedAt).ThenByDescending(c => c.Id).Take(query.PageSize + 1)
@@ -82,7 +88,7 @@ public sealed partial class PostgresCaptureStore(IDbContextFactory<SquirrelDbCon
     /// The owner filter (D97, D98): the items of the scope's owner, and, when the scope includes them, the items stored before ownership with no owner.
     /// The captured values go in as parameters, like every other filter value. A null scope is the worker path: no owner filter at all.
     /// </summary>
-    private static Expression<Func<CaptureItem, bool>> ScopeFilter(OwnerScope scope)
+    internal static Expression<Func<CaptureItem, bool>> ScopeFilter(OwnerScope scope)
     {
         var (provider, userId) = (scope.Owner.Provider, scope.Owner.UserId);
         var includeUnowned = scope.IncludeUnowned;

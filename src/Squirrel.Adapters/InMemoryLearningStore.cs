@@ -135,7 +135,7 @@ public sealed class InMemoryLearningStore : ILearningStore
             var found = await ListForItemAsync(owner, itemId, ct);
             if (found.Count > 0)
             {
-                counts[itemId] = new ItemLearningCounts(found.Count, found.Count(l => !l.Item!.IsNew));
+                counts[itemId] = new ItemLearningCounts(found.Count, found.Count(l => !l.Item!.IsNew), found.Count(l => l.Item!.IsNew && !l.Done));
             }
         }
 

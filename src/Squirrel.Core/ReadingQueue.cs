@@ -20,6 +20,8 @@ public sealed record QueueEntryView(string Id, string? Title, string? DisplayTit
 /// <summary>One page. <see cref="UnreadCount"/> counts all unread entries of settled items of the owner, whatever the filters and the page.</summary>
 public sealed record QueuePage(IReadOnlyList<QueueEntryView> Items, string? ContinuationToken, int UnreadCount);
 
+public sealed record QueueState(bool Unread, ReadingEstimate? Estimate);
+
 /// <summary>
 /// Outbound port: the reading queue, one entry per owner and item (D104, docs/pipeline-contract.md "Reading queue").
 /// Deleting an item deletes its entries. The Azure target has none (D47).
@@ -46,6 +48,8 @@ public interface IReadingQueueStore
     /// Throws <see cref="InvalidContinuationTokenException"/> when the store cannot read the continuation token, or the token is from another sort, topic or tag.
     /// </summary>
     Task<QueuePage> ListAsync(ItemOwner owner, QueueQuery query, CancellationToken ct);
+
+    Task<IReadOnlyDictionary<string, QueueState>> StatesAsync(ItemOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken ct);
 
     /// <summary>Writes the estimate to every entry of the item, of every owner, done entries included. Returns the number of entries.</summary>
     Task<int> SetEstimateAsync(string itemId, ReadingEstimate estimate, CancellationToken ct);

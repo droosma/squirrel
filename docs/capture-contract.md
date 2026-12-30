@@ -1,10 +1,75 @@
-# Capture contract v38
+# Capture contract v39
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file. Change it only with a new `schemaVersion`.
 It holds only what a client sees. Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/pipeline-contract.md`.
 
 Targets: the self-hosted host implements every endpoint. Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v39
+
+v39 adds a short form of the list for the overview: `GET /api/captures?view=overview`, and the finds of one post with `GET /api/captures?via=<id>` ("The overview (v39)"). It is additive: without `view` and `via`, the list and its items are as before, and the `schemaVersion` of capture bodies stays 2. Self-hosted host only: the Azure host ignores `via` and `view=overview` and answers with the list as before (D47).
+
+### The overview (v39)
+
+`GET /api/captures` takes two more query parameters.
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `view` | `overview` | The answer holds overview entries. Empty counts as absent. Another value is 400 `invalid-filter`. |
+| `via` | an item id | Only the finds of this post, as overview entries, also without `view`. Empty counts as absent. An id that is no post of the caller gives an empty list. |
+
+The other parameters, the checks, the errors and the access rule are those of the list.
+
+```json
+{
+  "items": [
+    {
+      "id": "7b0c2f9e-4d1a-4c55-9a3e-1f2d3c4b5a69",
+      "url": "https://www.instagram.com/reel/abc/",
+      "sourceType": "instagram",
+      "capturedAt": "2026-12-20T10:00:00.000Z",
+      "title": "Books to read",
+      "state": null,
+      "minutes": 3,
+      "newLearnings": 1,
+      "queued": true,
+      "made": { "count": 6, "kind": "book", "names": ["Book 1", "Book 2", "Book 3", "Book 4", "Book 5"] },
+      "via": null
+    }
+  ],
+  "continuationToken": null
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `id`, `url`, `sourceType`, `capturedAt` | as in `CaptureItem` | |
+| `title` | string or null | `displayTitle`, else `title`. |
+| `state` | string or null | `null` when all is well (`summarised`, `processed`). `working`: `captured`, `processing`. `blocked`: `blocked-auth`, `blocked-quota`. `failed`: `failed`, `needs-extractor`. |
+| `minutes` | int or null | The time to read, listen or watch: the estimate of the caller's reading queue entry, unread or done, rounded to minutes, at least 1. `null` when there is no entry or no estimate yet; a find has no entry until the user queues it. |
+| `newLearnings` | int | The learnings of the item with no earlier item (`isNew`) that are not ticked off. |
+| `queued` | boolean | The item is in the caller's reading queue and not done. |
+| `made` | object or null | The finds that stand with this post. `count` is their number. `kind` is `tool`, `book` or `article` when all are of that kind, else `mixed`; a find with no thing kind is a `tool` at `github`, an `article` at `web`, and `mixed` elsewhere. `names` holds at most 5 of them in the order of the post: the name of the thing, else the title, else the URL. |
+| `via` | object or null | `{ "id", "title" }` of the post that names this item: the oldest post that is not archived, else the oldest post. |
+
+`title`, `made.names` and `via.title` are model output or text of web pages: render them as text, never as HTML.
+
+**Posts and finds.** A post names its finds: the items at the other end of its `mentions` connections (`related`). A find can be an item that the worker made (`client` `squirrel/found`) or an item that the user saved.
+
+In a list with no `via`, no `q` and no filter (`status`, `sourceType`, `tag`, `untagged`, and `archived` absent or `false`):
+
+- A find that the worker made is not an entry when a post that names it is in the list. It is counted in `made` of one post only: the oldest of those posts that is not archived.
+- Such a post is one that the user saved, or a find with no post that is not archived. So a find of a find is an entry of its own, with `via`.
+- A find that the user saved is an entry, with `via`. It is in no `made`.
+- A find that the worker made and that the user also saved (the same repository, video or page), before or after, is one entry: the saved item, with `via`. The made item is in no `made`; search and `via` give it. A saved item that is archived does not count here.
+- The finds of an archived or deleted post are entries again, unless another post holds them.
+
+With `q`, a filter or `via`, each match is an entry of its own, with its `via`, and `made` is `null`.
+
+`via=<id>` gives all finds of the post, those that the user saved too, so it can give more than `made.count`. Like the list it leaves out archived finds unless `archived` says otherwise.
+
+**Order and paging.** As in the list: by `capturedAt` of the entries, newest first. An item that is not an entry takes no place on a page, so a page with a `continuationToken` is not empty because of finds. A `continuationToken` belongs to its list (the list, the overview, or the finds of one post) and its filters; else it is 400 `invalid-continuation-token`. `GET /api/captures/counts` counts every item, as before.
 
 ## What is new in v38
 
@@ -2129,7 +2194,7 @@ The server answers 400 `invalid-tags` only for a malformed `tags` value:
 
 ### GET /api/captures
 
-Query parameters, all optional: **(v4)** `status` and `sourceType` (each can repeat, see below), `continuationToken`, `pageSize` (default 50, max 100), **(v2)** `q`, `tag`, `untagged`, `archived`.
+Query parameters, all optional: **(v39)** `view` and `via` (see "The overview (v39)"), **(v4)** `status` and `sourceType` (each can repeat, see below), `continuationToken`, `pageSize` (default 50, max 100), **(v2)** `q`, `tag`, `untagged`, `archived`.
 
 **(v2)** New filter parameters:
 

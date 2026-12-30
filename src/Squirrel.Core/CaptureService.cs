@@ -35,7 +35,7 @@ public enum ThingAnswerOutcome
 /// </summary>
 public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, TimeProvider time, ILogger<CaptureService> logger, IStepStore? steps = null,
     IReadingQueueStore? readingQueue = null, IContentStore? content = null, IKnowledgeStore? knowledge = null, ILearningStore? learnings = null,
-    IExtractStore? extracts = null, ExtractKinds? kinds = null, ThingLabels? thingLabels = null)
+    IExtractStore? extracts = null, ExtractKinds? kinds = null, ThingLabels? thingLabels = null, IOverviewStore? overview = null)
 {
     private readonly SemaphoreSlim answering = new(1, 1);
 
@@ -163,6 +163,40 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
         var items = await WithReadFieldsAsync(scope, page.Items, cancellationToken);
 
         return new CaptureListResponse(items, page.ContinuationToken);
+    }
+
+    public bool HasOverview => overview is not null;
+
+    public async Task<OverviewResponse> OverviewAsync(OwnerScope scope, CaptureQuery query, string? via, CancellationToken cancellationToken)
+    {
+        var page = await overview!.ListAsync(scope, query, via, cancellationToken);
+        var ids = page.Rows.Select(r => r.Item.Id).ToList();
+        var queued = readingQueue is null || ids.Count == 0 ? null : await readingQueue.StatesAsync(scope.Owner, ids, cancellationToken);
+        var learned = learnings is null || ids.Count == 0 ? null : await learnings.CountForItemsAsync(KnowledgeOwnerOf(scope), ids, cancellationToken);
+        var posts = page.Rows.Where(r => r.Made.Count > 0).Select(r => r.Item.Id).ToList();
+        var found = steps is null || posts.Count == 0 ? null : await steps.LatestStepsAsync(posts, PipelineSteps.Found, cancellationToken);
+        var entries = page.Rows.Select(row =>
+        {
+            var item = row.Item;
+            var entry = queued?.GetValueOrDefault(item.Id);
+            return new OverviewEntry(item.Id, item.Url, item.SourceType, item.CapturedAt, item.DisplayTitle ?? item.Title, OverviewState.Of(item.Status),
+                entry?.Estimate is { } estimate ? Math.Max(1, (int)Math.Round(estimate.Seconds / 60d, MidpointRounding.AwayFromZero)) : null,
+                learned?.GetValueOrDefault(item.Id)?.NewOpen ?? 0, entry?.Unread == true, MadeOf(row.Made, found?.GetValueOrDefault(item.Id)), row.Via);
+        }).ToList();
+        return new OverviewResponse(entries, page.ContinuationToken);
+    }
+
+    private static OverviewMade? MadeOf(IReadOnlyList<OverviewNode> finds, CaptureStep? found)
+    {
+        if (finds.Count == 0)
+        {
+            return null;
+        }
+
+        var things = FoundThing.Of(found).DistinctBy(f => f.ItemId).ToDictionary(f => f.ItemId, StringComparer.Ordinal);
+        var kinds = finds.Select(f => MadeKind.Of(things.GetValueOrDefault(f.Id)?.Kind, f)).Distinct().ToList();
+        return new OverviewMade(finds.Count, kinds is [var only] ? only : MadeKind.Mixed,
+            finds.Take(OverviewMade.MaxNames).Select(f => things.GetValueOrDefault(f.Id)?.Name ?? f.Title ?? f.Url).ToList());
     }
 
     public Task<CaptureCounts> CountsAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken) => store.CountAsync(scope, query, cancellationToken);

@@ -55,9 +55,20 @@ public sealed class CaptureEndpoints(CaptureService service, IAccessPolicy polic
             return new EndpointResult(400, error);
         }
 
+        string? First(string name) => queryValues(name) is [var value, ..] && value.Length > 0 ? value : null;
+        var view = First("view");
+        if (view is not (null or "overview"))
+        {
+            return new EndpointResult(400, new ErrorResponse("invalid-filter", "view must be overview."));
+        }
+
+        var via = First("via");
         try
         {
-            return new EndpointResult(200, await service.ListAsync(owners.ScopeFor(caller!), query, cancellationToken));
+            var scope = owners.ScopeFor(caller!);
+            return new EndpointResult(200, (view is not null || via is not null) && service.HasOverview
+                ? await service.OverviewAsync(scope, query, via, cancellationToken)
+                : await service.ListAsync(scope, query, cancellationToken));
         }
         catch (InvalidContinuationTokenException)
         {

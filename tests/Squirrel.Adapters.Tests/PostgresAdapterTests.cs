@@ -705,6 +705,16 @@ public class PostgresRecallStoreTests(PostgresDatabase database) : RecallStoreCo
 }
 
 [Trait("Backend", "Postgres")]
+public class PostgresOverviewStoreTests(PostgresDatabase database) : OverviewStoreContract, IClassFixture<PostgresDatabase>
+{
+    protected override async Task<OverviewStores> EmptyStoresAsync()
+    {
+        await database.TruncateAsync();
+        return new OverviewStores(new PostgresCaptureStore(database.Contexts), new PostgresKnowledgeStore(database.Contexts), new PostgresOverviewStore(database.Contexts));
+    }
+}
+
+[Trait("Backend", "Postgres")]
 public class PostgresReadingQueueStoreTests(PostgresDatabase database) : ReadingQueueStoreContract, IClassFixture<PostgresDatabase>
 {
     protected override async Task<QueueStores> EmptyStoresAsync(TimeProvider time)

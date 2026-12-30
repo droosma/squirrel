@@ -100,7 +100,7 @@ internal static class KeysetToken
             terms = Sorted(query.Terms),
             untagged = query.Untagged,
         });
-        return Hash(canonical);
+        return Hash(query.Listing is null ? canonical : canonical + query.Listing);
     }
 
     private static readonly string AskFingerprint = Hash(JsonSerializer.Serialize(new { list = "asks" }));
