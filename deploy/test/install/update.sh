@@ -165,27 +165,40 @@ check "the old database is kept after the old-script update" [ "$(pg_sql "SELECT
 check "squirrel.sh utf8 on a UTF8 database is a no-op" sh -c "out=\$(timeout 120 docker exec $LXC bash /usr/local/lib/squirrel/squirrel.sh utf8 2>&1) && case \"\$out\" in *Converting*) false ;; esac"
 lxc "squirrel-rollback" >/dev/null || fail "squirrel-rollback exits 0"
 
-echo "== squirrel-update from the latest GitHub Release (D55; a fake GitHub API on loopback, nftables allows lo)"
-API=http://127.0.0.1:8099
-fake=dist/fakegh-$RUN   # relative: docker.exe on Windows does not know the Git Bash /tmp
-rm -rf "$fake"
-mkdir -p "$fake/repos/droosma/squirrel/releases/tags" "$fake/dl"
-# fake_release <tag> <version of the tarball asset>: the release JSON with the fields squirrel.sh reads. No .sigstore.json.
-fake_release() {
-    local name; name="$(basename "$(tarball "$2")")"
-    printf '{"tag_name":"%s","assets":[{"name":"squirrel-extension-0.0.4.zip","browser_download_url":"%s/dl/none"},{"name":"%s","browser_download_url":"%s/dl/%s"},{"name":"%s.sha256","browser_download_url":"%s/dl/%s.sha256"}]}\n' \
-        "$1" "$API" "$name" "$API" "$name" "$name" "$API" "$name"
+echo "== squirrel-update from the newest release (D55, #1176; a fake github.com on loopback, nftables allows lo)"
+GITHUB=http://127.0.0.1:8099
+RELEASES=/srv/fakegh/droosma/squirrel/releases
+# The fake answers 403 to each request to the API and writes down what it was asked.
+docker exec -i "$LXC" sh -c 'cat > /srv/fakegh.sh && chmod 0755 /srv/fakegh.sh' <<'EOF'
+#!/bin/sh
+read -r method path _
+while read -r line && [ "$line" != "$(printf '\r')" ]; do :; done
+echo "$method $path" >> /srv/fakegh.asked
+empty() { printf 'HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "$1"; }
+file="/srv/fakegh$path"
+case "$path" in /repos/* | /api/*) empty "403 Forbidden"; exit ;; esac
+if [ -f "$file.response" ]; then cat "$file.response"
+elif [ -f "$file" ]; then
+    printf 'HTTP/1.1 200 OK\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$(stat -c %s "$file")"
+    [ "$method" = HEAD ] || cat "$file"
+else empty "404 Not Found"
+fi
+EOF
+# answers <path under releases> <status> [header]
+answers() { lxc "mkdir -p \$(dirname $RELEASES/$1) && printf 'HTTP/1.1 $2\r\n${3:-X-Fake: 1}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' > $RELEASES/$1.response"; }
+# serve_latest <tag>: releases/latest redirects to the page of that tag.
+serve_latest() { answers latest "302 Found" "Location: $GITHUB/droosma/squirrel/releases/tag/$1"; }
+# publish <tag> <version of the tarball>: the release files under the names of the tag. No .sigstore.json.
+publish() {
+    local name; name="squirrel-${1#v}-$rid.tar.gz"
+    lxc "mkdir -p $RELEASES/download/$1 && cp /root/$(basename "$(tarball "$2")") $RELEASES/download/$1/$name && cd $RELEASES/download/$1 && sha256sum $name > $name.sha256"
 }
-fake_release "v$V4" "$V4" > "$fake/repos/droosma/squirrel/releases/latest"
-fake_release "v$V4" "$V4" > "$fake/repos/droosma/squirrel/releases/tags/v$V4"
-# A release whose asset is an older, genuine version: squirrel-update must not install it (no downgrade).
-fake_release "v0.0.9-test9" "$V1" > "$fake/repos/droosma/squirrel/releases/tags/v0.0.9-test9"
-for version in "$V1" "$V4"; do cp "$(tarball "$version")" "$(tarball "$version").sha256" "$fake/dl/"; done
-docker cp "$fake/." "$LXC:/srv/fakegh"
-rm -rf "$fake"
-lxc "apt-get install -y -q busybox >/dev/null"
-docker exec -d "$LXC" busybox httpd -f -p 127.0.0.1:8099 -h /srv/fakegh
-gh_api="SQUIRREL_GITHUB_API=$API"
+publish "v$V4" "$V4"
+# A release whose file is an older, genuine version: squirrel-update must not install it (no downgrade).
+publish v0.0.9-test9 "$V1"
+serve_latest "v$V4"
+docker exec -d "$LXC" socat TCP-LISTEN:8099,bind=127.0.0.1,fork,reuseaddr EXEC:/srv/fakegh.sh
+gh_api="SQUIRREL_GITHUB_URL=$GITHUB"
 check "squirrel-update (latest) refuses a release without .sigstore.json" lxc_refused "sigstore.json is missing" "$gh_api squirrel-update"
 check "current release is still $V1" current_is "$V1"
 # A guest from before D74: no media packages, no cron file, no yt-dlp. squirrel-update must bring them in.
@@ -227,11 +240,11 @@ latest_again() { local out; if out="$(lxc "$gh_api squirrel-update 2>&1")" && [[
 check "squirrel-update on the latest release does nothing (no download)" latest_again
 check "squirrel-update --version refuses a release that holds another version" \
     lxc_refused "release v0.0.9-test9 holds version $V1" "$gh_api squirrel-update --version v0.0.9-test9 --skip-provenance"
-check "squirrel-update --version refuses a tag without a release" lxc_refused "cannot read the GitHub release 'v9.9.9'" "$gh_api squirrel-update --version v9.9.9"
+check "squirrel-update --version refuses a tag without a release" lxc_refused "release v9.9.9 of droosma/squirrel has no file for $rid (HTTP 404)" "$gh_api squirrel-update --version v9.9.9"
 check "current release is still $V4" current_is "$V4"
 
 echo "== update inside the container (#876): the command of the owner, with the PATH of pct enter and pct exec"
-CT_ENV="env PATH=$CT_PATH SQUIRREL_GITHUB_API=$API"
+CT_ENV="env PATH=$CT_PATH SQUIRREL_GITHUB_URL=$GITHUB"
 in_ct() { lxc "$CT_ENV $* 2>&1"; }
 ct_services() { lxc "readlink /opt/squirrel/current; systemctl show -p ActiveEnterTimestampMonotonic squirrel-web squirrel-worker"; }
 ct_backup() { lxc "ls -1t /var/backups/squirrel | head -n 1"; }
@@ -257,13 +270,9 @@ update_ends() { lxc "for i in \$(seq 1200); do [ -s /tmp/update.rc ] && exit 0; 
 update_rc() { lxc "cat /tmp/update.rc"; }
 close_terminal() { lxc "kill -s HUP -- -\$(cat /tmp/update.pid)"; }
 old_release() { lxc "squirrel-rollback" >/dev/null && current_is "$V1"; }
-serve() { docker exec -i "$LXC" sh -c 'cat > /srv/fakegh/repos/droosma/squirrel/releases/latest' <<< "$1"; }
-with_bundle() {
-    local json name
-    json="$(fake_release "v$1" "$1")"; name="$(basename "$(tarball "$1")")"
-    printf '%s,{"name":"%s.sigstore.json","browser_download_url":"%s/dl/%s.sigstore.json"}]}' "${json%]\}}" "$name" "$API" "$name"
-}
 V4_NAME="$(basename "$(tarball "$V4")")"
+DL4=$RELEASES/download/v$V4
+no_bundle() { lxc "rm -f $DL4/$V4_NAME.sigstore.json"; }
 
 check "/usr/bin/update is the update command" lxc "[ \"\$(readlink -f /usr/bin/update)\" = /usr/local/lib/squirrel/squirrel.sh ]"
 already_current() {
@@ -278,15 +287,26 @@ not_root() { local out; if out="$(timeout 60 docker exec -u nobody "$LXC" env PA
 check "update: not root: exit 1 with a message" not_root
 
 old_release || fail "back to $V1 before the update cases"
-lxc "cp /srv/fakegh/dl/$V4_NAME.sha256 /root/sha.v4 && printf '%064d  $V4_NAME\n' 0 > /srv/fakegh/dl/$V4_NAME.sha256"
+lxc "cp $DL4/$V4_NAME.sha256 /root/sha.v4 && printf '%064d  $V4_NAME\n' 0 > $DL4/$V4_NAME.sha256"
 check "update: wrong checksum: exit 1, no backup, no restart" refused "checksum mismatch" update
-lxc "cp /root/sha.v4 /srv/fakegh/dl/$V4_NAME.sha256"
+lxc "cp /root/sha.v4 $DL4/$V4_NAME.sha256"
 check "update: missing .sigstore.json: exit 1, no backup, no restart" refused "sigstore.json is missing" update
-lxc "cp /root/other-artifact.sigstore.json /srv/fakegh/dl/$V4_NAME.sigstore.json"
-serve "$(with_bundle "$V4")"
+lxc "cp /root/other-artifact.sigstore.json $DL4/$V4_NAME.sigstore.json"
 check "update: wrong .sigstore.json: exit 1, no backup, no restart" refused "has no valid build provenance" update
-serve "$(fake_release "v$V4" "$V4")"
-check "update: GitHub not reachable: exit 1, says what to do" refused "Check that this server reaches http://127.0.0.1:1 and run update again" SQUIRREL_GITHUB_API=http://127.0.0.1:1 update
+no_bundle
+check "update: GitHub does not answer: exit 1, says what to do" refused "no answer from http://127.0.0.1:1: check that this server reaches it and run update again" SQUIRREL_GITHUB_URL=http://127.0.0.1:1 update
+answers latest "403 Forbidden"
+check "update: GitHub refuses with 403: says that the address made too many requests" refused "(HTTP 403): this address made too many requests. Try again later" update
+answers latest "429 Too Many Requests" "Retry-After: 270"
+check "update: GitHub refuses with 429: says after how many minutes to try again" refused "Try again in 5 minutes" update
+serve_latest nightly
+check "update: the newest release is no version: exit 1" refused "names no newest release" update
+serve_latest "v$V4-rc1"
+check "update: the newest release is a pre-release: exit 1" refused "names no newest release" update
+answers "download/v$V4/$V4_NAME" "429 Too Many Requests" "Retry-After: 60"
+serve_latest "v$V4"
+check "update: the release file is refused: says so" refused "Try again in 1 minute" update
+lxc "rm $RELEASES/download/v$V4/$V4_NAME.response"
 
 job_runs
 check "update: a job runs for the whole wait: exit 1, nothing changed" refused "a job still runs (named above): nothing changed" SQUIRREL_QUIET_WAIT=3 update --skip-provenance
@@ -389,14 +409,14 @@ check "update: the terminal has its Ctrl-C again after the update" lxc "grep -Eq
 old_release || fail "back to $V1 before the owner's update"
 pg_sql "INSERT INTO captures (id, schema_version, url, source_type, status, captured_at, received_at, client) VALUES ('kept-876', 2, 'https://example.com/kept', 'web', 'summarised', now(), now(), 'test')" squirrel
 lxc "printf '#!/bin/sh\nexit 0\n' > /usr/local/sbin/cosign && chmod 0755 /usr/local/sbin/cosign"
-serve "$(with_bundle "$V4")"
+lxc "cp /root/other-artifact.sigstore.json $DL4/$V4_NAME.sigstore.json"
 backup_before="$(ct_backup)"
 temporary_before="$(lxc "ls -d /tmp/tmp.* 2>/dev/null | wc -l")"
 sleep 1   # backup names have a resolution of one second
 owner_output="$(in_ct update)" && owner_rc=0 || owner_rc=$?
 echo "--- update (exit $owner_rc)"; printf '%s\n' "$owner_output"; echo "---"
 lxc "rm /usr/local/sbin/cosign"
-serve "$(fake_release "v$V4" "$V4")"
+no_bundle
 check "update: a newer release, no argument: exit 0" [ "$owner_rc" = 0 ]
 check "update: prints the old and the new release" grep -qx "release: $V1 -> $V4" <<< "$owner_output"
 check "update: $V4 runs" current_is "$V4"
@@ -414,13 +434,13 @@ printed_way_back() { in_ct "$go_back" && current_is "$1"; }
 check "update: the printed way back works with the PATH of pct enter and pct exec" printed_way_back "$V1"
 check "update: the same command goes forward again" printed_way_back "$V4"
 
-lxc "cp /root/$(basename "$(tarball "$V3")") /root/$(basename "$(tarball "$V3")").sha256 /srv/fakegh/dl/"
-serve "$(fake_release "v$V3" "$V3")"
+publish "v$V3" "$V3"
+serve_latest "v$V3"
 not_healthy() { local out; if out="$(in_ct update --skip-provenance)"; then echo "$out"; return 1; fi; [[ "$out" == *"release $V3 is not healthy, switching back to $V4"* ]] || { echo "$out"; return 1; }; }
 check "update: the newest release is not healthy: exit 1" not_healthy
 check "update: the old release runs" current_is "$V4"
 check "update: /health is 200 after the way back" healthy
-serve "$(fake_release "v$V4" "$V4")"
+serve_latest "v$V4"
 
 echo "== update from the app (#878): the web host leaves the file 'update'"
 requests=/var/lib/squirrel/requests
@@ -433,9 +453,16 @@ app_unit_ends() { lxc "for i in \$(seq 600); do systemctl is-active --quiet squi
 web_started() { lxc "systemctl show -p ActiveEnterTimestampMonotonic --value squirrel-web"; }
 unit_starts() { lxc "journalctl --no-pager | grep -c 'Started squirrel-app-update' || true"; }
 lxc "printf '#!/bin/sh\nexit 0\n' > /usr/local/sbin/cosign && chmod 0755 /usr/local/sbin/cosign"
-lxc "systemctl set-environment SQUIRREL_GITHUB_API=$API SQUIRREL_QUIET_WAIT=120"
+lxc "systemctl set-environment SQUIRREL_GITHUB_URL=$GITHUB SQUIRREL_QUIET_WAIT=120"
 old_release || fail "back to $V1 before the update from the app"
-serve "$(with_bundle "$V4")"
+lxc "cp /root/other-artifact.sigstore.json $DL4/$V4_NAME.sigstore.json"
+answers latest "429 Too Many Requests" "Retry-After: 270"
+lxc "rm -f $state_file"
+as_web "touch $requests/update"
+check "app update: GitHub refuses: the state names the reason, not the log" state_has '.state == "failed" and (.message | contains("too many requests. Try again in 5 minutes"))'
+app_unit_ends || fail "the refused app update unit ends"
+check "app update: a refused update changed nothing" current_is "$V1"
+serve_latest "v$V4"
 lxc "rm -f $state_file"
 job_runs
 as_web "touch $requests/update"
@@ -466,8 +493,8 @@ check "app update: the web user can read the state file and not change it" as_we
 check "app update: no secret in the state file" lxc "! grep -qE 'test-claude-token|test-client-secret|Password=' $state_file"
 echo "--- state after a good update"; lxc "cat $state_file"
 
-lxc "cp /root/other-artifact.sigstore.json /srv/fakegh/dl/$(basename "$(tarball "$V3")").sigstore.json"
-serve "$(with_bundle "$V3")"
+lxc "cp /root/other-artifact.sigstore.json $RELEASES/download/v$V3/$(basename "$(tarball "$V3")").sigstore.json"
+serve_latest "v$V3"
 # The content names another version and source: root does not read it.
 as_web "echo \"$V1 http://127.0.0.1:1\" > $requests/update"
 check "app update: an unhealthy newest release ends as failed, whatever the file holds" state_has ".state == \"failed\" and .from == \"$V4\" and .to == \"$V3\" and (.message | contains(\"update to $V3 failed\"))"
@@ -485,8 +512,15 @@ check "app update: a link and another name start nothing" [ "$(unit_starts) $(lx
 lxc "printf '#!/bin/sh\nexit 1\n' > /usr/local/sbin/systemd-run && chmod 0755 /usr/local/sbin/systemd-run"
 as_web "touch $requests/update"
 check "app update: a unit that cannot start ends as failed" state_has '.state == "failed" and (.message | contains("could not start"))'
-lxc "rm /usr/local/sbin/systemd-run /usr/local/sbin/cosign; systemctl unset-environment SQUIRREL_GITHUB_API SQUIRREL_QUIET_WAIT; systemctl reset-failed"
-serve "$(fake_release "v$V4" "$V4")"
+lxc "rm /usr/local/sbin/systemd-run /usr/local/sbin/cosign; systemctl unset-environment SQUIRREL_GITHUB_URL SQUIRREL_QUIET_WAIT; systemctl reset-failed"
+serve_latest "v$V4"
+no_bundle
+
+echo "== squirrel-install.sh with --version (the path of a first installation) while the API refuses"
+install_env="$install_env SQUIRREL_GITHUB_URL=$GITHUB"
+lxc ": > /srv/fakegh.asked"
+check "the installer gets release $V4 by its tag" installer "--version v$V4 --skip-provenance"
+check "the installer asked for the three files of the tag and for no API" lxc "[ \"\$(grep -c '^GET /droosma/squirrel/releases/download/v$V4/' /srv/fakegh.asked)\" = 3 ] && ! grep -qE ' /(repos|api)/' /srv/fakegh.asked"
 
 echo "== Nightly OS update with a changed package (D33, D70)"
 # libicu74 goes back to the noble release version (it stays in the archive). squirrel-os-upgrade must upgrade it, restart

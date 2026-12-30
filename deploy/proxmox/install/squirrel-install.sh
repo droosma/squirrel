@@ -140,7 +140,7 @@ apt_get() { bash "$(dirname "$(readlink -f "$0")")/squirrel.sh" apt "$@"; }
 install_packages() {
     log "Installing packages"
     apt_get update >/dev/null
-    # No compilers, no SSH server (D33). jq: squirrel-update checks the build provenance of every release (D55).
+    # No compilers, no SSH server (D33). jq: the state files of squirrel-update, squirrel-export and squirrel-import.
     # ffmpeg: yt-dlp (D74) needs it. gnupg: squirrel-ytdlp-update checks the yt-dlp signature.
     # No cosign and no quickjs: noble has no cosign package, and its quickjs is older than the 2023-12-9 that yt-dlp needs
     # (D87 d). squirrel.sh installs pinned binaries of both.

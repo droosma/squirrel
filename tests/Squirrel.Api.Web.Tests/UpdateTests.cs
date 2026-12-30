@@ -1,5 +1,5 @@
 using System.Net;
-using System.Text;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -136,7 +136,7 @@ public sealed class UpdateTests : IDisposable
         await Get(client);
         clock.Advance(TimeSpan.FromMinutes(59));
         await Get(client);
-        Assert.Equal(["https://api.github.com/repos/droosma/squirrel/releases/latest"], gitHub.Asked);
+        Assert.Equal(["HEAD https://github.com/droosma/squirrel/releases/latest"], gitHub.Asked);
 
         clock.Advance(TimeSpan.FromMinutes(2));
         await Get(client);
@@ -172,7 +172,7 @@ public sealed class UpdateTests : IDisposable
         Assert.Empty(Directory.GetFiles(Requests));
     }
 
-    public static TheoryData<string> Failures => ["403", "500", "timeout", "broken", "no-tag", "offline"];
+    public static TheoryData<string> Failures => ["403", "429", "500", "timeout", "no-release", "no-version", "pre-release", "no-location", "offline"];
 
     [Theory]
     [MemberData(nameof(Failures))]
@@ -181,11 +181,14 @@ public sealed class UpdateTests : IDisposable
         gitHub.Answer = () => failure switch
         {
             "403" => new HttpResponseMessage(HttpStatusCode.Forbidden),
+            "429" => new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(5)) } },
             "500" => new HttpResponseMessage(HttpStatusCode.InternalServerError),
             "timeout" => throw new TaskCanceledException(),
             "offline" => throw new HttpRequestException(),
-            "no-tag" => FakeGitHub.Json("{}"),
-            _ => FakeGitHub.Json("{"),
+            "no-release" => FakeGitHub.Redirect("https://github.com/droosma/squirrel/releases"),
+            "no-version" => FakeGitHub.Release("nightly"),
+            "pre-release" => FakeGitHub.Release("v0.24.0-rc1"),
+            _ => new HttpResponseMessage(HttpStatusCode.OK),
         };
 
         var view = await Get(Start());
@@ -193,6 +196,20 @@ public sealed class UpdateTests : IDisposable
         Assert.Equal(JsonValueKind.Null, view.GetProperty("latest").ValueKind);
         Assert.Equal(JsonValueKind.Null, view.GetProperty("notesUrl").ValueKind);
         Assert.False(view.GetProperty("available").GetBoolean());
+    }
+
+    [Fact]
+    public void The_client_of_the_releases_does_not_follow_the_redirect()
+    {
+        using var factory = new WebHostFactory("Development", true);
+        var handler = factory.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(UpdateEndpoints.HttpClientName);
+
+        while (handler is DelegatingHandler delegating)
+        {
+            handler = delegating.InnerHandler!;
+        }
+
+        Assert.False(Assert.IsType<SocketsHttpHandler>(handler).AllowAutoRedirect);
     }
 
     [Fact]
@@ -337,14 +354,14 @@ public sealed class UpdateTests : IDisposable
 
         public Func<HttpResponseMessage> Answer { get; set; } = () => Release("v0.24.0");
 
-        public static HttpResponseMessage Json(string body) =>
-            new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        public static HttpResponseMessage Redirect(string location) =>
+            new(HttpStatusCode.Found) { Headers = { Location = new Uri(location) } };
 
-        public static HttpResponseMessage Release(string tag) => Json(JsonSerializer.Serialize(new { tag_name = tag }));
+        public static HttpResponseMessage Release(string tag) => Redirect($"https://github.com/droosma/squirrel/releases/tag/{tag}");
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Asked.Add(request.RequestUri!.AbsoluteUri);
+            Asked.Add($"{request.Method} {request.RequestUri!.AbsoluteUri}");
             return Task.FromResult(Answer());
         }
 

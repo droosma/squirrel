@@ -8,7 +8,8 @@ case "$(docker info --format '{{.Architecture}}')" in
     *) rid=linux-x64 ;;
 esac
 RELEASE_ONEDRIVE_ID=aaaaaaaa-0000-4000-8000-000000000001 OWN_ONEDRIVE_ID=bbbbbbbb-0000-4000-8000-000000000002
-V1=0.0.1-test1 V2=0.0.2-test2 V3=0.0.3-broken V4=0.0.4-test4
+# V3 and V4 are served as the newest release, so their names are plain versions.
+V1=0.0.1-test1 V2=0.0.2-test2 V3=0.0.3 V4=0.0.4
 export OWN_ONEDRIVE_ID
 RUN="$$-$RANDOM"
 NET=squirrel-test-$RUN LXC=squirrel-lxc-$RUN NGINX=squirrel-nginx-$RUN OTHER=squirrel-other-$RUN IMAGE=squirrel-lxc-emu:$RUN
@@ -27,7 +28,7 @@ check() {
 fails() { ! "$@"; }
 lxc() { timeout 300 docker exec "$LXC" sh -c "$*"; }
 from_nginx() { timeout 60 docker exec $NGINX sh -c "$*"; }
-cleanup() { docker rm -f "$LXC" "squirrel-lxc-$RUN" "squirrel-lxc-$RUN-b" "$NGINX" "$OTHER" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; docker rmi "$IMAGE" >/dev/null 2>&1 || true; rm -rf "dist/fakegh-$RUN"; }
+cleanup() { docker rm -f "$LXC" "squirrel-lxc-$RUN" "squirrel-lxc-$RUN-b" "$NGINX" "$OTHER" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; docker rmi "$IMAGE" >/dev/null 2>&1 || true; }
 # at_exit: also after a signal, and when a command ends the part before its last check.
 at_exit() {
     local status=$? seconds=$((SECONDS - started_at))

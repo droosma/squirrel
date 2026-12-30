@@ -551,14 +551,14 @@ The server checks the caller first: 401, then 403 without a body (no access, or 
 | Field | Meaning |
 |---|---|
 | `current` | The release of the web host that answers, or null when the server is not installed from a release. |
-| `latest` | The newest release, or null when the server does not know it: GitHub did not answer with a release named `v<MAJOR>.<MINOR>.<PATCH>`, or the server cannot update from the app. |
+| `latest` | The newest release, or null when the server does not know it: GitHub did not give a release named `v<MAJOR>.<MINOR>.<PATCH>`, also when it refused the request (403, 429), or the server cannot update from the app. |
 | `available` | True only when `latest` is a higher `MAJOR.MINOR.PATCH` than `current`. It is false when one of the two is not such a version. It does not depend on `state`. |
 | `notesUrl` | The release page of `latest`, or null when `latest` is null. |
 | `state` | `idle` (no update is known), `running`, `done` or `failed`. `done` and `failed` stay until the next update. An update from the terminal of the server shows here too. |
 | `from`, `to` | The release before the update and the one that it installs. Both are null when `state` is `idle`. Each can be null when it is not known. |
-| `message` | With `failed`: one line that says why, else null. It holds no secret. |
+| `message` | With `failed`: one line that says why, else null. When GitHub did not give the release, it says so: no answer, a release without a file for this processor, or too many requests from this address, with the minutes to wait when GitHub says them. It holds no secret. |
 
-The server asks GitHub only for a `GET` or a `POST` of this route, and at most once an hour, also after a failure. There is no background request. The web host restarts during an update, so a `GET` can fail for a short time: a client tries again.
+The server asks GitHub only for a `GET` or a `POST` of this route, and at most once an hour, also after a failure. It does not use the GitHub API: it sends `HEAD https://github.com/<repo>/releases/latest`, does not follow the redirect, and reads the version from the `location` header, which ends in `/releases/tag/v<version>`. The update on the server gets the release the same way. There is no background request. The web host restarts during an update, so a `GET` can fail for a short time: a client tries again.
 
 ### GET /api/update (v20)
 

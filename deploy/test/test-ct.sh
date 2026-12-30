@@ -29,6 +29,8 @@ bad() {
 eval "$(sed -n '/^select_template() {/,/^}/p' "$script")"
 eval "$(sed -n '/^canonical_template() {/,/^}/p' "$script")"
 eval "$(sed -n '/^pve() {/,/^}/p' "$script")"
+eval "$(sed -n '/^github_head() {/,/^}/p' "$script")"
+eval "$(sed -n '/^check_release() {/,/^}/p' "$script")"
 msg() { :; }
 die() { echo "error: $*" >&2; exit 1; }
 DRY_RUN=0 var_version=24.04 var_template_storage=local
@@ -100,6 +102,10 @@ echo "0000000000000000000000000000000000000000000000000000000000000000 *$IMAGE" 
 out="$(select_template 2>&1)"; rc=$?
 if [ "$rc" = 1 ] && grep -q 'does not match' <<<"$out" && [ ! -e "$TMP/cache/$made" ]; then ok "6 wrong checksum refused"; else bad "6 wrong checksum ($rc)"; fi
 unset -f curl
+curl() { printf '200'; }
+out="$(WORK="$(dirname "$CALLS")" TAG=v7.8.9 SQUIRREL_REPO=droosma/squirrel DRY_RUN=0; check_release 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && [ -z "$out" ]; then ok "6b a release that answers 200 passes the check"; else bad "6b check_release ($rc)"; fi
+unset -f curl
 
 out="$(var_os=alpine bash "$script" --dry-run --version v0.0.0 2>&1)"; rc=$?
 if [ "$rc" = 1 ] && grep -q 'var_os must be ubuntu (D87)' <<<"$out"; then ok "7 var_os alpine refused"; else bad "7 var_os alpine refused ($rc)"; fi
@@ -130,7 +136,7 @@ if [ "$rc" = 0 ] && grep -qx 'RELEASE_TAG="v9.9.9"' "$rel/dist/squirrel-lxc.sh" 
 
 # Run it as the one-line install does (bash -c, no file next to it), with curl stubbed for the two install scripts.
 # shellcheck disable=SC2016 # $3 expands in the stub
-printf '#!/bin/sh\ncase "$*" in *api.github.com*) echo %s ;; *) touch "$3" ;; esac\n' "'{\"tag_name\": \"v7.8.9\"}'" > "$rel/bin/curl"
+printf '#!/bin/sh\ntouch "$3"\n' > "$rel/bin/curl"
 chmod +x "$rel/bin/curl"
 release_dry() {
     PATH="$rel/bin:$PATH" SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=no \
@@ -146,7 +152,8 @@ out="$(bash "$rel/deploy/build-ct.sh" 9.9.9 2>&1)"; rc=$?
 if [ "$rc" = 1 ] && grep -q 'has no line RELEASE_TAG' <<<"$out"; then ok "14 no stamp line"; else bad "14 no stamp line ($rc)"; fi
 
 # The install without a tag, and the menu for an installed Squirrel. The stubs: pct reads "<ctid> <status> <name> <tags>
-# <release or ->" lines from $PCT_FIXTURE; curl answers for api.github.com with $GITHUB_JSON (empty: no answer).
+# <release or ->" lines from $PCT_FIXTURE. curl stands for github.com: releases/latest redirects to the tag $GITHUB_TAG (empty:
+# no answer), a release file answers $ASSET_STATUS (empty: no answer). Each request to another address fails, the API too.
 stubs="$TMP/stubs"
 mkdir -p "$stubs"
 cat > "$stubs/pct" <<'EOF'
@@ -166,16 +173,28 @@ esac
 EOF
 cat > "$stubs/curl" <<'EOF'
 #!/usr/bin/env bash
-echo "${*: -1}" >> "$CURL_LOG"
-case "${*: -1}" in
-    https://api.github.com/*) [ -n "$GITHUB_JSON" ] || exit 22; echo "$GITHUB_JSON" ;;
-    https://raw.githubusercontent.com/*) : > "$3" ;; # curl -fsSL -o <file> <url>
+url="${*: -1}" headers=""
+echo "$url" >> "$CURL_LOG"
+while [ $# -gt 0 ]; do
+    if [ "$1" = -o ]; then headers="$2"; fi
+    shift
+done
+# answer <status> [header]: the headers of a HEAD request, and the status for -w '%{http_code}'.
+answer() { printf 'HTTP/2 %s\r\n%s\r\n\r\n' "$1" "${2-}" > "$headers"; printf '%s' "$1"; }
+case "$url" in
+    https://github.com/*/releases/latest)
+        [ -n "$GITHUB_TAG" ] || exit 6
+        answer "${LATEST_STATUS:-302}" "location: https://github.com/droosma/squirrel/releases/tag/$GITHUB_TAG" ;;
+    https://github.com/*/releases/download/*)
+        [ -n "$ASSET_STATUS" ] || exit 6
+        answer "$ASSET_STATUS" "${ASSET_HEADER-}" ;;
+    https://raw.githubusercontent.com/*) : > "$headers" ;;
     *) exit 22 ;;
 esac
 EOF
 chmod +x "$stubs/pct" "$stubs/curl"
 export PCT_FIXTURE="$TMP/pct.list" PCT_LOG="$TMP/pct.log" CURL_LOG="$TMP/curl.log"
-export GITHUB_JSON='{"url": "x", "tag_name": "v7.8.9", "name": "Squirrel v7.8.9"}'
+export GITHUB_TAG=v7.8.9 ASSET_STATUS=200
 run_env=(env "PATH=$stubs:$PATH" SQUIRREL_HOSTNAME=s.example SQUIRREL_NGINX_IP=10.0.0.1 var_backup=no)
 
 # on_terminal <answers>: a dry run on a terminal, with the typed answers. Sets out and rc.
@@ -238,20 +257,58 @@ check "22 a stopped container is named with pct start before the help" stopped_n
 not_offered() { ! grep -q 'LXC 104' <<<"$out"; }
 check "23 no /opt/squirrel/current: not listed" not_offered
 
-GITHUB_JSON=""
+GITHUB_TAG=""
 on_terminal 2
-no_answer() { [ "$rc" = 1 ] && grep -q 'no answer from https://api.github.com' <<<"$out" && ! installs; }
+no_answer() { [ "$rc" = 1 ] && grep -q 'no answer from https://github.com/droosma/squirrel/releases/latest' <<<"$out" && ! installs; }
 check "24 no answer from GitHub: stop before create" no_answer
-GITHUB_JSON='{"tag_name": "nightly"}'
+no_tag() { [ "$rc" = 1 ] && grep -q 'names no release' <<<"$out" && ! installs; }
+GITHUB_TAG=nightly
 on_terminal 2
-bad_tag() { [ "$rc" = 1 ] && grep -q 'names no release tag' <<<"$out" && ! installs; }
-check "25 a tag that is no version is refused" bad_tag
+check "25 a location that is no version is refused" no_tag
+GITHUB_TAG=v7.8.9-rc1
+on_terminal 2
+check "25b a pre-release as the newest one is refused" no_tag
+GITHUB_TAG=v7.8.9
+
+check_before_create() {
+    local asked create
+    asked="$(grep -n '+ curl -fsSIL https://github.com/droosma/squirrel/releases/download/v7\.8\.9/squirrel-7\.8\.9-linux-' <<<"$out" | head -n 1 | cut -d: -f1)"
+    create="$(grep -n '+ pct create' <<<"$out" | head -n 1 | cut -d: -f1)"
+    [ "$rc" = 0 ] && [ -n "$asked" ] && [ -n "$create" ] && [ "$asked" -lt "$create" ]
+}
+on_terminal 2
+check "25c the release file is asked for before pct create" check_before_create
+
+# A real run (no --dry-run): id says root, so only the release stops it.
+printf '#!/bin/sh\necho 0\n' > "$stubs/id"
+chmod +x "$stubs/id"
+# real_run [VAR=value...]: an unattended install. Sets out and rc.
+real_run() {
+    : > "$PCT_LOG"; : > "$CURL_LOG"
+    out="$(env "$@" "${run_env[@]}" bash "$script" --yes </dev/null 2>&1)"; rc=$?
+}
+# nothing_made <message>: the run stops with it and asks Proxmox for nothing.
+nothing_made() { [ "$rc" = 1 ] && grep -q "$1" <<<"$out" && grep -q 'Nothing was made on this host' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
+real_run GITHUB_TAG=
+check "25d no answer for the newest release: no container" nothing_made 'no answer from'
+real_run ASSET_STATUS=
+check "25e no answer for the release file: no container" nothing_made 'no answer from'
+real_run ASSET_STATUS=403
+check "25f 403: the address made too many requests" nothing_made '(HTTP 403): this address made too many requests\. Try again later\.'
+real_run ASSET_STATUS=429 'ASSET_HEADER=Retry-After: 270'
+check "25g 429 with Retry-After: the minutes" nothing_made 'Try again in 5 minutes\.'
+real_run ASSET_STATUS=429 'ASSET_HEADER=retry-after: 30'
+check "25h 429 with a short Retry-After" nothing_made 'Try again in 1 minute\.'
+real_run ASSET_STATUS=404
+check "25i 404: no file for this processor" nothing_made 'release v7\.8\.9 has no file for linux-'
+real_run ASSET_STATUS=500
+check "25j another status: no container" nothing_made '(HTTP 500)'
+rm "$stubs/id"
 
 : > "$PCT_LOG"
 out="$("${run_env[@]}" bash "$script" </dev/null 2>&1)"; rc=$?
 needs_yes() { [ "$rc" = 1 ] && grep -q 'give --yes' <<<"$out" && [ ! -s "$PCT_LOG" ]; }
 check "26 no terminal: install needs --yes" needs_yes
-GITHUB_JSON='{"tag_name": "v7.8.9"}'
 out="$("${run_env[@]}" bash "$script" --dry-run </dev/null 2>&1)"; rc=$?
 no_terminal_menu() { [ "$rc" = 0 ] && installs && [ ! -s "$PCT_LOG" ] && ! grep -q 'give --yes\|already on this host' <<<"$out"; }
 check "27 no terminal: no menu" no_terminal_menu
@@ -297,7 +354,7 @@ cp "$script" "$TMP/alone/ct/"
 tarball_run() {
     : > "$CURL_LOG"
     : > "$TMP/$1"; : > "$TMP/$1.sha256"; : > "$TMP/$1.sigstore.json"
-    out="$(GITHUB_JSON="" "${run_env[@]}" bash "$TMP/alone/ct/squirrel.sh" --dry-run --tarball "$TMP/$1" </dev/null 2>&1)"; rc=$?
+    out="$(GITHUB_TAG="" ASSET_STATUS="" "${run_env[@]}" bash "$TMP/alone/ct/squirrel.sh" --dry-run --tarball "$TMP/$1" </dev/null 2>&1)"; rc=$?
 }
 tarball_run squirrel-0.17.0-linux-x64.tar.gz
 tag_from_name() { [ "$rc" = 0 ] && installs && grep -q '/v0\.17\.0/deploy/proxmox/install/' "$CURL_LOG"; }
@@ -333,7 +390,6 @@ EOF
 chmod +x "$pve_stubs"/*
 guided_env=(env "PATH=$pve_stubs:$stubs:$PATH")
 echo "101 running web web -" > "$PCT_FIXTURE"
-GITHUB_JSON='{"tag_name": "v7.8.9"}'
 
 # guided <answer>: a new install on a terminal where every question is typed, some wrong first. The last one is "Continue?".
 # The GitHub client id comes from a variable, so its secret is asked.

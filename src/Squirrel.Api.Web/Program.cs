@@ -47,7 +47,8 @@ if (hasUsers)
     // No HttpClient loggers: they would write the looked-up login, and users are logged by id only.
     builder.Services.AddHttpClient<IGitHubUsers, GitHubUsers>(GitHubUsers.Configure).RemoveAllLoggers();
     builder.Services.AddTransient<UserEndpoints>();
-    builder.Services.AddHttpClient(UpdateEndpoints.HttpClientName, GitHubUsers.Configure);
+    builder.Services.AddHttpClient(UpdateEndpoints.HttpClientName, UpdateEndpoints.Configure)
+        .ConfigurePrimaryHttpMessageHandler(UpdateEndpoints.CreateHandler);
     builder.Services.AddSingleton<UpdateEndpoints>();
     builder.Services.AddSingleton<Transfer>();
     builder.Services.AddSingleton<ExportEndpoints>();
