@@ -465,6 +465,26 @@ public class ThingsStepTests
     }
 
     [Theory]
+    [InlineData(new[] { "renamed" }, new[] { "renamed", "shown" })]
+    [InlineData(new[] { "renamed", "second" }, new[] { "renamed", "shown" })]
+    public async Task With_a_failed_reader_an_article_without_an_address_does_not_remove_a_confirmed_one(string[] recognised, string[] names)
+    {
+        var item = await SaveAsync();
+        await items.SaveAsync("a", Artifacts.Comments, "not json", Ct);
+        await StoreAsync(PipelineSteps.Things, new
+        {
+            things = new[] { new PostThing("article", "said", null, null, null, []), Earlier("shown", "https://a.dev/shown") },
+        });
+        var finder = new StubFinder(things => new FinderResult(things.Select(_ => new FinderAnswer("none", [])).ToList(), null));
+        var cli = new QueueClaude(Recognised([.. recognised.Select(name => Entry(name, "article"))]));
+
+        var outcome = await Step(cli, finder, Article).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal(names, Things(outcome).Select(t => t.Name));
+        Assert.Equal(("confirmed", "https://a.dev/shown"), (Things(outcome)[^1].Status, Things(outcome)[^1].Url));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task The_old_articles_result_is_an_earlier_thing_until_a_run_knew_the_kind(bool replaced)

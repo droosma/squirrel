@@ -133,6 +133,9 @@ public class ArticleFindTests
 
         public ClaudeCliResult? Instead { get; set; }
 
+        /// <summary>The number of the first call that fails.</summary>
+        public int FailsFrom { get; set; } = int.MaxValue;
+
         public List<(string Stdin, JsonElement Input)> Calls { get; } = [];
 
         public Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
@@ -143,6 +146,11 @@ public class ArticleFindTests
             if (Instead is not null)
             {
                 return Task.FromResult(Instead);
+            }
+
+            if (Calls.Count >= FailsFrom)
+            {
+                throw new TimeoutException("timed out");
             }
 
             var articles = input.GetProperty("articles").EnumerateArray().ToList();
@@ -187,7 +195,7 @@ public class ArticleFindTests
 
     private TimeProvider time = new FakeTimeProvider();
 
-    private async Task<StepOutcome> RunAsync(Claude claude, params ArticleClue[] clues)
+    private async Task<FinderResult> FindAsync(Claude claude, params ArticleClue[] clues)
     {
         var fetch = new FetchOptions { MinInterval = TimeSpan.Zero };
         var client = web.Client();
@@ -210,10 +218,15 @@ public class ArticleFindTests
                 .. (clue.Names ?? []).Select(v => new ThingClue("name", v)),
             ],
         }).ToList();
+        return await step.CandidatesAsync(things, Ct);
+    }
+
+    private async Task<StepOutcome> RunAsync(Claude claude, params ArticleClue[] clues)
+    {
         FinderResult result;
         try
         {
-            result = await step.CandidatesAsync(things, Ct);
+            result = await FindAsync(claude, clues);
         }
         catch (FinderStoppedException stopped)
         {
@@ -593,6 +606,29 @@ public class ArticleFindTests
         Assert.Equal(4, Calls(outcome));
         Assert.Equal(["claude.dev", "globx.io", "globex.io", "globex.com"], Hosts());
         Assert.Empty(claude.Calls[2].Input.GetProperty("articles")[0].GetProperty("candidates").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData(1, "none", 1)]
+    [InlineData(2, "none", 2)]
+    [InlineData(3, "confirmed", 3)]
+    [InlineData(4, "confirmed", 4)]
+    public async Task A_failed_call_keeps_the_answers_that_the_finder_has(int fails, string first, int calls)
+    {
+        const string Second = "https://globex.io/blog/rethinking-widgets/";
+        web.Place(Feed);
+        web.Html(Article, Fixture("page.html"));
+        web.Xml("https://globex.io/sitemap.xml", $"<urlset><url><loc>{Second}</loc></url></urlset>");
+        web.Html(Second, "<html><body><p>Widgets grew 40% with 900 users.</p></body></html>");
+        var claude = new Claude { FailsFrom = fails };
+
+        var result = await FindAsync(claude,
+            Measured(heard: ["claude.dev"], sites: ["a.com"]),
+            new ArticleClue("Widgets", "Globex", ["globex.com"], [], ["widgets grew 40%", "900 users"], ["globx.io"], []));
+
+        Assert.Equal("timed out", result.Error);
+        Assert.Equal(calls, result.Calls);
+        Assert.Equal([(first, first == "none"), ("none", true)], result.Answers.Select(a => (a.Status, a.Failed)));
     }
 
     [Fact]

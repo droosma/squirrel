@@ -123,8 +123,11 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             things = await FindAndChooseAsync(context, things, blocks, earlier, run, cancellationToken);
             if (run.Readers.Count > 0 && earlier is not null)
             {
-                var same = SameThings(things, earlier, Enumerable.Range(0, things.Count).Where(i => things[i].Status == ToolStatus.None));
-                things = Limit([.. things, .. earlier.Where(e => !things.Any(t => IsSame(t, e)) && !same.Values.Any(s => ReferenceEquals(s, e)))]);
+                // No match by order here: it would drop an earlier article that no new thing takes the place of.
+                var same = SameThings(things, earlier, []);
+                List<PostThing> all = [.. things, .. earlier.Where(e => !things.Any(t => IsSame(t, e)) && !same.Values.Any(s => ReferenceEquals(s, e)))];
+                var inside = new HashSet<PostThing>(Limit([.. all.OrderBy(t => t.Status == ToolStatus.None)]), ReferenceEqualityComparer.Instance);
+                things = all.Where(inside.Contains).ToList();
             }
 
             // Held over the writes: a merge of users can have moved the item, and the writes are for the owner that it has now.

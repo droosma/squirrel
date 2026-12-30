@@ -100,73 +100,81 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         var why = clues.Select(_ => new Why()).ToList();
         var verdicts = new List<Verdict>();
         var calls = 0;
-        foreach (var heardOnly in made.Count > 0 ? new[] { true, false } : [false])
+        string? error = null;
+        try
         {
-            var open = Enumerable.Range(0, clues.Count)
-                .Select(i => !verdicts.Any(v => v.Page.Article == i && v.Status == ToolStatus.Confirmed)).ToList();
-            var heard = clues.Select((c, i) => open[i] ? c.Heard ?? [] : []).ToList();
-            var guessed = clues.Select((c, i) => open[i] && !heardOnly ? possible[i].Where(made.Contains).ToList() : []).ToList();
-            var named = clues.Select((c, i) => open[i] && !heardOnly ? c.Sites : []).ToList();
-            var words = clues.Select((c, i) => open[i] && !heardOnly ? c.Searches : []).ToList();
-            var candidates = await CandidatesAsync(search, heard, guessed, named, words, cancellationToken);
-            for (var i = 0; i < clues.Count; i++)
+            foreach (var heardOnly in made.Count > 0 ? new[] { true, false } : [false])
             {
-                why[i].Hosts.UnionWith(heard[i].Concat(guessed[i]).Concat(named[i]));
-                why[i].Offered.UnionWith(candidates[i].Select(c => c.Address.Key));
-                why[i].Reach(candidates[i].Count > 0 ? Ending.NoneChosen : Ending.NoCandidates);
-            }
-
-            if (candidates.All(c => c.Count == 0))
-            {
-                continue;
-            }
-
-            var choices = await CallAsync(Choose, "CANDIDATES", new
-            {
-                summary = post.Summary,
-                articles = clues.Select((clue, i) => new
+                var open = Enumerable.Range(0, clues.Count)
+                    .Select(i => !verdicts.Any(v => v.Page.Article == i && v.Status == ToolStatus.Confirmed)).ToList();
+                var heard = clues.Select((c, i) => open[i] ? c.Heard ?? [] : []).ToList();
+                var guessed = clues.Select((c, i) => open[i] && !heardOnly ? possible[i].Where(made.Contains).ToList() : []).ToList();
+                var named = clues.Select((c, i) => open[i] && !heardOnly ? c.Sites : []).ToList();
+                var words = clues.Select((c, i) => open[i] && !heardOnly ? c.Searches : []).ToList();
+                var candidates = await CandidatesAsync(search, heard, guessed, named, words, cancellationToken);
+                for (var i = 0; i < clues.Count; i++)
                 {
-                    article = i,
-                    clue.About,
-                    clue.Publisher,
-                    clue.Facts,
-                    candidates = candidates[i].Select(c => new { id = c.Id, title = c.Title, url = c.Address.Url, description = c.Description, date = c.Date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }),
-                }),
-            }, cancellationToken);
-            calls++;
-            var chosen = new List<Page>();
-            foreach (var (article, candidate) in ReadChoices(choices, candidates))
-            {
-                search.Read.Add((article, candidate.Address.Key));
-                why[article].Reach(Ending.PageNotRead);
-                if (await ReadPageAsync(article, candidate, clues[article], cancellationToken) is { } page)
-                {
-                    why[article].Reach(Ending.NotConfirmed);
-                    chosen.Add(page);
+                    why[i].Hosts.UnionWith(heard[i].Concat(guessed[i]).Concat(named[i]));
+                    why[i].Offered.UnionWith(candidates[i].Select(c => c.Address.Key));
+                    why[i].Reach(candidates[i].Count > 0 ? Ending.NoneChosen : Ending.NoCandidates);
                 }
-            }
 
-            if (chosen.Count == 0)
-            {
-                continue;
-            }
-
-            var checkedPages = await CallAsync(Check, "PAGES", new
-            {
-                articles = chosen.GroupBy(p => p.Article).Select(group => new
+                if (candidates.All(c => c.Count == 0))
                 {
-                    article = group.Key,
-                    clues[group.Key].About,
-                    clues[group.Key].Publisher,
-                    clues[group.Key].Facts,
-                    pages = group.Select(p => new { candidate = p.Candidate.Id, url = p.Url, title = p.Title, start = p.Text.Length > StartChars ? p.Text[..StartChars] : p.Text, lines = p.Lines }),
-                }),
-            }, cancellationToken);
-            calls++;
-            verdicts.AddRange(ReadVerdicts(checkedPages, chosen));
+                    continue;
+                }
+
+                calls++;
+                var choices = await CallAsync(Choose, "CANDIDATES", new
+                {
+                    summary = post.Summary,
+                    articles = clues.Select((clue, i) => new
+                    {
+                        article = i,
+                        clue.About,
+                        clue.Publisher,
+                        clue.Facts,
+                        candidates = candidates[i].Select(c => new { id = c.Id, title = c.Title, url = c.Address.Url, description = c.Description, date = c.Date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }),
+                    }),
+                }, cancellationToken);
+                var chosen = new List<Page>();
+                foreach (var (article, candidate) in ReadChoices(choices, candidates))
+                {
+                    search.Read.Add((article, candidate.Address.Key));
+                    why[article].Reach(Ending.PageNotRead);
+                    if (await ReadPageAsync(article, candidate, clues[article], cancellationToken) is { } page)
+                    {
+                        why[article].Reach(Ending.NotConfirmed);
+                        chosen.Add(page);
+                    }
+                }
+
+                if (chosen.Count == 0)
+                {
+                    continue;
+                }
+
+                calls++;
+                var checkedPages = await CallAsync(Check, "PAGES", new
+                {
+                    articles = chosen.GroupBy(p => p.Article).Select(group => new
+                    {
+                        article = group.Key,
+                        clues[group.Key].About,
+                        clues[group.Key].Publisher,
+                        clues[group.Key].Facts,
+                        pages = group.Select(p => new { candidate = p.Candidate.Id, url = p.Url, title = p.Title, start = p.Text.Length > StartChars ? p.Text[..StartChars] : p.Text, lines = p.Lines }),
+                    }),
+                }, cancellationToken);
+                verdicts.AddRange(ReadVerdicts(checkedPages, chosen));
+            }
+        }
+        catch (Exception ex) when (ex is not FinderStoppedException && !cancellationToken.IsCancellationRequested)
+        {
+            error = ex.Message;
         }
 
-        return Answers(verdicts, clues.Count, search, why, calls);
+        return Answers(verdicts, clues.Count, search, why, calls, error);
     }
 
     /// <summary>What the rounds of one run share: what was asked already, and what is left of the limits.</summary>
@@ -294,7 +302,7 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
         return row[^1];
     }
 
-    private static FinderResult Answers(IReadOnlyList<Verdict> verdicts, int count, Search search, IReadOnlyList<Why> why, int calls)
+    private static FinderResult Answers(IReadOnlyList<Verdict> verdicts, int count, Search search, IReadOnlyList<Why> why, int calls, string? error)
     {
         var answers = new List<FinderAnswer>(count);
         for (var i = 0; i < count; i++)
@@ -309,10 +317,10 @@ public sealed partial class ArticleFind(IClaudeCli cli, GenericHttpFetch pages, 
                 ["reason"] = best?.Status == ToolStatus.Confirmed ? null : why[i].Reason,
             };
             var details = best is null ? null : new Dictionary<string, object> { ["facts"] = best.Page.Facts };
-            answers.Add(new FinderAnswer(best?.Status ?? ToolStatus.None, [], best?.Page.Url, best?.Page.Title, details) { Trace = trace });
+            answers.Add(new FinderAnswer(best?.Status ?? ToolStatus.None, [], best?.Page.Url, best?.Page.Title, details, Failed: error is not null && best is null) { Trace = trace });
         }
 
-        return new FinderResult(answers, null) { Calls = calls };
+        return new FinderResult(answers, error) { Calls = calls };
     }
 
     /// <summary>The clues of one thing, checked: model output. A site is a host name; an IP address is none. A heard host is one that the post writes.</summary>
