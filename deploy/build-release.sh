@@ -3,7 +3,7 @@
 # Usage: [ONEDRIVE_CLIENT_ID=<guid>] deploy/build-release.sh <version> [rid]   (rid default linux-x64)
 # ONEDRIVE_CLIENT_ID goes to OneDrive:ClientId in the settings of the web host and the worker. Empty: no OneDrive.
 # Output: dist/squirrel-<version>-<rid>.tar.gz and dist/squirrel-<version>-<rid>.tar.gz.sha256
-# Tarball layout: VERSION, app/ (web host, framework-dependent, PWA in app/wwwroot), worker/ (pipeline worker, framework-dependent),
+# Tarball layout: VERSION, CHANGELOG.md, app/ (web host, framework-dependent, PWA in app/wwwroot), worker/ (pipeline worker, framework-dependent),
 # efbundle (migration bundle), whisper/ (whisper.cpp CLI and the pinned model checksum, D73), deploy/proxmox/.
 set -euo pipefail
 
@@ -36,8 +36,9 @@ bash deploy/build-whisper.sh "$stage/whisper" "$rid"
 mkdir -p "$stage/deploy"
 cp -R deploy/proxmox "$stage/deploy/"
 printf '%s\n' "$version" > "$stage/VERSION"
+cp CHANGELOG.md "$stage/"   # the app shows what is new in this release (#1171)
 
-tar -C "$stage" --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' -czf "dist/$name.tar.gz" VERSION app worker efbundle whisper deploy
+tar -C "$stage" --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' -czf "dist/$name.tar.gz" VERSION CHANGELOG.md app worker efbundle whisper deploy
 # Text-mode line ("<hash>  <name>"), so every sha256sum -c accepts it.
 printf '%s  %s\n' "$(sha256sum < "dist/$name.tar.gz" | cut -d ' ' -f 1)" "$name.tar.gz" > "dist/$name.tar.gz.sha256"
 rm -rf "$stage"

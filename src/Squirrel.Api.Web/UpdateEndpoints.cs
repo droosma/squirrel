@@ -4,7 +4,24 @@ using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
-public sealed record UpdateView(string? Current, string? Latest, bool Available, string? NotesUrl, string State, string? From, string? To, string? Message);
+public sealed record UpdateStep(string Step, string At);
+
+public sealed record UpdateView(string? Current, string? Latest, bool Available, string? NotesUrl, string State, string? From, string? To, string? Message)
+{
+    public string? Step { get; init; }
+
+    public string? StepAt { get; init; }
+
+    public string? StartedAt { get; init; }
+
+    public double? Progress { get; init; }
+
+    public long? Size { get; init; }
+
+    public IReadOnlyList<UpdateStep>? Steps { get; init; }
+
+    public IReadOnlyList<string>? News { get; init; }
+}
 
 /// <summary>GET and POST /api/update (docs/capture-contract.md, v20; D878). The host maps them behind the admin guard.</summary>
 public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfiguration config, TimeProvider time, ILogger<UpdateEndpoints> logger)
@@ -26,6 +43,7 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
     private readonly string? current = ReadCurrentVersion(config);
     private readonly SemaphoreSlim releaseGate = new(1, 1);
     private readonly SemaphoreSlim requestGate = new(1, 1);
+    private readonly IReadOnlyList<string>? news = ReadNews(config);
     private (DateTimeOffset At, string? Version)? release;
 
     private string Repository => config["SQUIRREL_REPO"] is { Length: > 0 } repo ? repo : "droosma/squirrel";
@@ -59,7 +77,7 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
             }
 
             logger.LogInformation("{Provider}:{UserId} asked for an update to {Version}.", caller.Provider, caller.UserId, view.Latest);
-            return new EndpointResult(202, view with { State = "running", From = view.Current, To = view.Latest, Message = null });
+            return new EndpointResult(202, Waiting(view));
         }
         finally
         {
@@ -74,15 +92,39 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
         var latest = Supported ? await LatestAsync() : null;
         var available = latest is not null && Parse(latest) is { } newest && Parse(current!) is { } running && newest > running;
         var notes = latest is null ? null : $"https://github.com/{Repository}/releases/tag/v{latest}";
-        var view = new UpdateView(current, latest, available, notes, "idle", null, null, null);
+        var view = new UpdateView(current, latest, available, notes, "idle", null, null, null) { News = Supported ? news : null };
         if (File.Exists(Path.Combine(RootRequest.Folder(config), Request)))
         {
-            return view with { State = "running", From = current, To = latest };
+            return Waiting(view);
         }
 
-        return ReadState() is { } state
-            ? view with { State = state.State, From = state.From, To = state.To, Message = state.Message }
-            : view;
+        return ReadState() is { } state ? WithState(view, state) : view;
+    }
+
+    /// <summary>An update that was asked for and has not written its first state.</summary>
+    private static UpdateView Waiting(UpdateView view) => view with
+    {
+        State = "running", From = view.Current, To = view.Latest, Message = null,
+        Step = null, StepAt = null, StartedAt = null, Progress = null, Size = null, Steps = null,
+    };
+
+    private static UpdateView WithState(UpdateView view, UpdateState state)
+    {
+        var known = !string.IsNullOrEmpty(state.Step);
+        var downloading = state is { State: "running", Step: "download", Bytes: >= 0, Size: > 0 };
+        return view with
+        {
+            State = state.State,
+            From = state.From,
+            To = state.To,
+            Message = state.Message,
+            Step = known ? state.Step : null,
+            StepAt = known ? state.StepAt : null,
+            StartedAt = state.StartedAt,
+            Progress = downloading ? Math.Min(1, (double)state.Bytes!.Value / state.Size!.Value) : null,
+            Size = downloading ? state.Size : null,
+            Steps = known ? state.Steps : null,
+        };
     }
 
     private async Task<string?> LatestAsync()
@@ -128,7 +170,39 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
         }
     }
 
-    private sealed record UpdateState(string State, string? From, string? To, string? Message, int Pid, long Start);
+    /// <summary>The first lines of the section of the installed version in the CHANGELOG.md of the release folder.</summary>
+    private static List<string>? ReadNews(IConfiguration config)
+    {
+        if (ReadCurrentVersion(config) is not { } version)
+        {
+            return null;
+        }
+
+        var file = Path.Combine(Path.GetDirectoryName(VersionFile(config))!, "CHANGELOG.md");
+        try
+        {
+            var lines = File.ReadLines(file)
+                .SkipWhile(line => !line.StartsWith($"## [{version}]", StringComparison.Ordinal))
+                .Skip(1)
+                .TakeWhile(line => !line.StartsWith("## ", StringComparison.Ordinal))
+                .Select(line => line.Trim())
+                .Where(line => line.Length > 0 && line[0] != '#')
+                .Select(line => Markup().Replace(line, "$1").Trim())
+                .Where(line => line.Length > 0)
+                .Select(line => line.Length > 200 ? $"{line[..199].TrimEnd()}\u2026" : line)
+                .Take(3)
+                .ToList();
+            return lines.Count > 0 ? lines : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record UpdateState(
+        string State, string? From, string? To, string? Message, int Pid, long Start,
+        string? StartedAt = null, string? Step = null, string? StepAt = null, List<UpdateStep>? Steps = null, long? Bytes = null, long? Size = null);
 
     private UpdateState? ReadState()
     {
@@ -144,9 +218,12 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
         };
     }
 
+    private static string VersionFile(IConfiguration config) =>
+        config["Update:VersionFile"] is { Length: > 0 } path ? path : Path.Combine(AppContext.BaseDirectory, "..", "VERSION");
+
     private static string? ReadCurrentVersion(IConfiguration config)
     {
-        var file = config["Update:VersionFile"] is { Length: > 0 } path ? path : Path.Combine(AppContext.BaseDirectory, "..", "VERSION");
+        var file = VersionFile(config);
         try
         {
             return File.ReadAllText(file).Trim() is { Length: > 0 } version ? version : null;
@@ -162,6 +239,10 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
 
     [GeneratedRegex(@"\A[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}\z")]
     private static partial Regex VersionPattern();
+
+    /// <summary>A list mark at the start, an issue number in brackets, the address of a link, bold and code marks.</summary>
+    [GeneratedRegex(@"^[-*+]\s+|\s*\(#\d+\)|\*\*|`|\[([^\]]*)\]\([^)]*\)")]
+    private static partial Regex Markup();
 
     private static Version? Parse(string version) => VersionPattern().IsMatch(version) ? Version.Parse(version) : null;
 

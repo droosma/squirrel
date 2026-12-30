@@ -1,0 +1,1 @@
+- During an update from the app, Settings shows each step, how far the download is, and what is new when it is done. A failed update says at which step it stopped and which version runs. This works from the update after this one. (#1171)

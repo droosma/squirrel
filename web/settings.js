@@ -19,6 +19,7 @@ import {
   followUpdate, readUpdate, startUpdate, versionView, followProxy, restartWait, updateOutcome, NO_ANSWER,
   addressState, claudeState, exportState as exportRow, mediaState, obsidianState, peopleState, signInState, versionState,
 } from './lib/settings.js';
+import { createStepList, failureSentences, progressLine, stepName, STILL_MS, whileAway } from './lib/update-steps.js';
 import {
   canWrite, connectOneDrive, disconnectOneDrive, GUIDE_URL, needsSignIn, notesText, pollDelay, pollSignIn, readOneDrive,
   spelled, troubleAdvice, writeNotes, endText, followRun, heardText, leftText, SQUIRREL_NOTES,
@@ -539,26 +540,74 @@ async function loadVersion() {
   if (status !== 200 || !body?.state) return showVersion(versionView({ state: 'idle' }), undefined, { text: 'Could not check' });
   if (!body.current) return showRow('version', false); // not installed from a release: nothing to say
   showUpdate(body);
-  if (body.state === 'running') watchUpdate(body.to);
+  if (body.state === 'running') watchUpdate(body.to, body);
 }
 
 function updateLost({ status, body }) {
   const run = `On the server, run: ${STATUS_COMMAND}.`;
   if (status === 0) return { text: `${NO_ANSWER} ${run}` };
+  if (body.step) return { title: 'Squirrel was not updated', text: `${failureSentences(body)} ${run}`, retry: false };
   const { text, reason } = versionView(body);
   // The state stays 'failed' until a new update starts, so another wait would not help.
   return { title: 'Squirrel was not updated', text: [text, reason, run].filter(Boolean).join(' '), retry: false };
 }
 
-async function watchUpdate(version) {
+/** The pop-up of a done update that told its steps: the first lines of what is new, then the new page. */
+function updateDone({ to, current, latest, news, notesUrl }) {
+  const installed = to ?? current;
+  return {
+    title: `Squirrel ${installed} is here`,
+    lines: installed === current ? news ?? [] : [],
+    link: notesUrl ? { href: notesUrl, label: 'All news' } : null,
+    label: 'Go on',
+  };
+}
+
+async function watchUpdate(version, first) {
   const run = ++updateRun;
-  const { status, body } = await whileRestarting(followUpdate, {
+  const reopen = $('version-progress');
+  let list = null;
+  let view = null;
+  let changed = { to: '', at: 0 };
+  const follow = (controls) => {
+    const draw = (body) => {
+      // No answer: the list stays, and after the database that is the restart.
+      if (body?.step) view = body;
+      if (!view) return;
+      const now = body ? view : whileAway(view);
+      list ??= createStepList();
+      list.show(now);
+      const mark = `${now.step} ${now.stepAt} ${now.progress}`;
+      if (body && mark !== changed.to) changed = { to: mark, at: Date.now() };
+      list.still(now.state === 'running' && Date.now() - changed.at >= STILL_MS);
+      reopen.textContent = progressLine(now);
+      controls.board(list.node, {
+        title: now.to ? `Updating Squirrel to ${now.to}` : 'Updating Squirrel',
+        line: stepName(now.step),
+        onHide: () => {
+          $('version').open = true;
+          reopen.hidden = false;
+          reopen.focus();
+        },
+      });
+    };
+    reopen.onclick = () => {
+      reopen.hidden = true;
+      controls.show();
+    };
+    if (!view && first) draw(first);
+    return followUpdate({ first, seen: draw });
+  };
+  const { status, body } = await whileRestarting(follow, {
     title: 'Updating Squirrel',
     note: version ? `Version ${version}. ${WAITING_NOTE}` : WAITING_NOTE,
-    outcome: updateOutcome,
+    outcome: (result) => (result.body?.state === 'done' && result.body.step ? updateDone(result.body) : updateOutcome(result)),
     lost: updateLost,
   });
   if (run !== updateRun) return;
+  reopen.hidden = true;
+  // "Go on" was pressed: the new page loads.
+  if (body?.state === 'done' && body.step) return location.reload();
   if (status === 401) {
     showRow('version', false);
     return showAuthProblem($('banner'));

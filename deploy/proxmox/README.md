@@ -380,6 +380,8 @@ A second update at the same time stops with a message. A closed terminal stops t
 
 An admin can also start the update from the app: **Settings**, **Version**, **Update now** (`POST /api/update`, D878). The web host leaves the request `update`, and root runs `update` with no argument in the unit `squirrel-app-update`, so it goes on when the web host restarts. Log: `journalctl -u squirrel-app-update` and `update.log`. Each update writes its state (running, done or failed) to `/var/lib/squirrel/update-state.json`, which the web host reads.
 
+That file (D878) is one JSON object, written whole with a rename: `state`, `from`, `to`, `time`, `message`, `pid`, `start` and, since capture contract v40, `startedAt`, `step`, `stepAt`, `steps` (each step with its time `at`) and, during the download, `bytes` and `size`. The download writes `bytes` at most once a second. An update script of an earlier release writes no step, and that file stays valid. The steps are in [docs/capture-contract.md](../../docs/capture-contract.md), "The update shape".
+
 The host script (`squirrel-lxc.sh`) only installs. It changes no container that exists. `--update <ctid>` changes nothing, prints how to update and exits 1.
 
 ### The first time on an earlier release

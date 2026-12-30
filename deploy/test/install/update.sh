@@ -273,6 +273,16 @@ old_release() { lxc "squirrel-rollback" >/dev/null && current_is "$V1"; }
 V4_NAME="$(basename "$(tarball "$V4")")"
 DL4=$RELEASES/download/v$V4
 no_bundle() { lxc "rm -f $DL4/$V4_NAME.sigstore.json"; }
+state_file=/var/lib/squirrel/update-state.json
+ALL_STEPS='["download","verify","quiet","backup","install","database","restart","check"]'
+# state_step <state> <step> <all steps>: the state file has that end and each step once, in order, with its time.
+state_step() {
+    lxc "cat $state_file" | jq -e --arg state "$1" --arg step "$2" --argjson all "$3" \
+        '.state == $state and .step == $step and [.steps[].step] == $all and .stepAt == .steps[-1].at
+         and ([.startedAt, .steps[].at, .time] | . == sort and all(. != null))' >/dev/null || { lxc "cat $state_file"; return 1; }
+}
+# step_times: the steps of the last update and their seconds.
+step_times() { lxc "cat $state_file" | jq -r '[.steps[], {at: .time}] as $s | range($s | length - 1) | "    \($s[.].step): \(($s[. + 1].at | fromdate) - ($s[.].at | fromdate)) s"'; }
 
 check "/usr/bin/update is the update command" lxc "[ \"\$(readlink -f /usr/bin/update)\" = /usr/local/lib/squirrel/squirrel.sh ]"
 already_current() {
@@ -290,6 +300,7 @@ old_release || fail "back to $V1 before the update cases"
 lxc "cp $DL4/$V4_NAME.sha256 /root/sha.v4 && printf '%064d  $V4_NAME\n' 0 > $DL4/$V4_NAME.sha256"
 check "update: wrong checksum: exit 1, no backup, no restart" refused "checksum mismatch" update
 lxc "cp /root/sha.v4 $DL4/$V4_NAME.sha256"
+check "update: wrong checksum: it failed at its step" state_step failed verify '["download","verify"]'
 check "update: missing .sigstore.json: exit 1, no backup, no restart" refused "sigstore.json is missing" update
 lxc "cp /root/other-artifact.sigstore.json $DL4/$V4_NAME.sigstore.json"
 check "update: wrong .sigstore.json: exit 1, no backup, no restart" refused "has no valid build provenance" update
@@ -315,6 +326,7 @@ check "update: the message names the running job" names_job
 job_done
 lxc "printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/pg_dump && chmod 0755 /usr/local/bin/pg_dump"
 check "update: the backup fails: exit 1, nothing changed" refused "the backup failed: nothing changed" update --skip-provenance
+check "update: the backup fails: it failed at its step" state_step failed backup '["download","verify","quiet","backup"]'
 # A job that starts while the backup runs.
 docker exec -i "$LXC" sh -c 'cat > /usr/local/bin/pg_dump' <<'STUB'
 #!/bin/sh
@@ -421,6 +433,8 @@ check "update: a newer release, no argument: exit 0" [ "$owner_rc" = 0 ]
 check "update: prints the old and the new release" grep -qx "release: $V1 -> $V4" <<< "$owner_output"
 check "update: $V4 runs" current_is "$V4"
 check "update: /health is 200" healthy
+check "update from the terminal: the state has each step once, in order" state_step "done" check "$ALL_STEPS"
+echo "--- the steps of this update"; step_times
 check "update: the item is kept" [ "$(pg_sql "SELECT count(*) FROM captures WHERE id = 'kept-876'" squirrel)" = 1 ]
 check "update: a new backup exists" [ "$(ct_backup)" != "$backup_before" ]
 check "update: prints the backup file" grep -qx "backup:  /var/backups/squirrel/$(ct_backup)" <<< "$owner_output"
@@ -440,11 +454,11 @@ not_healthy() { local out; if out="$(in_ct update --skip-provenance)"; then echo
 check "update: the newest release is not healthy: exit 1" not_healthy
 check "update: the old release runs" current_is "$V4"
 check "update: /health is 200 after the way back" healthy
+check "update: a failed health check gives back and then failed" state_step failed back '["download","verify","quiet","backup","install","database","restart","check","back"]'
 serve_latest "v$V4"
 
 echo "== update from the app (#878): the web host leaves the file 'update'"
 requests=/var/lib/squirrel/requests
-state_file=/var/lib/squirrel/update-state.json
 as_web() { lxc "su -s /bin/sh squirrel -c '$1'"; }
 # state_has <jq filter>: waits until the state file matches.
 state_has() { lxc "for i in \$(seq 1200); do jq -e '$1' $state_file >/dev/null 2>&1 && exit 0; sleep 0.2; done; cat $state_file; journalctl -u squirrel-app-update --no-pager | tail -n 20; exit 1"; }
@@ -490,6 +504,8 @@ check "app update: $V4 runs" current_is "$V4"
 check "app update: the web host was restarted while it ran" [ "$(web_started)" != "$web_before" ]
 check "app update: /health is 200" healthy
 check "app update: the web user can read the state file and not change it" as_web "cat $state_file >/dev/null && ! (echo x >> $state_file) 2>/dev/null && ! rm -f $state_file 2>/dev/null"
+check "app update: the state has each step once, in order" state_step "done" check "$ALL_STEPS"
+echo "--- the steps of the update from the app"; step_times
 check "app update: no secret in the state file" lxc "! grep -qE 'test-claude-token|test-client-secret|Password=' $state_file"
 echo "--- state after a good update"; lxc "cat $state_file"
 
@@ -514,6 +530,48 @@ as_web "touch $requests/update"
 check "app update: a unit that cannot start ends as failed" state_has '.state == "failed" and (.message | contains("could not start"))'
 lxc "rm /usr/local/sbin/systemd-run /usr/local/sbin/cosign; systemctl unset-environment SQUIRREL_GITHUB_URL SQUIRREL_QUIET_WAIT; systemctl reset-failed"
 serve_latest "v$V4"
+no_bundle
+
+echo "== The download shows how far it is (#1171)"
+# A curl of its own for the tarball only: half the file, then it waits, so the state in between can be read.
+docker exec -i "$LXC" sh -c 'cat > /usr/local/sbin/curl && chmod 0755 /usr/local/sbin/curl' <<'STUB'
+#!/bin/sh
+case "$*" in *-L\ -o\ *.tar.gz\ http*) ;; *) exec /usr/bin/curl "$@" ;; esac
+prev=""
+for arg in "$@"; do
+    case "$prev" in -D) headers="$arg" ;; -o) out="$arg" ;; esac
+    prev="$arg"
+done
+printf 'HTTP/1.1 200 OK\r\ncontent-length: 4000\r\n' > "$headers"
+head -c 1000 /dev/zero > "$out"
+while [ ! -e /tmp/finish-download ]; do sleep 0.2; done
+exec /usr/bin/curl "$@"
+STUB
+old_release || fail "back to $V1 before the slow download"
+# The fake cosign below accepts any bundle.
+lxc "echo '{}' > $DL4/$V4_NAME.sigstore.json"
+lxc "printf '#!/bin/sh\nexit 0\n' > /usr/local/sbin/cosign && chmod 0755 /usr/local/sbin/cosign; rm -f /tmp/finish-download"
+start_update "" ""
+check "update: during the download the state has its bytes and size" state_has '.state == "running" and .step == "download" and .bytes == 1000 and .size == 4000'
+lxc "touch /tmp/finish-download"
+update_ends || fail "the slow update ends"
+check "update: the slow download ends well" [ "$(update_rc)" = 0 ]
+check "update: after the download no bytes are left in the state" state_has '.state == "done" and .bytes == null and .size == null'
+lxc "rm /usr/local/sbin/curl /tmp/finish-download"
+
+echo "== The update from the previous release, whose script writes no steps (#1171)"
+old_release || fail "back to $V1 before the update by the old script"
+git cat-file -e 'v0.28.0^{commit}' 2>/dev/null || git fetch -q --depth=1 origin tag v0.28.0
+previous_script="$(mktemp)"; git show v0.28.0:deploy/proxmox/install/squirrel.sh > "$previous_script"
+docker cp "$previous_script" "$LXC:/usr/local/lib/squirrel/squirrel.sh"
+rm -f "$previous_script"
+lxc "chmod 0755 /usr/local/lib/squirrel/squirrel.sh; rm -f $state_file"
+# That script asks the API of GitHub, which this fake refuses: it updates from the files.
+check "the script of v0.28.0 updates to this release" in_ct update --from "$DL4/$V4_NAME"
+check "after it $V4 runs" current_is "$V4"
+check "its state has no steps and ends as done" state_has '.state == "done" and .step == null and (has("steps") | not)'
+check "the new script is installed" lxc "grep -q '^step() {' /usr/local/lib/squirrel/squirrel.sh"
+lxc "rm /usr/local/sbin/cosign"
 no_bundle
 
 echo "== squirrel-install.sh with --version (the path of a first installation) while the API refuses"

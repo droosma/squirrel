@@ -679,3 +679,22 @@ a.chip { display: inline-flex; align-items: center; min-height: 0; padding: 0.1r
 .restart-art img { display: block; margin: 0 auto; max-width: 100%; height: auto; }
 .restart-dialog .actions { justify-content: center; }
 .restart-dialog .actions[hidden] { display: none; }
+
+/* The steps of an update (#1171). */
+.restart-dialog.with-board .restart-art img { width: 112px; }
+.update-steps { margin: 0.75rem 0; padding: 0; list-style: none; text-align: left; }
+.update-steps li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; gap: 0 0.5rem; align-items: center; padding: 0.2rem 0; overflow-wrap: anywhere; }
+.update-steps li[data-status="todo"] { color: var(--muted); }
+.update-steps li[data-status="now"] { font-weight: 600; }
+.update-steps li[data-status="failed"] { color: var(--bad); font-weight: 600; }
+.update-steps progress { grid-column: 2 / -1; width: 100%; accent-color: var(--accent); }
+.update-time { color: var(--muted); font-size: 0.875rem; }
+.update-mark { width: 1rem; height: 1rem; text-align: center; line-height: 1rem; }
+li[data-status="done"] .update-mark::before { content: "\2713"; color: var(--ok); font-weight: 700; }
+li[data-status="failed"] .update-mark::before { content: "\2715"; }
+li[data-status="todo"] .update-mark::before { content: "\00b7"; }
+li[data-status="now"] .update-mark { box-sizing: border-box; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: update-turn 1s linear infinite; }
+@keyframes update-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { li[data-status="now"] .update-mark { border-top-color: var(--accent); animation: none; } }
+.restart-end { overflow-wrap: anywhere; }
+.restart-end a { display: inline-flex; align-items: center; min-height: 44px; }
