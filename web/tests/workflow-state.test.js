@@ -55,9 +55,10 @@ test('an answer that cannot be read fails', () => {
   }
 });
 
-test('the changes job of CI runs the check and may read the workflows', () => {
+test('a job of CI that no job needs runs the check and may read the workflows', () => {
   const ci = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  const job = /^  changes:\n([\s\S]*?)^  changelog:/m.exec(ci)[1];
+  const job = /^  workflows:\n([\s\S]*?)^  changelog:/m.exec(ci)[1];
   assert.match(job, /actions: read/);
   assert.match(job, /GH_TOKEN: \$\{\{ github\.token \}\}\n\s+run: node tools\/workflow-state\.mjs/);
+  assert.doesNotMatch(ci, /needs:.*\bworkflows\b/);
 });
