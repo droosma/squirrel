@@ -623,29 +623,38 @@ The depth cap and `Fetch:MaxBytes` bound how long an abandoned thread runs.
 
 The step `extract` (handler `Readability`) stores, next to `text`, the artifact `reading` for an item with `sourceType` `web`: the article as a list of blocks, without what does not belong to it. No step reads it. `text`, the summary and the learnings do not use it. It makes no call to Claude.
 
+**When it is not sure, a block stays.** Some noise in the reading version is acceptable. A lost sentence of the article is not.
+
 ```json
 { "version": 1, "title": "...", "language": "en", "words": 812,
   "blocks": [ { "kind": "heading", "level": 2, "text": "..." }, { "kind": "paragraph", "text": "..." } ] }
 ```
 
 - A line break in a heading is a space: the heading is one block.
-- `kind` is `heading`, `paragraph`, `item`, `quote`, `code`, `table` or `caption`. Only a heading has `level`. A `code` block keeps its lines. A `table` block has one line per row, with ` | ` between the cells.
+- `kind` is `heading`, `paragraph`, `item`, `quote`, `code`, `table` or `caption`. Only a heading has `level`. A `code` block keeps its lines, also when the page ends them with `br`. A `table` block has one line per row, with ` | ` between the cells.
 - `title` is the extracted title. `language` is the `lang` of the page, else null.
 - `words` counts the words of the `heading`, `paragraph`, `item` and `quote` blocks: what a reader reads.
 - `rough` is there, and `true`, only for a rough version (see below).
 
-The blocks come from the HTML that Readability leaves, not from its text. Readability removes copy buttons itself, so the labels of rule 2 are marked in a second parse of the page before Readability runs. That parse does not change `text`.
+The blocks come from the HTML that Readability leaves, not from its text. Readability removes forms and buttons itself, so the labels of `codeLabels` and the boxes that ask something (`promotions`) are marked in a second parse of the page before Readability runs. That parse does not change `text`.
 
-The step result has `reading`: `{ "words", "blocks" (count), "rough", "rules": { <name>: <count> } }`. The rules:
+The step result has `reading`: `{ "words", "blocks" (count), "rough", "removedSentences", "rules": { <name>: <count> } }`. `removedSentences` counts the sentences of the HTML of Readability that are not in the blocks. A sentence here ends as a sentence and has at least 5 words. The rules:
 
 | Rule name | What it does |
 |---|---|
 | `controls` | Removes `button`, `form`, `nav`, `aside`, `svg`, `script`, hidden elements (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`) and elements with the role of one of these. |
-| `codeLabels` | Removes a short text (at most 4 words, no end of a sentence) that is the head of a code block, or that stands in the same box as a copy button. The length and the end of a sentence are those of the whole block that holds the text, not of one part of its markup. A heading and a list item are not labels. |
-| `promotions` | Removes a block to subscribe, share, sign in, follow, accept cookies or read more, and a list of related articles: more than half of the words are links (links to a place in the same page do not count; a heading is exempt, and so is a block with a sentence that has words outside its links), or a block of at most 40 words has words of a small list in English and Dutch. Words in code do not count. Words that are also in an article (such as `log in to`, `sign up for`, `read more`, `share this`, `follow us`) count only when the block has a form or a button, or a link with these words. A short line that is only such words (such as `Share this`) also counts, and so does a block that starts with words such as `Share this article` or `Follow us on`. A list or other container goes as a whole only when its heading matches, not because one of its items does. |
-| `headerAndRepeats` | Removes the title and the lines with author, date and reading time (a line of its own, or with a word such as `read`) at the start, and a block of more than 4 words that is there twice. `code` and `table` blocks can repeat. |
+| `codeLabels` | Removes a short text (at most 4 words, no end of a sentence) that is the head of a code block, or that stands in the same box as a copy button. The length and the end of a sentence are those of the whole block that holds the text, not of one part of its markup. A heading, a list item and a code block are not labels. |
+| `promotions` | Removes a block to subscribe, share, sign in, follow, accept cookies or read more, and a list of related articles. "Promotions" below gives the only conditions. |
+| `headerAndRepeats` | Removes the title and the lines with author, date and reading time (a line of its own, or with a word such as `read`) at the start, and a block of more than 4 words that is there twice. A list item goes only when at most 2 words are left besides the date, author or reading time. `code` and `table` blocks can repeat. |
 | `setApart` | Counts the `code`, `table` and `caption` blocks, which are kept as their own kind. Inline code stays in its sentence. |
 | `footnoteMarks` | Removes a footnote mark such as `[1]` from a sentence, not from code. |
+
+**Promotions.** A block goes out only when one of these is true. Words alone never remove a block. The phrases are a small list in English and Dutch (such as `log in to`, `sign up for`, `read more`, `share this`, `we use cookies`, `lees ook`). Words in code do not count.
+
+- The block, or the box directly around it, had a form, an input or a button that is not a copy button, and the block has a phrase of the list. The block has at most 40 words. The box has at most 40 words and is not the page, `main` or `article`. A container goes as a whole only when its heading has a phrase, not because one of its items does. A list or a table does not go as a whole by this condition.
+- More than half of its words are in links (links to a place in the same page do not count), and it has two or more links, or it has one link, at most 12 words and starts with a phrase of the list (such as `Read next:`). A heading and a table are exempt, and so is a block with a sentence that has words outside its links.
+- Its complete text is a short line of at most 8 words such as `Subscribe` or `Share this article`. A heading and a list item are exempt.
+- It is a heading such as `Related articles` or `Read next`, and all blocks up to the next heading of the same or a higher level go out for their links. Then the heading goes too.
 
 **Rough version.** When all blocks together have less than half of the words of `text`, the rules took too much. Then the blocks are the lines of `text` as paragraphs, and `rough` is `true`.
 

@@ -66,25 +66,118 @@ public class ReadingRuleTests
 
     [Theory]
     [InlineData("<ul><li><a href=\"/a\">Another story about the garden</a></li><li><a href=\"/b\">A second one</a></li></ul>")]
-    [InlineData("<div><h3>Our newsletter</h3><p>One letter each month.</p></div>")]
+    [InlineData("<div><h3>Our newsletter</h3><p>One letter each month.</p><form><input></form></div>")]
     [InlineData("<p>Share this with a friend. <button>Go</button></p>")]
-    [InlineData("<p>Please sign in to continue reading.</p>")]
+    [InlineData("<p>Please sign in to continue reading. <button>Go</button></p>")]
     [InlineData("<p>Follow us on the network. <button>Go</button></p>")]
-    [InlineData("<p>We use cookies to count visits.</p>")]
-    [InlineData("<div>Read next</div>")]
+    [InlineData("<p>We use cookies to count visits. <button>Go</button></p>")]
     [InlineData("<div>Subscribe</div>")]
     [InlineData("<p>Share this article</p>")]
     [InlineData("<div>You may also like:</div>")]
     [InlineData("<p>Deel dit artikel</p>")]
-    [InlineData("<p>Meld je aan voor de brief.</p>")]
+    [InlineData("<p>Meld je aan voor de brief. <input></p>")]
     [InlineData("<p>Volg ons voor meer. <button>Go</button></p>")]
-    [InlineData("<p>Wij gebruiken cookies.</p>")]
+    [InlineData("<p>Wij gebruiken cookies. <span role=\"button\">Go</span></p>")]
+    [InlineData("<p>Lees ook: <a href=\"/compost\">zo maak je goede compost</a></p>")]
+    [InlineData("<p><a href=\"/next\">Read next: the beekeepers</a></p>")]
+    [InlineData("<h2>Read next</h2><ul><li><a href=\"/a\">Another story about the garden</a></li><li><a href=\"/b\">A second one</a></li></ul>")]
+    [InlineData("<h3>Related articles:</h3><p><a href=\"/a\">Read more about bees</a></p><ul><li><a href=\"/b\">A second one</a></li><li><a href=\"/c\">A third</a></li></ul>")]
     public void A_block_that_asks_something_or_lists_other_articles_is_out(string block)
     {
         var result = Build($"<p>{Filler}</p>{block}");
 
         Assert.Equal(["paragraph: " + Filler], Lines(result));
         Assert.Equal(1, result.Rules[ReadingVersion.Promotions]);
+    }
+
+    [Theory]
+    [InlineData("<p>Please sign in to continue reading.</p>")]
+    [InlineData("<p>We use cookies to count visits.</p>")]
+    [InlineData("<div><h3>Sign up for updates</h3><p>One letter each month.</p></div>")]
+    [InlineData("<div><h3>Our newsletter</h3><p>One letter each month.</p></div>")]
+    [InlineData("<p>Ik lees ook graag boeken over tuinen.</p>")]
+    [InlineData("<p>Ik lees ook graag boeken over <a href=\"/tuinen\">tuinen</a>.</p>")]
+    [InlineData("<p>I read next to nothing about it.</p>")]
+    [InlineData("<p>I read next to nothing about <a href=\"/it\">it</a>.</p>")]
+    [InlineData("<ul><li>Log in to continue the setup.</li></ul>")]
+    [InlineData("<ul><li>Log in to continue the <a href=\"/setup\">setup</a>.</li></ul>")]
+    [InlineData("<p>We use cookies to store the session token.</p>")]
+    [InlineData("<p>We use cookies to store the <a href=\"/token\">session token</a>.</p>")]
+    [InlineData("<p>The cache is off by default. <a href=\"/cache\">Read more</a></p>")]
+    [InlineData("<ul><li>Beans grow fast. <a href=\"/beans\">Read more about these beans here</a></li><li>Peas grow slow. <a href=\"/peas\">Read more about these peas here</a></li></ul>")]
+    [InlineData("<ul><li>Dibber <a href=\"/d\">Read more</a></li></ul>")]
+    [InlineData("<p><a href=\"/a\">The official installation guide</a></p>")]
+    [InlineData("<div><button>Like</button><p>Log in to the server.</p><p>The planner keeps every bed of the garden in one small file that you can read on the train and change in the shed without any account at all, and it warns you early when two plants compete twice.</p></div>")]
+    [InlineData("<p>Read next</p>")]
+    [InlineData("<h2>Read next</h2>")]
+    [InlineData("<h2>Read next</h2><p>The beans come after the peas in my beds.</p>")]
+    [InlineData("<h2>Read next</h2><ul><li><a href=\"/a\">Another story about the garden</a></li><li><a href=\"/b\">A second one</a></li></ul><p>The beans come after the peas in my beds.</p>")]
+    public void When_it_is_not_sure_a_block_stays(string html)
+    {
+        var result = Build($"<p>{Filler}</p>{html}");
+
+        var words = new HtmlParser().ParseDocument(html).QuerySelectorAll("p,li,h2,h3").Select(e => e.TextContent).Last(t => !t.Contains("story", StringComparison.Ordinal) && !t.Contains("second one", StringComparison.Ordinal));
+        Assert.Contains(result.Version.Blocks, b => b.Text == words);
+    }
+
+    [Theory]
+    [InlineData("div")]
+    [InlineData("article")]
+    [InlineData("main")]
+    public void A_button_in_a_large_box_or_in_the_article_says_nothing_about_a_sentence(string box)
+    {
+        var filler = box == "div" ? Filler + " " + Filler : "Short.";
+
+        var result = Build($"<{box}><button>Like</button><p>Log in to the server.</p><p>{filler}</p></{box}>");
+
+        Assert.Contains("paragraph: Log in to the server.", Lines(result));
+    }
+
+    [Fact]
+    public void A_short_code_block_before_another_is_not_its_label()
+    {
+        var document = new HtmlParser().ParseDocument($"<p>{Filler}</p><pre><code>npm start</code></pre><pre><code>Listening on 3000</code></pre>");
+
+        Assert.Equal(0, ReadingVersion.Mark(document));
+        Assert.Equal(["paragraph: " + Filler, "code: npm start", "code: Listening on 3000"], Lines(Build(document.Body!.InnerHtml)));
+    }
+
+    [Theory]
+    [InlineData("<div><pre><span>npm start</span><button>Copy</button></pre></div>")]
+    [InlineData("<pre><div><span>npm start</span><button>Copy</button></div></pre>")]
+    [InlineData("<div><pre class=\"copy\">copy it</pre></div>")]
+    public void Text_of_a_code_block_is_never_a_label(string html)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+
+        ReadingVersion.Mark(document);
+
+        Assert.All(document.QuerySelectorAll("[data-squirrel-label]"), mark => Assert.Equal("Copy", mark.TextContent));
+    }
+
+    [Fact]
+    public void A_code_block_with_br_keeps_its_lines()
+    {
+        var result = Build($"<p>{Filler}</p><pre><code><span>npm install<br></span><span>npm start<br></span></code></pre>");
+
+        Assert.Equal("code: npm install\nnpm start", Lines(result)[1]);
+    }
+
+    [Fact]
+    public void A_dated_line_of_a_list_stays_and_a_date_alone_goes()
+    {
+        var result = Build($"<ul><li>3 March 2026: the seeds arrive</li><li>4 March 2026</li></ul><p>{Filler}</p>");
+
+        Assert.Equal(["item: 3 March 2026: the seeds arrive", "paragraph: " + Filler], Lines(result));
+    }
+
+    [Fact]
+    public void The_sentences_that_a_rule_takes_out_are_counted()
+    {
+        var result = Build($"<p>{Filler}<sup><a href=\"#n\">1</a></sup></p><aside><p>This side remark is gone now.</p></aside><p>Follow us on every network. <button>Go</button></p>");
+
+        Assert.Equal(["This side remark is gone now.", "Follow us on every network."], result.RemovedSentences);
+        Assert.Equal(2, result.Summary()["removedSentences"]!.GetValue<int>());
     }
 
     [Fact]
@@ -241,6 +334,7 @@ public class ReadingRuleTests
     [InlineData("<p><a href=\"/next\">Read more</a></p>")]
     [InlineData("<p>Sign up for updates <button>Go</button></p>")]
     [InlineData("<div><h3>Sign up for updates</h3><form><input></form></div>")]
+    [InlineData("<div><p>Sign up for updates</p><form><input><button>Go</button></form></div>")]
     [InlineData("<div><a href=\"/login\">Log in to comment</a></div>")]
     public void Words_that_are_also_in_an_article_count_with_a_link_a_form_or_a_button(string html)
     {
