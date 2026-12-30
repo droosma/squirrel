@@ -516,13 +516,16 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         private WrittenVaultNote Found(WrittenVaultNote row, OneDriveItem file, byte[] content)
         {
             var stem = Stem(file.Name);
-            var named = stem == row.FileName || rows.Values.Any(r => r.Node != row.Node && VaultNames.Comparer.Equals(r.Name, stem))
+            var named = stem == row.FileName || IsTaken(row, stem)
                 ? row
                 : row with { Name = stem, FileName = null };
             return IsPendingPart(content, row.Sending!)
                 ? Confirmed(named, file, row.Sending!)
                 : named with { ItemId = file.Id, ETag = file.ETag, Searched = null };
         }
+
+        private bool IsTaken(WrittenVaultNote row, string name) =>
+            rows.Values.Any(r => r.Node != row.Node && VaultNames.Comparer.Equals(r.Name, name));
 
         private async Task<T?> AskAsync<T>(Func<Task<T?>> ask)
             where T : class
@@ -672,19 +675,20 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 return;
             }
 
+            var id = row.ItemId;
             for (var attempt = 0; attempt <= MaxRestarts; attempt++)
             {
-                if (await ReadFileAsync(row.ItemId) is not { } file)
+                if (await ReadFileAsync(id) is not { } file)
                 {
                     await WriteNoteAsync(note, hashes, row with { NotThere = true });
                     return;
                 }
 
                 var (item, bytes) = file;
-                var synced = row with { State = VaultNoteStates.Synced, Format = VaultWriter.FormatVersion, LookedSinceGone = false, FileName = null };
                 try
                 {
-                    item = await RenameAsync(row, item);
+                    (row, item) = await RenameAsync(row, item);
+                    var synced = row with { State = VaultNoteStates.Synced, Format = VaultWriter.FormatVersion, LookedSinceGone = false, FileName = null };
                     if (VaultNote.Merge(bytes, note.OwnPart) is not { } merged)
                     {
                         await ChangeAsync([], [row with
@@ -811,10 +815,10 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 {
                     if (start < 0)
                     {
-                        await RenameAsync(row, item);
+                        (row, _) = await RenameAsync(row, item);
                         await ChangeAsync([], [row with
                         {
-                            State = VaultNoteStates.Yours, Written = row.Sending ?? row.Written, Sending = null, Format = VaultWriter.FormatVersion, LookedSinceGone = true,
+                            State = VaultNoteStates.Yours, Written = row.Sending ?? row.Written, Sending = null, LookedSinceGone = true,
                             FileName = null,
                         }]);
                         return;
@@ -843,8 +847,8 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                     var part = Encoding.UTF8.GetString(bytes.AsSpan(0, start));
                     var marked = VaultNote.MarkGone(part, row.Node.Type);
                     var hashes = new VaultHashes(Hash(marked), row.Sending?.Content ?? row.Written?.Content ?? "");
-                    var gone = row with { State = VaultNoteStates.Gone, Format = VaultWriter.FormatVersion, LookedSinceGone = false, FileName = null };
-                    item = await RenameAsync(row, item);
+                    (row, item) = await RenameAsync(row, item);
+                    var gone = row with { State = VaultNoteStates.Gone, LookedSinceGone = false, FileName = null };
                     if (marked == part)
                     {
                         await ChangeAsync([], [Confirmed(gone, item, hashes)]);
@@ -874,16 +878,24 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         private Task LostAsync(WrittenVaultNote row) =>
             row.State == VaultNoteStates.Deleting ? ChangeAsync([row.Node], []) : ChangeAsync([], [Deleted(row)]);
 
-        private async Task<OneDriveItem> RenameAsync(WrittenVaultNote row, OneDriveItem file)
+        private async Task<(WrittenVaultNote Row, OneDriveItem Item)> RenameAsync(WrittenVaultNote row, OneDriveItem file)
         {
             var name = row.Name + Extension;
             if (row.FileName is null || file.Name == name)
             {
-                return file;
+                return (row, file);
+            }
+
+            var stem = Stem(file.Name);
+            if (stem != row.FileName)
+            {
+                var named = row with { Name = IsTaken(row, stem) ? row.Name : stem, FileName = null };
+                await ChangeAsync([], [named]);
+                return (named, file);
             }
 
             await CheckAsync();
-            return await job.Drive.RenameAsync(connection, file.Id, file.ETag, name, ct);
+            return (row, await job.Drive.RenameAsync(connection, file.Id, file.ETag, name, ct));
         }
 
         private async Task<(OneDriveItem Item, byte[] Content)?> ReadFileAsync(string id)
@@ -905,13 +917,13 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         private async Task SettleAsync(Plan plan)
         {
             var changed = rows.Values
-                .Where(r => !IsDue(plan, r.Node, r) && (!r.NotThere || plan.Notes.ContainsKey(r.Node))
-                    && (r.Format != VaultWriter.FormatVersion || (r.LookedSinceGone && plan.Notes.ContainsKey(r.Node))))
+                .Where(r => plan.Notes.ContainsKey(r.Node) && !IsDue(plan, r.Node, r)
+                    && (r.Format != VaultWriter.FormatVersion || r.LookedSinceGone))
                 .Select(r => r with
                 {
-                    Written = r.Format != VaultWriter.FormatVersion && r.Written is not null ? plan.Hashes.GetValueOrDefault(r.Node) ?? r.Written : r.Written,
+                    Written = r.Format != VaultWriter.FormatVersion && r.Written is not null ? plan.Hashes[r.Node] : r.Written,
                     Format = VaultWriter.FormatVersion,
-                    LookedSinceGone = r.LookedSinceGone && !plan.Notes.ContainsKey(r.Node),
+                    LookedSinceGone = false,
                 })
                 .ToList();
             if (changed.Count > 0)

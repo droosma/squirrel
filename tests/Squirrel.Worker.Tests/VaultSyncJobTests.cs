@@ -1807,6 +1807,162 @@ public class VaultSyncJobTests(ITestOutputHelper output)
         Assert.Equal((true, VaultNoteStates.Synced), (row.NotThere, row.State));
     }
 
+    private static async Task OldFormatAsync(World w, string id)
+    {
+        var row = await LinkRowAsync(w, id);
+        var old = row with { Format = 0, Written = row.Written! with { Content = "old" } };
+        Assert.True(await w.Vault.ChangeNotesAsync(Me, "tenant:1", (await w.Vault.GetConnectionAsync(Me, Ct))!.SavedAt, [], [old], Ct));
+    }
+
+    [Theory]
+    [InlineData(UserDoes.RemovesLine, false)]
+    [InlineData(UserDoes.RemovesLine, true)]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData(UserDoes.Deletes, false)]
+    public async Task A_note_keeps_its_format_version_while_its_node_is_gone_and_stays_deleted(UserDoes? does, bool releaseAfter)
+    {
+        var w = await OneNoteAsync();
+        if (does is { } act)
+        {
+            Do(w, act, "A link");
+        }
+        else
+        {
+            w.Write("A link");
+        }
+
+        await w.DeleteItemAsync("a");
+        if (releaseAfter)
+        {
+            await w.RunAsync();
+        }
+
+        await OldFormatAsync(w, "a");
+        await w.RunAsync();
+
+        Assert.Equal(0, (await LinkRowAsync(w, "a")).Format);
+        if (does != UserDoes.Deletes)
+        {
+            w.Cloud.Remove(w.File("A link")!.Id);
+        }
+
+        await w.ItemAsync("a", "A link");
+        await w.RunAsync();
+        await w.RunAsync();
+
+        Assert.Equal(["Squirrel"], w.Names());
+        var row = await LinkRowAsync(w, "a");
+        Assert.Equal((true, VaultWriter.FormatVersion), (row.NotThere, row.Format));
+        Dump($"A deleted note after a new format version: {does}, release after {releaseAfter}", w);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_note_of_a_gone_node_keeps_format_0_after_a_merge_and_stays_deleted(bool removesLine)
+    {
+        var w = new World();
+        await w.ItemAsync("b", "Their link", Other);
+        await w.SignInAsync(Other, 1, w.Cloud);
+        await w.RunAsync(Other);
+        if (removesLine)
+        {
+            RemoveLine(w, "Their link");
+        }
+        else
+        {
+            w.Write("Their link");
+        }
+
+        await w.Captures.DeleteAsync(new OwnerScope(Other, false), "b", Ct);
+        await w.RunAsync(Other);
+
+        await w.MergeAsync();
+        await w.RunAsync();
+
+        Assert.Equal(0, (await LinkRowAsync(w, "b")).Format);
+        w.Cloud.Remove(w.File("Their link")!.Id);
+        await w.ItemAsync("b", "Their link", note: "came back");
+        await w.RunAsync();
+        await w.RunAsync();
+
+        Assert.Null(w.File("Their link"));
+        Dump($"A deleted note after a merge: removes line {removesLine}", w);
+    }
+
+    public enum RenameAt { TheList, TheRead, TheRename }
+
+    [Theory]
+    [InlineData(RenameAt.TheList, VaultNoteStates.Synced)]
+    [InlineData(RenameAt.TheRead, VaultNoteStates.Synced)]
+    [InlineData(RenameAt.TheRename, VaultNoteStates.Synced)]
+    [InlineData(RenameAt.TheRead, VaultNoteStates.Yours)]
+    [InlineData(RenameAt.TheRename, VaultNoteStates.Yours)]
+    [InlineData(RenameAt.TheRead, VaultNoteStates.Gone)]
+    [InlineData(RenameAt.TheRename, VaultNoteStates.Gone)]
+    public async Task A_name_that_the_user_gives_during_a_run_wins_over_a_pending_rename(RenameAt at, string state)
+    {
+        var w = await SameNameAsync();
+        var id = w.File("Same")!.Id;
+        await w.MergeAsync();
+        if (state == VaultNoteStates.Yours)
+        {
+            RemoveLine(w, "Same");
+            await w.NoteAsync("b", "changed");
+        }
+        else if (state == VaultNoteStates.Gone)
+        {
+            await w.DeleteItemAsync("b");
+        }
+
+        var listed = false;
+        w.Cloud.Instead = call =>
+        {
+            var file = w.Cloud.Entries.Single(e => e.Id == id);
+            var path = Uri.UnescapeDataString(call.Address.AbsolutePath);
+            var now = at switch
+            {
+                RenameAt.TheList => path.EndsWith("/children", StringComparison.Ordinal),
+                RenameAt.TheRead => listed && call.Method == HttpMethod.Get && path.EndsWith($"/{id}", StringComparison.Ordinal),
+                _ => call.Method == HttpMethod.Patch && path.EndsWith($"/{id}", StringComparison.Ordinal),
+            };
+            listed |= path.EndsWith("/children", StringComparison.Ordinal);
+            if (now && file.Name == "Same.md")
+            {
+                Rename(w, "Same", "Mine");
+            }
+
+            return null;
+        };
+
+        await w.RunAsync();
+        w.Cloud.Instead = null;
+        await w.RunAsync();
+
+        Assert.Equal(id, w.File("Mine")!.Id);
+        Assert.Null(w.File("Same (2)"));
+        var row = await LinkRowAsync(w, "b");
+        Assert.Equal((state, "Mine", (string?)null), (row.State, row.Name, row.FileName));
+        Dump($"A rename of the user at {at}, {state}", w);
+    }
+
+    [Fact]
+    public async Task A_name_of_the_user_that_another_note_has_is_not_stored_and_the_pending_rename_goes()
+    {
+        var w = await SameNameAsync();
+        var id = w.File("Same")!.Id;
+        await w.MergeAsync();
+        Rename(w, "Same", "Squirrel");
+
+        await w.RunAsync();
+        await w.RunAsync();
+
+        Assert.Equal("Squirrel.md", w.Cloud.Entries.Single(e => e.Id == id).Name);
+        var row = await LinkRowAsync(w, "b");
+        Assert.Equal(("Same (2)", (string?)null), (row.Name, row.FileName));
+    }
+
     private void Dump(string title, World w)
     {
         output.WriteLine($"=== {title} ===");
