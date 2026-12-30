@@ -11,7 +11,7 @@ public sealed class InMemoryOverviewStore(InMemoryCaptureStore items, InMemoryKn
         var ends = edges.SelectMany(e => new[] { e.FromId, e.ToId }).ToHashSet(StringComparer.Ordinal);
         var groups = new OverviewGroups(
             edges.Select(e => (e.FromId, e.ToId)),
-            all.Where(i => ends.Contains(i.Id)).Select(i => new OverviewNode(i.Id, i.Client, i.Url, i.SourceType, i.DisplayTitle ?? i.Title, i.ArchivedAt is not null)),
+            all.Where(i => i.Client == CaptureClients.Found || ends.Contains(i.Id)).Select(i => new OverviewNode(i.Id, i.Client, i.Url, i.SourceType, i.DisplayTitle ?? i.Title, i.ArchivedAt is not null, i.CapturedAt)),
             all.Where(i => i.Client != CaptureClients.Found && i.ArchivedAt is null).Select(i => new SavedAddress(i.Id, i.Url)));
 
         var folding = OverviewGroups.Folds(query, via);

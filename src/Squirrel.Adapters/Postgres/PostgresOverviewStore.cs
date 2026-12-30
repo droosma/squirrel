@@ -14,8 +14,8 @@ public sealed class PostgresOverviewStore(IDbContextFactory<SquirrelDbContext> c
         var scoped = db.Captures.AsNoTracking().Where(PostgresCaptureStore.ScopeFilter(scope));
 
         var ends = edges.SelectMany(e => new[] { e.FromId, e.ToId }).Distinct().ToArray();
-        var nodes = ends.Length == 0 ? [] : await scoped.Where(c => ends.Contains(c.Id))
-            .Select(c => new OverviewNode(c.Id, c.Client, c.Url, c.SourceType, c.DisplayTitle ?? c.Title, c.ArchivedAt != null))
+        var nodes = await scoped.Where(c => c.Client == CaptureClients.Found || ends.Contains(c.Id))
+            .Select(c => new OverviewNode(c.Id, c.Client, c.Url, c.SourceType, c.DisplayTitle ?? c.Title, c.ArchivedAt != null, c.CapturedAt))
             .ToListAsync(cancellationToken);
         var saved = nodes.Any(n => n.Client == CaptureClients.Found)
             ? await scoped.Where(c => c.Client != CaptureClients.Found && c.ArchivedAt == null).Select(c => new SavedAddress(c.Id, c.Url)).ToListAsync(cancellationToken)

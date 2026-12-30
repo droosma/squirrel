@@ -51,7 +51,7 @@ The other parameters, the checks, the errors and the access rule are those of th
 | `newLearnings` | int | The learnings of the item with no earlier item (`isNew`) that are not ticked off. |
 | `queued` | boolean | The item is in the caller's reading queue and not done. |
 | `made` | object or null | The finds that stand with this post. `count` is their number. `kind` is `tool`, `book` or `article` when all are of that kind, else `mixed`; a find with no thing kind is a `tool` at `github`, an `article` at `web`, and `mixed` elsewhere. `names` holds at most 5 of them in the order of the post: the name of the thing, else the title, else the URL. |
-| `via` | object or null | `{ "id", "title" }` of the post that names this item: the oldest post that is not archived, else the oldest post. |
+| `via` | object or null | `{ "id", "title" }` of the post that names this item: the oldest post that is not archived, else the oldest post. The oldest post is the one with the first `capturedAt`. |
 
 `title`, `made.names` and `via.title` are model output or text of web pages: render them as text, never as HTML.
 
@@ -60,10 +60,10 @@ The other parameters, the checks, the errors and the access rule are those of th
 In a list with no `via`, no `q` and no filter (`status`, `sourceType`, `tag`, `untagged`, and `archived` absent or `false`):
 
 - A find that the worker made is not an entry when a post that names it is in the list. It is counted in `made` of one post only: the oldest of those posts that is not archived.
-- Such a post is one that the user saved, or a find with no post that is not archived. So a find of a find is an entry of its own, with `via`.
+- Such a post is one that the user saved, or a find with no post that is not archived and that the user did not also save. So a find of a find is an entry of its own, with `via`.
 - A find that the user saved is an entry, with `via`. It is in no `made`.
-- A find that the worker made and that the user also saved (the same repository, video or page), before or after, is one entry: the saved item, with `via`. The made item is in no `made`; search and `via` give it. A saved item that is archived does not count here.
-- The finds of an archived or deleted post are entries again, unless another post holds them.
+- A find that the worker made and that the user also saved (the same repository, video or page), before or after, is one entry: the saved item, with `via`. The made item is in no `made`; search and `via` give it. This is so also when its post is archived or deleted. A saved item that is archived does not count here.
+- The finds of an archived or deleted post are entries again, unless another post holds them or the user also saved them.
 
 With `q`, a filter or `via`, each match is an entry of its own, with its `via`, and `made` is `null`.
 

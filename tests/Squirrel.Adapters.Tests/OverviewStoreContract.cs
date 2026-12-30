@@ -84,7 +84,7 @@ public abstract class OverviewStoreContract
 
         var row = (await RowsAsync())[0];
         Assert.Equal("Title post", (await RowsAsync(via: "post"))[0].Via!.Title);
-        Assert.Equal(new OverviewNode("f1", CaptureClients.Found, "https://example.com/f1", "web", "Title f1", false), row.Made[0]);
+        Assert.Equal(new OverviewNode("f1", CaptureClients.Found, "https://example.com/f1", "web", "Title f1", false, "2026-12-01T00:03:00.000Z"), row.Made[0]);
     }
 
     [Fact]
@@ -137,6 +137,74 @@ public abstract class OverviewStoreContract
         await ItemAsync("mine", url: "https://example.com/found", archived: true);
 
         Assert.Equal("post[found]", await ListAsync());
+    }
+
+    [Fact]
+    public async Task A_find_of_two_posts_belongs_to_the_post_that_was_captured_first_also_when_it_was_read_last()
+    {
+        await StartAsync();
+        await ItemAsync("first");
+        await ItemAsync("second");
+        await FoundAsync("shared");
+        await MentionAsync("second", "shared");
+        await MentionAsync("first", "shared");
+
+        Assert.Equal("second first[shared]", await ListAsync());
+        Assert.Equal("shared<first", await ListAsync(via: "second"));
+    }
+
+    [Fact]
+    public async Task A_saved_copy_is_the_one_entry_when_the_post_is_archived()
+    {
+        await StartAsync();
+        await PostWithFindsAsync("post", "found");
+        await ItemAsync("mine", url: "https://example.com/found");
+        await stores.Items.UpdateAsync(new OwnerScope(OwnerA, false), "post", i => i with { ArchivedAt = i.UpdatedAt }, Ct);
+
+        Assert.Equal("mine<post", await ListAsync());
+        Assert.Equal("found<post", await ListAsync(via: "post"));
+    }
+
+    [Fact]
+    public async Task A_saved_copy_is_the_one_entry_when_the_post_is_deleted()
+    {
+        await StartAsync();
+        await PostWithFindsAsync("post", "found");
+        await ItemAsync("mine", url: "https://example.com/found");
+        Assert.True(await stores.Items.DeleteAsync(new OwnerScope(OwnerA, false), "post", Ct));
+
+        Assert.Equal("mine", await ListAsync());
+        Assert.Equal("mine found", await ListAsync(Query() with { Terms = ["found"], Archived = ArchivedFilter.All, SourceTypes = ["web"] }));
+    }
+
+    [Fact]
+    public async Task A_saved_copy_of_a_find_of_a_find_is_the_one_entry()
+    {
+        await StartAsync();
+        await PostWithFindsAsync("post", "video");
+        await FoundAsync("tool");
+        await MentionAsync("video", "tool");
+        await ItemAsync("mine", url: "https://example.com/tool");
+
+        Assert.Equal("mine<video post[video]", await ListAsync());
+        Assert.Equal("tool<video", await ListAsync(via: "video"));
+
+        Assert.True(await stores.Items.DeleteAsync(new OwnerScope(OwnerA, false), "post", Ct));
+
+        Assert.Equal("mine<video video", await ListAsync());
+    }
+
+    [Fact]
+    public async Task The_finds_of_a_find_with_a_saved_copy_are_not_lost()
+    {
+        await StartAsync();
+        await PostWithFindsAsync("post", "video");
+        await FoundAsync("tool");
+        await MentionAsync("video", "tool");
+        await ItemAsync("mine", url: "https://example.com/video");
+        await stores.Items.UpdateAsync(new OwnerScope(OwnerA, false), "post", i => i with { ArchivedAt = i.UpdatedAt }, Ct);
+
+        Assert.Equal("mine<post tool<video", await ListAsync());
     }
 
     [Fact]
