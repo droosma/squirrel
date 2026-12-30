@@ -220,6 +220,18 @@ public class FoundItemsTests
     }
 
     [Theory]
+    [InlineData("article", 0)]
+    [InlineData("tool", 1)]
+    public async Task The_old_articles_result_gives_no_item_after_a_run_that_knew_the_kind(string kind, int count)
+    {
+        var reel = await SaveAsync("reel", Reel);
+        await ArticlesAsync("reel", ("confirmed", Article));
+        await StoreStepAsync("reel", PipelineSteps.Things, new JsonObject { ["things"] = new JsonArray(), ["kinds"] = new JsonArray(kind) });
+
+        Assert.Equal(count, (await RunAsync(reel)).Count);
+    }
+
+    [Theory]
     [InlineData("http://www.claude.dev/blog/practices")]
     [InlineData("https://claude.dev/blog/practices/?utm_medium=social#part")]
     public async Task An_article_the_owner_saved_before_is_linked_and_not_made_again(string saved)

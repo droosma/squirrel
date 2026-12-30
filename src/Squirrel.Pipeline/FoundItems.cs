@@ -318,7 +318,7 @@ public sealed class FoundItems(
     private static string? TitleOf(StoredThing thing) => CaptureValidator.Truncate(thing.Title ?? thing.Name, CaptureValidator.MaxTitleLength);
 
     /// <summary>The things of the post that get an item ("Items of things"), in the order of the post.</summary>
-    private async Task<List<Wanted>> ThingsAsync(string itemId, CancellationToken cancellationToken)
+    private async Task<(List<Wanted> Wanted, bool ReplacesArticles)> ThingsAsync(string itemId, CancellationToken cancellationToken)
     {
         var things = await steps.LatestStepsAsync([itemId], PipelineSteps.Things, cancellationToken);
         var repos = await steps.LatestStepsAsync([itemId], PipelineSteps.Repos, cancellationToken);
@@ -337,7 +337,7 @@ public sealed class FoundItems(
             }
         }
 
-        return wanted;
+        return (wanted, StoredThing.ReplacesArticles(things.GetValueOrDefault(itemId)));
     }
 
     /// <summary>What gets an item, each address once: the things, then confirmed links and the URLs of the text, then the confirmed articles of an earlier release.</summary>
@@ -345,7 +345,7 @@ public sealed class FoundItems(
     {
         var item = context.Item;
         var found = new List<string>();
-        var things = await ThingsAsync(item.Id, cancellationToken);
+        var (things, replacesArticles) = await ThingsAsync(item.Id, cancellationToken);
 
         if (item.SourceType == SourceTypes.Instagram)
         {
@@ -361,7 +361,7 @@ public sealed class FoundItems(
         }
 
         var articles = await steps.LatestStepsAsync([item.Id], PipelineSteps.Articles, cancellationToken);
-        var pages = articles.TryGetValue(item.Id, out var article) && article.Status == StepStatus.Done
+        var pages = !replacesArticles && articles.TryGetValue(item.Id, out var article) && article.Status == StepStatus.Done
             ? AutomaticTags.Entries(article.Result, "articles")
                 .Where(a => AutomaticTags.Text(a, "status") == ToolStatus.Confirmed)
                 .Select(a => AddressOf(AutomaticTags.Text(a, "url")))

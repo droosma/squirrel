@@ -52,6 +52,14 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
     public static string Key(string text) =>
         new string(text.ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c is '+' or '#').ToArray()) is { Length: > 0 } key ? key : text;
 
+    public const string ArticleKind = "article";
+
+    /// <summary>True when the run of this <c>things</c> result knew the kind <c>article</c>: the <c>articles</c> result of an earlier release is then no source.</summary>
+    public static bool ReplacesArticles(CaptureStep? things) =>
+        things is { Status: StepStatus.Done, Result: { ValueKind: JsonValueKind.Object } root }
+        && root.TryGetProperty("kinds", out var kinds) && kinds.ValueKind == JsonValueKind.Array
+        && kinds.EnumerateArray().Any(k => k.ValueKind == JsonValueKind.String && k.GetString() == ArticleKind);
+
     public bool Is(string kind, string name, string? maker) =>
         Kind == kind && Key(Name) == Key(name) && (Maker is null || maker is null || Key(Maker) == Key(maker));
 

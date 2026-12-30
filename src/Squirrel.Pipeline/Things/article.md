@@ -7,6 +7,7 @@ max: 2
 finder: articles
 makesItem: confirmed
 nameTag: false
+freeName: true
 ---
 An article, blog post or paper that the post presents as its subject or its source. One that is only mentioned in passing is not one.
 `name` is what the article is about, one line. `maker` is who published it.

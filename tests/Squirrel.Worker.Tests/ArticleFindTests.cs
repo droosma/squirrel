@@ -253,6 +253,20 @@ public class ArticleFindTests
         Assert.Equal(["1", "2", "3", "4", "5"], claude.Calls[0].Input.GetProperty("articles")[0].GetProperty("Facts").EnumerateArray().Select(f => f.GetString()));
     }
 
+    [Fact]
+    public async Task At_most_3_written_hosts_and_4_names_that_differ_without_case_are_used()
+    {
+        written = "See one.dev, two.dev, three.dev and four.dev.";
+        web.Place(HackerNews);
+
+        var outcome = await RunAsync(new Claude(), new ArticleClue("Setups", "", [], [], [], ["one.dev", "two.dev", "three.dev", "four.dev"],
+            ["Alpha", "ALPHA", "Beta", "Gamma", "Delta", "Epsilon"]));
+
+        var hosts = Assert.Single(Results(outcome)).Hosts;
+        Assert.Equal(["one.dev", "two.dev", "three.dev"], hosts.Where(h => h is "one.dev" or "two.dev" or "three.dev" or "four.dev"));
+        Assert.Equal(["alpha.dev", "beta.dev", "delta.dev", "gamma.dev"], hosts.Where(h => h is not ("one.dev" or "two.dev" or "three.dev" or "four.dev")).Order(StringComparer.Ordinal));
+    }
+
     private static List<Found> Results(StepOutcome outcome) => outcome.Result!["articles"].Deserialize<List<Found>>(SquirrelJson.Options)!;
 
     private static int Calls(StepOutcome outcome) => (int)outcome.Result!["calls"]!;

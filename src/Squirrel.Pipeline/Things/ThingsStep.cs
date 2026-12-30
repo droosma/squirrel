@@ -123,7 +123,8 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             things = await FindAndChooseAsync(context, things, blocks, earlier, run, cancellationToken);
             if (run.Readers.Count > 0 && earlier is not null)
             {
-                things = Limit([.. things, .. earlier.Where(e => !things.Any(t => IsSame(t, e)))]);
+                var same = SameThings(things, earlier, Enumerable.Range(0, things.Count).Where(i => things[i].Status == ToolStatus.None));
+                things = Limit([.. things, .. earlier.Where(e => !things.Any(t => IsSame(t, e)) && !same.Values.Any(s => ReferenceEquals(s, e)))]);
             }
 
             // Held over the writes: a merge of users can have moved the item, and the writes are for the owner that it has now.
@@ -143,11 +144,12 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         }
     }
 
-    private static StepOutcome Outcome(IReadOnlyList<PostThing> things, Run run)
+    private StepOutcome Outcome(IReadOnlyList<PostThing> things, Run run)
     {
         var result = new JsonObject
         {
             ["things"] = JsonSerializer.SerializeToNode(things, SquirrelJson.Options),
+            ["kinds"] = new JsonArray([.. kinds.Select(k => (JsonNode)k.Name)]),
             ["readers"] = run.Readers.DeepClone(),
             ["calls"] = run.Calls,
         };
@@ -463,13 +465,14 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         var post = string.Join("\n\n", blocks.Where(b => b.Source == PostSources.Caption).Select(b => b.Text));
         var choices = offered.Count > 0 ? await ChooseAsync(context, post, things, offered, earlier, run, ct) : [];
 
+        var failed = new List<int>();
         for (var i = 0; i < things.Count; i++)
         {
             var thing = things[i];
             var answer = answers[i];
             if (answer is { Failed: true } || (offered.ContainsKey(i) && choices is null))
             {
-                things[i] = Kept(thing, earlier);
+                failed.Add(i);
             }
             else if (answer is { Status: ToolStatus.Confirmed or ToolStatus.Guess })
             {
@@ -486,6 +489,12 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             }
 
             things[i] = things[i] with { Trace = answer?.Trace };
+        }
+
+        var same = SameThings(things, earlier ?? [], failed);
+        foreach (var i in failed)
+        {
+            things[i] = Kept(things[i], same.GetValueOrDefault(i));
         }
 
         return things;
@@ -512,8 +521,45 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         };
     }
 
-    private static PostThing Kept(PostThing thing, IReadOnlyList<PostThing>? earlier) =>
-        earlier?.FirstOrDefault(e => e.Status is ToolStatus.Confirmed or ToolStatus.Guess && IsSame(e, thing)) is { } old
+    /// <summary>
+    /// The earlier thing that each new one is (docs/pipeline-contract.md "Same thing"). Only the things at <paramref name="open"/> take one of
+    /// a kind with a free name by its order.
+    /// </summary>
+    private Dictionary<int, PostThing> SameThings(IReadOnlyList<PostThing> things, IReadOnlyList<PostThing> earlier, IEnumerable<int> open)
+    {
+        var same = new Dictionary<int, PostThing>();
+        for (var i = 0; i < things.Count; i++)
+        {
+            if (earlier.Where(e => IsSame(e, things[i])).OrderBy(e => e.Status == ToolStatus.None).FirstOrDefault() is { } named)
+            {
+                same[i] = named;
+            }
+        }
+
+        bool Free(PostThing old, int i) => old.Kind == things[i].Kind && !things.Any(t => IsSame(t, old)) && !same.Values.Any(s => ReferenceEquals(s, old));
+
+        var renamed = Enumerable.Range(0, things.Count).Where(i => kinds.First(k => k.Name == things[i].Kind).FreeName).ToList();
+        foreach (var i in renamed.Where(i => !same.ContainsKey(i) && things[i].Url is not null))
+        {
+            if (earlier.FirstOrDefault(e => Free(e, i) && e.Url == things[i].Url) is { } addressed)
+            {
+                same[i] = addressed;
+            }
+        }
+
+        foreach (var i in open.Intersect(renamed).Where(i => !same.ContainsKey(i)))
+        {
+            if (earlier.FirstOrDefault(e => e.Status != ToolStatus.None && Free(e, i)) is { } next)
+            {
+                same[i] = next;
+            }
+        }
+
+        return same;
+    }
+
+    private static PostThing Kept(PostThing thing, PostThing? earlier) =>
+        earlier is { Status: ToolStatus.Confirmed or ToolStatus.Guess } old
             ? thing with
             {
                 Status = old.Status,
@@ -707,26 +753,51 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         return entity.Status != EntityStatus.Confirmed || entity.Url is null || BookFinder.IsReplaceable(entity.Url);
     }
 
-    /// <summary>The things of the latest <c>things</c> result of the post, else those of its latest <c>repos</c> result.</summary>
+    /// <summary>The earlier things of the post (docs/pipeline-contract.md "Things", "Failure"), or null when it has none.</summary>
     private async Task<IReadOnlyList<PostThing>?> EarlierAsync(string itemId, CancellationToken ct)
     {
-        var done = (await steps.ListAsync(itemId, ct)).Where(s => s.Status == StepStatus.Done).ToList();
+        var all = await steps.ListAsync(itemId, ct);
+        var done = all.Where(s => s.Status == StepStatus.Done).ToList();
+        CaptureStep? latest = null;
+        List<PostThing>? things = null;
         foreach (var step in done.Where(s => s.Step == PipelineSteps.Things).Reverse())
         {
             if (step.Result is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("things", out var array) && array.ValueKind == JsonValueKind.Array)
             {
-                return array.Deserialize<List<PostThing>>(SquirrelJson.Options);
+                (latest, things) = (step, array.Deserialize<List<PostThing>>(SquirrelJson.Options));
+                break;
             }
         }
 
-        var repos = done.LastOrDefault(s => s.Step == PipelineSteps.Repos);
-        return ToolInfo.FromResult(repos?.Result)?.Select(t => new PostThing(ThingKind.Tool, t.Name, null, null, null, [])
-        {
-            Status = t.Status,
-            Url = t.Url,
-            Title = t.Title,
-        }).ToList();
+        things ??= ToolInfo.FromResult(done.LastOrDefault(s => s.Step == PipelineSteps.Repos)?.Result)
+            ?.Select(t => new PostThing(ThingKind.Tool, t.Name, null, null, null, [])
+            {
+                Status = t.Status,
+                Url = t.Url,
+                Title = t.Title,
+            }).ToList();
+
+        var articles = StoredThing.ReplacesArticles(latest) ? [] : OldArticles(all.LastOrDefault(s => s.Step == PipelineSteps.Articles));
+        return articles.Count > 0 ? [.. things ?? [], .. articles] : things;
     }
+
+    /// <summary>The articles of an <c>articles</c> result of an earlier release that have an address.</summary>
+    private static List<PostThing> OldArticles(CaptureStep? step) =>
+        step is not { Status: StepStatus.Done } ? []
+        : (from entry in AutomaticTags.Entries(step.Result, "articles")
+           let name = AutomaticTags.Text(entry, "about")
+           let status = AutomaticTags.Text(entry, "status")
+           let url = AutomaticTags.Text(entry, "url")
+           where name is not null && url is not null && status is ToolStatus.Confirmed or ToolStatus.Guess
+           select new PostThing(StoredThing.ArticleKind, name, null, null, null, [])
+           {
+               Status = status,
+               Url = url,
+               Title = AutomaticTags.Text(entry, "title"),
+               Details = entry.TryGetProperty("facts", out var facts)
+                   ? new Dictionary<string, object> { ["facts"] = facts.Clone() }
+                   : new Dictionary<string, object>(),
+           }).ToList();
 
     [GeneratedRegex(@"(?<![\p{L}\p{N}.@-])(?:https?://)?(?<rest>(?:[a-z0-9-]+\.)+[a-z]{2,}/[^\s""'<>()\[\]]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Address();
