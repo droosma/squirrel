@@ -333,8 +333,7 @@ public static partial class ReadingVersion
     private static bool IsLinkParagraph(IElement element)
     {
         var text = Prose(element);
-        return !IsHeading(element) && element.LocalName is not ("li" or "dt" or "dd" or "td" or "th")
-            && Words(text) <= LinkParagraphWords && ListPhraseStart().IsMatch(text)
+        return Words(text) <= LinkParagraphWords && ListPhraseStart().IsMatch(text)
             && element.QuerySelectorAll("a[href]").Any(LeavesPage);
     }
 
@@ -397,11 +396,11 @@ public static partial class ReadingVersion
 
     private static List<ReadingBlock> WithoutRepeats(List<ReadingBlock> blocks, Dictionary<string, int> rules)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<(string, string)>();
         var result = new List<ReadingBlock>(blocks.Count);
         foreach (var block in blocks)
         {
-            if (block.Kind is not ("code" or "table") && Words(block.Text) > ShortWords && !seen.Add(Normal(block.Text)))
+            if (block.Kind is not ("heading" or "code" or "table") && Words(block.Text) > ShortWords && !seen.Add((block.Kind, Normal(block.Text))))
             {
                 rules[HeaderAndRepeats]++;
                 continue;
@@ -447,9 +446,13 @@ public static partial class ReadingVersion
 
         private void Add(string data)
         {
-            var clean = Footnote().Replace(data, "");
+            line.Append(WithoutMarks(data));
+        }
+
+        private string WithoutMarks(string data)
+        {
             rules[FootnoteMarks] += Footnote().Count(data);
-            line.Append(clean);
+            return Footnote().Replace(data, "");
         }
 
         private void Element(IElement element, string kind)
@@ -496,7 +499,7 @@ public static partial class ReadingVersion
             }
             else if (tag is "figcaption" or "caption")
             {
-                Keep("caption", Spaces().Replace(element.TextContent, " ").Trim());
+                Keep("caption", Spaced(element));
             }
             else if (!keepAll && IsPromotion(element))
             {
@@ -506,11 +509,11 @@ public static partial class ReadingVersion
             {
                 if (element.QuerySelector("caption") is { } caption)
                 {
-                    Keep("caption", Spaces().Replace(caption.TextContent, " ").Trim());
+                    Keep("caption", Spaced(caption));
                 }
 
                 Keep("table", string.Join('\n', element.QuerySelectorAll("tr")
-                    .Select(row => string.Join(" | ", row.Children.Select(Cell)))
+                    .Select(row => string.Join(" | ", row.Children.Select(Spaced)))
                     .Where(row => row.Any(char.IsLetterOrDigit))));
             }
             else if (tag is ['h', >= '1' and <= '6'])
@@ -539,16 +542,32 @@ public static partial class ReadingVersion
             }
         }
 
-        private string Cell(IElement cell) => Spaces().Replace(string.Concat(cell.Descendants<IText>().Select(t =>
+        // TextContent glues the words on the two sides of a br or of a block element.
+        private string Spaced(IElement element)
         {
-            if (IsInCode(t.ParentElement!))
-            {
-                return t.Data;
-            }
+            var text = new StringBuilder();
+            Append(element, text);
+            return Spaces().Replace(text.ToString(), " ").Trim();
+        }
 
-            rules[FootnoteMarks] += Footnote().Count(t.Data);
-            return Footnote().Replace(t.Data, "");
-        })), " ").Trim();
+        private void Append(IElement element, StringBuilder text)
+        {
+            foreach (var child in element.ChildNodes)
+            {
+                switch (child)
+                {
+                    case IText part:
+                        text.Append(IsInCode(element) ? part.Data : WithoutMarks(part.Data));
+                        break;
+                    case IElement inner:
+                        var gap = IsInline(inner) ? "" : " ";
+                        text.Append(gap);
+                        Append(inner, text);
+                        text.Append(gap);
+                        break;
+                }
+            }
+        }
 
         // When it is not sure, a block stays: words alone never remove it, and a container never goes.
         private bool IsPromotion(IElement element)
@@ -558,7 +577,8 @@ public static partial class ReadingVersion
                 return false;
             }
 
-            if (IsLinkParagraph(element))
+            var free = !IsProtected(element);
+            if (free && IsLinkParagraph(element))
             {
                 return true;
             }
@@ -566,11 +586,14 @@ public static partial class ReadingVersion
             var text = Prose(element);
             var words = Words(text);
             return asking.Contains(element) && words <= PromotionWords && PromotionPhrase().IsMatch(text)
-                || !IsHeading(element) && element.LocalName != "li" && words <= LineWords && PromotionLine().IsMatch(text);
+                || free && words <= LineWords && PromotionLine().IsMatch(text);
         }
     }
 
     private static bool IsHeading(IElement element) => element.LocalName is ['h', >= '1' and <= '6'];
+
+    // In a list item, a term, a heading or a cell, only a list of links or a box that asks can take a block.
+    private static bool IsProtected(IElement element) => element.Closest("li,dt,dd,td,th,h1,h2,h3,h4,h5,h6") is not null;
 
     private static bool IsInline(IElement element) => !BlockElements.Contains(element.LocalName);
 

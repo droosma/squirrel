@@ -569,4 +569,46 @@ public class ReadingRuleTests
     {
         Assert.Equal(blocks, Build($"{line}<p>{Filler}</p>").Version.Blocks.Count);
     }
+
+    [Theory]
+    [InlineData("<ol><li><p>Sign in</p></li></ol>", "item: Sign in")]
+    [InlineData("<dl><dt>Share</dt></dl>", "item: Share")]
+    [InlineData("<dl><dd><div>Follow</div></dd></dl>", "item: Follow")]
+    [InlineData("<ul><li><p>Read more <a href=\"/next\">here</a></p></li></ul>", "item: Read more here")]
+    [InlineData("<table><tr><td><p>Read more <a href=\"/next\">here</a></p></td></tr></table>", "paragraph: Read more here")]
+    public void A_short_line_or_a_link_in_a_list_item_a_term_or_a_cell_stays(string html, string line)
+    {
+        var result = Build($"<p>{Filler}</p>{html}");
+
+        Assert.Equal(["paragraph: " + Filler, line], Lines(result));
+    }
+
+    [Fact]
+    public void A_table_of_contents_takes_no_heading_away()
+    {
+        const string Name = "How to plan your garden beds";
+
+        var result = Build($"<ul><li><a href=\"#beds\">{Name}</a></li></ul><p>{Filler}</p><h2 id=\"beds\">{Name}</h2><h2>{Name}</h2>");
+
+        Assert.Equal(["item: " + Name, "paragraph: " + Filler, "heading: " + Name, "heading: " + Name], Lines(result));
+    }
+
+    [Theory]
+    [InlineData("<table><tr><td>North<br>South</td></tr></table>", "table: North South")]
+    [InlineData("<table><tr><td><div>41 mm</div><div>April</div></td></tr></table>", "table: 41 mm April")]
+    [InlineData("<figure><figcaption>A gauge.<br><!-- by -->Photo: <em>Sam</em>[1]</figcaption></figure>", "caption: A gauge. Photo: Sam")]
+    public void A_line_break_or_a_block_in_a_cell_or_a_caption_is_a_space(string html, string line)
+    {
+        var result = Build($"<p>{Filler}</p>{html}");
+
+        Assert.Equal(["paragraph: " + Filler, line], Lines(result));
+    }
+
+    [Fact]
+    public void A_line_break_in_a_table_caption_is_a_space()
+    {
+        var result = Build($"<p>{Filler}</p><table><caption>Rain<br>by month</caption><tr><td>41</td></tr></table>");
+
+        Assert.Equal(["paragraph: " + Filler, "caption: Rain by month", "table: 41"], Lines(result));
+    }
 }
