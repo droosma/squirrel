@@ -65,7 +65,8 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
 
     private StoredThing With(IReadOnlyList<ThingAnswer> answers)
     {
-        var mine = answers.Where(a => Is(a.Kind, a.Name, a.Maker)).ToList();
+        // The name of an article is written anew in each run: its answer is also found by its address.
+        var mine = answers.Where(a => Is(a.Kind, a.Name, a.Maker) || (Kind == ArticleKind && a.Kind == Kind && a.Url == Url)).ToList();
         if (Status != ToolStatus.Confirmed && mine.LastOrDefault(a => a.Answer == ThingAnswer.Yes) is { } yes)
         {
             var confirmed = this with { Status = ToolStatus.Confirmed, Url = yes.Url, Title = yes.Title };
