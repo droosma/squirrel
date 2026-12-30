@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { check, readReport } from '../../tools/coverage-check.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const script = join(root, 'tools/coverage-check.mjs');
@@ -119,33 +120,6 @@ test('a project that no report has passes with a marker or with only comments, a
   assert.match(bare.out, /has no reason/);
 });
 
-test('a changed line without a branch passes in a statement with an old untaken branch', () => {
-  const dto = ['var d = new Dto', '{', '    Note = i.Note ?? "",'];
-  const call = 'var d = Make(a ?? b,';
-  const cases = [
-    { before: [...dto, '};'], after: [...dto, '    Title = i.Title,', '};'], added: 4 },
-    { before: ['if (x)', '    Run(1);'], after: ['if (x)', '    Run();'], added: 2 },
-    ...['string? name,', 'List<int?>? all, int?[] some, "a ? b && c",', 'x => x.Id,'].map((line) => ({ before: [call, ');'], after: [call, line, ');'], added: 2 })),
-  ];
-  for (const { before, after, added } of cases) {
-    const hits = { ...Object.fromEntries(after.map((_, i) => [i + 1, 1])), 1: [1, [1, 0]] };
-    const { status, out } = run({ before: { [file]: before }, after: { [file]: after }, hits: { [file]: hits } });
-    assert.equal(status, 0, `${after[added - 1]}\n${out}`);
-    assert.match(out, /1 lines of code checked/);
-  }
-});
-
-test('a changed line that can hold a branch answers for the branches of its statement', () => {
-  const added = ['&& c', '|| c', '?? fallback', 'B = x ? y : z,', 'B = x?.Y,', '? y : z', 'is A or B', 'or B', 'and > 1', 'when ready', 'x switch { _ => 1 },'];
-  for (const text of [...added, '2 => "b",']) {
-    const before = ['var x = y switch', '{', '    1 => "a",', '};'];
-    const after = before.toSpliced(3, 0, text);
-    const { status, out } = run({ before: { [file]: before }, after: { [file]: after }, hits: { [file]: { 1: [1, [1, 0]], 4: 1 } } });
-    assert.equal(status, 1, `${text}\n${out}`);
-    assert.match(out, /A\.cs:4: the tests take 1 of 2 branches of the statement at line 1:/);
-  }
-});
-
 test('a changed line with a branch that no test takes fails', () => {
   const { status, out } = run({ after: { [file]: ['if (x) Run();'] }, hits: { [file]: { 1: [3, [3, 0]] } } });
   assert.equal(status, 1);
@@ -163,64 +137,58 @@ test('a re-indented old line without a test does not stop the change', () => {
   assert.equal(status, 0, out);
 });
 
-test('a marker above a block excuses its lines across braces and long statements, and not the code after the block', () => {
-  const block = ['Run();', '// no-test: only a broken disk', 'if (x > 10)', '{', '    Log(a,', '        b);', '', '    return;', '}'];
-  const hits = { [file]: { 1: 1, 3: [1, [1, 0]], 5: 0, 6: 0, 8: 0 } };
-  const excused = run({ after: { [file]: block }, hits });
-  assert.equal(excused.status, 0, excused.out);
-  assert.match(excused.out, /EXCEPTION src\/P\/A\.cs:2: only a broken disk/);
-  const inner = ['{', '    // no-test: only here', '    Log();', '}', 'Boom();'];
-  const outside = run({ after: { [file]: inner }, hits: { [file]: { 3: 0, 5: 0 } } });
-  assert.equal(outside.status, 1);
-  assert.match(outside.out, /FAIL src\/P\/A\.cs:5:/);
-  assert.doesNotMatch(outside.out, /FAIL src\/P\/A\.cs:3:/);
-  const past = run({ after: { [file]: ['// no-test: first only', 'Throw();', 'Run();', 'Boom();'] }, hits: { [file]: { 2: 0, 3: 1, 4: 0 } } });
-  assert.equal(past.status, 1);
-  assert.match(past.out, /FAIL src\/P\/A\.cs:4:/);
-});
-
-test('a marker excuses only the first statement or block below it', () => {
-  const guards = ['// no-test: only a broken disk', 'if (x > 10)', '{', '    return;', '}', 'if (y is null)', '{', '    Boom();', '}'];
-  const two = run({ after: { [file]: guards }, hits: { [file]: { 2: [1, [1, 0]], 4: 0, 6: [1, [1, 0]], 8: 0 } } });
-  assert.equal(two.status, 1);
-  assert.match(two.out, /FAIL src\/P\/A\.cs:6:/);
-  assert.match(two.out, /FAIL src\/P\/A\.cs:8:/);
-  assert.doesNotMatch(two.out, /FAIL src\/P\/A\.cs:[24]:/);
-  const catches = ['try { Run(); }', '// no-test: only a broken disk', 'catch (IOException)', '{', '    Log("}");', '}', 'catch (Exception)', '{', '    Boom();', '}'];
-  const second = run({ after: { [file]: catches }, hits: { [file]: { 1: 1, 5: 0, 9: 0 } } });
-  assert.match(second.out, /FAIL src\/P\/A\.cs:9:/);
-  assert.doesNotMatch(second.out, /FAIL src\/P\/A\.cs:5:/);
-  const chain = ['// no-test: only a broken disk', 'if (a)', '{', '    One();', '}', 'else', '{', '    Two();', '}'];
-  const whole = run({ after: { [file]: chain }, hits: { [file]: { 4: 0, 8: 0 } } });
-  assert.equal(whole.status, 0, whole.out);
-});
-
-test('a new line of an old statement fails when a branch of that statement is not taken', () => {
-  const statements = [
-    ['var x = a', '    ?? Fallback();'],
-    ['var r = new R', '{', '    A = 1,', '    B = f ? 2 : 3,'],
-    ['var r = Make(', '    "a;",', '    f ? 2 : 3);'],
-    ['var r = items', '    .Where(i => { return i; })', '    .First() ?? none;'],
-  ];
-  for (const statement of statements) {
-    const after = ['Old();', ...statement];
-    const last = after.length;
-    const hits = Object.fromEntries(after.map((_, i) => [i + 1, 1]));
-    hits[2] = [1, [1, 0]];
-    const { status, out } = run({ before: { [file]: after.slice(0, -1) }, after: { [file]: after }, hits: { [file]: hits } });
-    assert.equal(status, 1, out);
-    assert.ok(out.includes(`FAIL src/P/A.cs:${last}: the tests take 1 of 2 branches of the statement at line 2:`), out);
+test('a changed line that the report does not list, or lists without branches, warns about an untaken branch above it in its method', () => {
+  const before = ['var x = a', '    ?? b;', 'Old();'];
+  for (const listed of [{}, { 3: 1 }]) {
+    const after = before.toSpliced(2, 0, '    ?? c;');
+    const hits = { [file]: { 1: [1, [1, 0]], 4: 1, ...listed } };
+    const { status, out } = run({ before: { [file]: before }, after: { [file]: after }, hits });
+    assert.equal(status, 0, out);
+    assert.match(out, /WARNING src\/P\/A\.cs:3: line 1 above has a branch that no test takes \(1 of 2\): var x = a/);
   }
 });
 
-test('a branch of the statement before a new line does not stop the change, and a marker above the statement excuses it', () => {
-  const before = ['if (x)', '{', '    Old();', '}', 'var y = x ?? z;'];
-  const hits = { [file]: { 1: [1, [1, 0]], 3: 1, 5: [1, [1, 0]], 6: 1 } };
-  const next = run({ before: { [file]: before }, after: { [file]: [...before, 'Run();'] }, hits });
-  assert.equal(next.status, 0, next.out);
-  const marked = ['// no-test: no test can take it', 'var x = a', '    ?? b;'];
-  const excused = run({ before: { [file]: marked.slice(0, 2) }, after: { [file]: marked }, hits: { [file]: { 2: [1, [1, 0]], 3: 1 } } });
-  assert.equal(excused.status, 0, excused.out);
+test('the warning takes the method from the report, and the smallest one of nested methods', () => {
+  const content = ['if (a)', 'Run(x => x', '    .Id', '    .Name);', 'Stop();', '// a note', 'Next();', '    .Then();'];
+  const methods = { Outer: [1, 5], Lambda: [2, 4], Later: [7, 8] };
+  const data = (numbers) => ({ Lines: Object.fromEntries(numbers.map((number) => [number, 1])), Branches: [] });
+  const classes = { C: Object.fromEntries(Object.entries(methods).map(([name, numbers]) => [name, data(numbers)])) };
+  const found = readReport(JSON.stringify({ 'P.dll': { '/r/src/P/A.cs': classes } }), '/r', new Map());
+  found.get(file).lines.get(1).branches.set('b', 0);
+  const warned = (number) => check({ changed: new Map([[file, [number]]]), covered: found, read: () => content.join('\n') }).warnings;
+  assert.equal(warned(3).length, 0);
+  assert.equal(warned(6).length, 0);
+  assert.equal(warned(8).length, 0);
+  assert.equal(warned(5).length, 1);
+});
+
+test('a marker excuses the line directly below it and no other one', () => {
+  const body = ['// no-test: only a broken disk', 'Throw();', 'Boom();', '// no-test: too far', '', 'Bang();'];
+  const { status, out } = run({ after: { [file]: body }, hits: { [file]: { 2: 0, 3: 0, 6: 0 } } });
+  assert.equal(status, 1);
+  assert.match(out, /EXCEPTION src\/P\/A\.cs:1: only a broken disk/);
+  assert.doesNotMatch(out, /FAIL src\/P\/A\.cs:2:/);
+  assert.match(out, /FAIL src\/P\/A\.cs:3:/);
+  assert.match(out, /FAIL src\/P\/A\.cs:6:/);
+});
+
+test('a begin and end marker excuse the lines between them', () => {
+  const body = ['// no-test-begin: needs real hardware', 'if (x)', '{', '    One();', '}', '// no-test-end', 'Boom();'];
+  const { status, out } = run({ after: { [file]: body }, hits: { [file]: { 2: [1, [1, 0]], 4: 0, 7: 0 } } });
+  assert.equal(status, 1);
+  assert.match(out, /EXCEPTION src\/P\/A\.cs:1: needs real hardware/);
+  assert.match(out, /FAIL src\/P\/A\.cs:7:/);
+  assert.doesNotMatch(out, /FAIL src\/P\/A\.cs:[24]:/);
+});
+
+test('a begin marker without an end excuses nothing, and a block needs a reason', () => {
+  const open = ['// no-test-begin: a', 'Run();', 'Boom();', '// no-test-begin: b', '// no-test-end'];
+  const unclosed = run({ after: { [file]: open }, hits: { [file]: { 3: 0 } } });
+  assert.equal(unclosed.status, 1);
+  assert.match(unclosed.out, /FAIL src\/P\/A\.cs:3: no test runs this line/);
+  const bare = run({ after: { [file]: ['// no-test-begin', 'Run();', 'Boom();', '// no-test-end'] }, hits: { [file]: { 3: 0 } } });
+  assert.equal(bare.status, 1);
+  assert.match(bare.out, /the exception at line 1 has no reason/);
 });
 
 test('code that is excluded from coverage needs a reason, and a file without coverage data is named', () => {
