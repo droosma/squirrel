@@ -1,6 +1,6 @@
 # Change the extraction
 
-This page tells how to change what Squirrel takes from a link, and how to add a kind. The rules are in [pipeline-contract.md](pipeline-contract.md): "Prompt files", "Try a prompt", "Score the extraction" and "Extracts". This page does not repeat all of them.
+This page tells how to change what Squirrel takes from a link, and how to add a kind of extract, a kind of thing, a reader (one more source of a post) and a finder. The rules are in [pipeline-contract.md](pipeline-contract.md): "Prompt files", "Try a prompt", "Score the extraction" and "Extracts". This page does not repeat all of them.
 
 ## Where the extraction is
 
@@ -178,9 +178,9 @@ The backfill goes from the newest link to the oldest. It runs at most `Knowledge
 4. Update the server with `update` ([server guide](../deploy/proxmox/README.md#update-and-rollback)).
 5. Run `squirrel-try --cases` on the new release without `--prompt`. Add the row that it prints to [extraction-scores.md](extraction-scores.md).
 
-## Add a kind
+## Add a kind of extract
 
-A kind is one more sort of information on the page of a link, such as "Facts and numbers". Self-hosted targets only. It needs no migration and no new page. The step `extracts` makes one call for each kind that has its own prompt file.
+A kind of extract is one more sort of information on the page of a link, such as "Facts and numbers". Self-hosted targets only. It needs no migration and no new page. The step `extracts` makes one call for each kind that has its own prompt file.
 
 1. Add a line to `ExtractKinds.Default` in `src/Squirrel.Core/ExtractKinds.cs`: `Name`, `Label`, `NoteProperty`, `Max` and `InResearch`. The fields are in [pipeline-contract.md](pipeline-contract.md#extracts). For example:
 
@@ -200,7 +200,7 @@ A kind is one more sort of information on the page of a link, such as "Facts and
 6. Update [pipeline-contract.md](pipeline-contract.md#extracts): it names the kinds in the list.
 7. Release, as above. The newest 200 links of each owner get the new kind by themselves ("Choose who gets it").
 
-### Try a kind
+### Try a kind of extract
 
 The example adds the line of step 1 and this file `src/Squirrel.Pipeline/Prompts/extracts.caveats.md`. The kind is an example. It is not in the product.
 
@@ -250,7 +250,7 @@ result (columns: run 1; x = this run gave it, - = it did not)
   x  caveats: A Bash rule only looks at the text of the command.: Bash deny rules match only the text of a command, ...
 ```
 
-### Score a kind
+### Score a kind of extract
 
 A case gets the expected entries of a kind by its name. As with `learnings`, the list is the complete answer.
 
@@ -272,3 +272,269 @@ case                                  step              found      missing  not 
 ```
 
 For a kind with a file and no case with expected entries, it makes no call and says `extracts.caveats: no expected entries`.
+
+## Add a kind
+
+A kind of thing is one more sort of thing that an Instagram post or a YouTube video presents by name, such as tools or books ([pipeline-contract.md](pipeline-contract.md#things)). It is not a kind of extract. It needs no migration, no new page and no change in a client. It is one file, one case, a try and a release.
+
+The three worked examples below add the kind `movie`, then a finder for it, then a reader. They ran in this order, in a copy of the repository, on a development machine. They are examples. They are not in the product. Long lines of output are cut here and end with `...`.
+
+### One file
+
+`src/Squirrel.Pipeline/Things/movie.md`:
+
+```markdown
+---
+name: movie
+label: Movies
+tag: Movie
+version: 1
+max: 10
+finder: none
+makesItem: confirmed
+---
+A movie that the post presents by its title: a recommendation, a list or a review.
+`maker` is the director. Leave out a movie that is only mentioned in passing.
+```
+
+With `finder: none` the movies show on the post and make no item. Do not use the name `film`: some tests use it as a kind that does not exist.
+
+Then run the test of the prompt files. It fails and prints the line that `Prompts/versions.json` needs:
+
+```sh
+dotnet test tests/Squirrel.Worker.Tests --filter FullyQualifiedName~PromptFileTests
+```
+
+```text
+Set in Prompts/versions.json: "things.movie": { "version": 1, "hash": "c0ddd4d08f309835" }
+```
+
+### One case
+
+`tests/extraction/cases/6-video-ridley-scott-movies.json`. The list is the complete answer.
+
+```json
+{
+  "url": "https://www.youtube.com/watch?v=CWFef_YAG0c",
+  "why": "Names movies (kind movie)",
+  "things": { "movie": ["2001: A Space Odyssey", "Alien", "Star Wars", "Blade Runner", "On the Beach"] }
+}
+```
+
+The test `The_shipped_cases_give_a_score_for_each_step` in `tests/Squirrel.Worker.Tests/CaseRunnerTests.cs` runs every case against a made-up web, so it fails with a new case. Give it what it needs for the new address: a made-up caption or page, and for a page also the learnings that the fake Claude gives (`claude.LearningsOf`). Then add the numbers of the case to the expected totals. No other test needed a change for this kind.
+
+### Try it
+
+A YouTube case needs media on, `yt-dlp`, and the path of a speech model. This video has captions, so the example did not use the model: the file is empty. The case also needs `claude`, and these calls use your Claude plan. `yt_dlp` is the path of your `yt-dlp`.
+
+```sh
+dir=$(mktemp -d)
+dotnet build src/Squirrel.Worker
+cp -r src/Squirrel.Worker/bin/Debug/net10.0 "$dir/worker"
+rm "$dir"/worker/cases/[1-5]-*.json
+: > "$dir/unused-model.bin"
+export Store__Provider=InMemory Queue__Provider=InMemory Knowledge__Owner=local:me SQUIRREL_CASES_DIR="$dir/texts"
+export Media__Enabled=true Media__Screen=false Media__WhisperModelPath="$dir/unused-model.bin" Media__YtDlpPath="$yt_dlp"
+(cd "$dir/worker" && dotnet Squirrel.Worker.dll try --cases --runs 3 --yes)
+```
+
+```text
+Reading https://www.youtube.com/watch?v=CWFef_YAG0c
+cases: 1 case(s) x 3 run(s), at most 39 calls to Claude.
+
+case                         step          found      missing  not expected  calls  characters
+6-video-ridley-scott-movies  things.movie  12 of 15         3             3      3       33295
+    missing: 2001: A Space Odyssey (3 of 3 run(s))
+    not expected: 2001 (3 of 3 run(s))
+
+total: 80% found (12 of 15), 1 not expected per run, 12 calls, 140853 characters.
+```
+
+The speaker says "2001", so the model writes that. This is what a try is for: decide if the text of the kind must say more, or if the answer is good enough.
+
+On a server, use `squirrel-try things --items newest:5` and `squirrel-try --cases --runs 5`.
+
+### Release the kind
+
+Release it as a prompt change ("Release it"). The backfill gives the kind to older posts, because `things` has `older: all`.
+
+## Add a reader
+
+A reader gives the text of one source of a post ([pipeline-contract.md](pipeline-contract.md#readers)). The example adds the source `note`: what the user wrote when they saved the post. So a user can name a thing that the post does not name.
+
+1. In `src/Squirrel.Pipeline/Things/Readers.cs`, add the source to `PostSources` and to the end of `PostSources.InOrder`. The step drops a source that is not in that list from `seen`.
+
+   ```csharp
+   public const string Note = "note";
+
+   public static readonly IReadOnlyList<string> InOrder = [Caption, Comments, Speech, Screen, Note];
+   ```
+
+2. Write the reader. A reader that needs the video or the photos asks `source.Media`.
+
+   ```csharp
+   public sealed class NoteReader : IPostReader
+   {
+       public string Source => PostSources.Note;
+
+       public bool CanRead(CaptureItem item) => item.SourceType is SourceTypes.Instagram or SourceTypes.YouTube;
+
+       public Task<IReadOnlyList<PostBlock>> ReadAsync(PostSource source, CancellationToken ct) =>
+           Task.FromResult<IReadOnlyList<PostBlock>>([new PostBlock(Source, source.Item.Note ?? "")]);
+   }
+   ```
+
+3. Add it to the list in `CreateThings` in `src/Squirrel.Worker/WorkerSetup.cs`:
+
+   ```csharp
+   List<IPostReader> readers = [new CaptionReader(content), new CommentsReader(content), new SpeechReader(content), new NoteReader()];
+   ```
+
+4. Tell the model about the source, in `src/Squirrel.Pipeline/Prompts/things.recognise.md`. The system prompt names the blocks, and the schema lists the values that `seen` can have. For this source the prompt also asks for the things that the block names, because a note is not the post:
+
+   ```text
+   # in the sentence about the blocks
+   ..., SCREEN (what the picture shows) and NOTE (what the user of Squirrel wrote when they saved the post). ...
+   # after "Return every thing of these kinds that the post itself presents or recommends, in the order of the post."
+   Also return each thing of these kinds that the NOTE block names.
+   # the line of seen
+   seen: the sources that name the thing: caption, comments, speech, screen or note.
+   # the schema
+   "enum":["caption","comments","speech","screen","note"]
+   ```
+
+   Raise `version` in the file and set the line in `Prompts/versions.json`, as for each prompt ("Raise the version"). The new version also sends older posts through the step again.
+
+5. Add the value to `seen` in [capture-contract.md](capture-contract.md), and add tests for the reader. A client ignores a value that it does not know.
+
+Without step 4 the reader runs and nothing comes of it. The first try of this example had steps 1 to 3 only, and did not give the movie of the note.
+
+### Try the reader
+
+The example saved the video of the case in a throwaway PostgreSQL database, with the note `Also put Arrival by Denis Villeneuve on the list`, and let the web host and the worker read it. It ran with the kind, the finder below and the reader:
+
+```sh
+dotnet Squirrel.Worker.dll try things --item https://www.youtube.com/watch?v=CWFef_YAG0c --yes --json "$dir/things.json"
+```
+
+```text
+things: 1 item(s) x 1 run(s), at most 6 calls to Claude.
+The step things asks the sources of its finders again: it fetches from the web.
+
+== 1/1  youtube  https://www.youtube.com/watch?v=CWFef_YAG0c  (6b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8)
+run  calls  chars in  chars out  seconds
+  1      2     14669       7522     10.6
+result (columns: run 1; x = this run gave it, - = it did not)
+  x  movie: 2001 none https://en.wikipedia.org/w/index.php?search=2001
+  x  movie: Star Wars none https://en.wikipedia.org/w/index.php?search=Star%20Wars
+  x  movie: Alien confirmed https://en.wikipedia.org/wiki/Alien_(film)
+  x  movie: Blade Runner confirmed https://en.wikipedia.org/wiki/Blade_Runner
+  x  movie: On the Beach confirmed https://en.wikipedia.org/wiki/On_the_Beach_(1959_film)
+  x  movie: Arrival confirmed https://en.wikipedia.org/wiki/Arrival_(film)
+```
+
+In the `--json` file, `Arrival` has `"seen": ["note"]` and the others have `"seen": ["speech"]`.
+
+## Add a finder
+
+A finder says where a thing can be ([pipeline-contract.md](pipeline-contract.md#finders)). It gets all things of the kinds that name it, in one call. It gives one answer for each, in the same order: candidates for the choice call, or an answer that needs no choice. It does not throw when its source fails. It does not ask a site that refuses servers.
+
+The example finds movies at Wikipedia.
+
+`src/Squirrel.Pipeline/Things/WikipediaFinder.cs`:
+
+```csharp
+using System.Text.Json;
+using Squirrel.Core;
+
+namespace Squirrel.Pipeline;
+
+public sealed class WikipediaFinder(CatalogueHttp http) : IThingFinder
+{
+    public const string FinderName = "wikipedia";
+
+    public string Name => FinderName;
+
+    public string? SearchAddress(ThingToFind thing) => "https://en.wikipedia.org/w/index.php?search=" + Uri.EscapeDataString(thing.Name);
+
+    public async Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct)
+    {
+        var answers = new List<FinderAnswer>(things.Count);
+        string? error = null;
+        foreach (var thing in things)
+        {
+            if (error is not null)
+            {
+                answers.Add(new FinderAnswer(ToolStatus.None, [], Failed: true));
+                continue;
+            }
+
+            try
+            {
+                answers.Add(new FinderAnswer(null, await SearchAsync(thing, ct)));
+            }
+            catch (Exception ex) when (ex is CatalogueUnavailableException or HttpRequestException or JsonException && !ct.IsCancellationRequested)
+            {
+                error = ex.Message;
+                answers.Add(new FinderAnswer(ToolStatus.None, [], Failed: true));
+            }
+        }
+
+        return new FinderResult(answers, error);
+    }
+
+    private async Task<IReadOnlyList<Candidate>> SearchAsync(ThingToFind thing, CancellationToken ct)
+    {
+        var url = new Uri("https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrlimit=5"
+            + "&prop=info%7Cdescription&inprop=url&gsrsearch=" + Uri.EscapeDataString(thing.Name + " film"));
+        var json = await http.GetJsonAsync(url, identify: true, ct);
+        if (!json.TryGetProperty("query", out var query))
+        {
+            return [];
+        }
+
+        return query.GetProperty("pages").EnumerateArray()
+            .OrderBy(page => page.GetProperty("index").GetInt32())
+            .Select(page => new Candidate(
+                page.GetProperty("fullurl").GetString()!,
+                page.GetProperty("title").GetString()!,
+                page.TryGetProperty("description", out var description) ? description.GetString()! : ""))
+            .ToList();
+    }
+}
+```
+
+`CatalogueHttp` waits between requests and tries again after `429` and `5xx`. A confirmed thing with no `Text` in its candidate becomes an item that Squirrel reads from its address. So give a finder `Text` when its site must not be read.
+
+Then register the name. Without one of these the worker or the web host does not start, or the finder does not run:
+
+- `src/Squirrel.Worker/WorkerSetup.cs`: add `WikipediaFinder.FinderName` to the list in `LoadThingKinds`, and the finder to the list in `CreateThings`:
+
+  ```csharp
+  return new(cli, readers, kinds, [new GitHubFinder(github), books, articles, CreateMovieFinder()], knowledge, steps, content, owner, claude, time, media);
+
+  private static WikipediaFinder CreateMovieFinder() => new(new CatalogueHttp(
+      new HttpClient { Timeout = TimeSpan.FromSeconds(30) },
+      new BookOptions { UserAgent = "Squirrel/1 (self-hosted knowledge map; movie lookup)" }));
+  ```
+
+- `src/Squirrel.Pipeline/Things/ThingKind.cs`: add the name to the list in `Labels`.
+- The tests have their own lists of finder names. `grep -rn 'ArticleFind.FinderName' tests` finds them. Add the new name to each, or more than a hundred tests fail.
+- `movie.md`: set `finder: wikipedia` and `version: 2`, and set the new line in `Prompts/versions.json`.
+
+A real finder also needs tests with a fake web, also for a failure of its source. A test must fail when the registration is removed. A finder that sends data to a new site changes the [privacy statement](../site/privacystatement.html).
+
+### Try the finder
+
+The same command as for the kind, after a new build and copy:
+
+```text
+case                         step          found      missing  not expected  calls  characters
+6-video-ridley-scott-movies  things.movie  12 of 15         3             3      6       63101
+    missing: 2001: A Space Odyssey (3 of 3 run(s))
+    not expected: 2001 (3 of 3 run(s))
+
+total: 80% found (12 of 15), 1 not expected per run, 15 calls, 169349 characters.
+```
+
+The step now also makes the choice call, so it costs more. A case does not score the addresses of movies. To see them, run `try things` on a saved link, as in "Try the reader". The model does not choose the same each time: in another run of this video, `Star Wars` was `confirmed` with `https://en.wikipedia.org/wiki/Star_Wars_(film)`.
