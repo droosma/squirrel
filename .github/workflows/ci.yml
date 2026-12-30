@@ -24,6 +24,9 @@ jobs:
     name: changes (code or docs only)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the state of the workflows
     outputs:
       code: ${{ steps.diff.outputs.code }}
       formal: ${{ steps.diff.outputs.formal }}
@@ -44,6 +47,11 @@ jobs:
           if [ "$EVENT" = pull_request ] && ! git diff --name-only "$BASE...HEAD" | grep -q -E '^formal/|^docs/[^/]*-contract\.md$|^\.github/workflows/ci\.yml$'; then formal=false; fi
           echo "formal=$formal" >> "$GITHUB_OUTPUT"
           echo "formal=$formal"
+      # D1146: a check that somebody switched off is not seen by its own runs.
+      - name: Every workflow is active
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/workflow-state.mjs
 
   changelog:
     # #792, #802: outside the `changes` filter, because an entry or a decision in the old place can come with a docs-only pull request.
@@ -81,8 +89,11 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     name: build & test (.NET)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the coverage check compares with the base branch
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -93,7 +104,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       # Includes the shared adapter suite for InMemory and Postgres. Testcontainers starts Postgres in Docker.
       - name: Test
-        run: dotnet test Squirrel.slnx -c Release --no-build --filter "Backend!=AzureEmulators" --logger "console;verbosity=normal"
+        run: dotnet test Squirrel.slnx -c Release --no-build --filter "Backend!=AzureEmulators" --logger "console;verbosity=normal" --collect:"XPlat Code Coverage" --results-directory coverage
+      # D1146: the Cosmos DB and Azurite code runs only in these tests.
+      - name: Coverage of the Azure emulator tests
+        if: github.event_name == 'pull_request'
+        run: dotnet test tests/Squirrel.Adapters.Tests -c Release --no-build --filter "Backend=AzureEmulators" --collect:"XPlat Code Coverage" --results-directory coverage
+      # D1146: a changed line that no test runs stops the change.
+      - name: A test runs each changed line
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: node tools/coverage-check.mjs "$BASE" coverage
       # SEC-7: a publish must not ship the Development settings (fake login, in-memory store).
       - name: Publish has no Development settings
         run: |
