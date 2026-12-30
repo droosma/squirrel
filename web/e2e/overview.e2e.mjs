@@ -99,6 +99,47 @@ test('a row has no summary, tags, address, status or date at 390 px, is at most 
   assert.equal(await q(`getComputedStyle(document.getElementById('saved-heading')).width`), '1px');
 });
 
+test('a row with found via or a state is at most 110 px high at 390 px', async () => {
+  const title = 'very long title '.repeat(12);
+  mock.seed([item('post', { title })]);
+  mock.seed([
+    item('plain', { title: `find me ${title}`, client: 'squirrel/found', thingKind: 'tool', foundVia: { id: 'post', title } }),
+    item('stuck', { title: `find me too ${title}`, status: 'blocked-auth', client: 'squirrel/found', thingKind: 'tool', foundVia: { id: 'post', title } }),
+    item('auth', { title: `find me blocked ${title}`, status: 'blocked-auth' }),
+    item('bad', { title: `find me failed ${title}`, status: 'failed' }),
+    item('busy', { title: `find me busy ${title}`, status: 'processing' }),
+  ]);
+  await open(5, '?q=find+me');
+  await p.waitFor(`${row('busy')}.querySelector('.row-state img') !== null`, { what: 'the animation' });
+  assert.equal(await q(`document.querySelectorAll('.row-found').length`), 2);
+  const heights = await q(`[...document.querySelectorAll('.row-card')].map((c) => c.getBoundingClientRect().height)`);
+  assert.ok(heights.every((h) => h <= 110), `${heights}`);
+  assert.ok(await q(`${row('plain')}.querySelector('.row-found a').getBoundingClientRect().height`) >= 44, 'the tap area');
+});
+
+test('Archive on an archived link in All does not unarchive it before the row knows it', async () => {
+  mock.seed([item('gone', { archivedAt: '2026-01-02T00:00:00.000Z' })]);
+  await open(1, '?archived=all');
+  await q(`(() => {
+    const real = window.fetch;
+    let failed = false;
+    window.fetch = (url, options) => {
+      if (!failed && String(url) === '/api/captures/gone') { failed = true; return Promise.reject(new TypeError('offline')); }
+      return real(url, options);
+    };
+    ${row('gone')}.querySelector('.row-menu').open = true;
+  })()`);
+  await p.waitFor(`${row('gone')}.querySelector('.row-tail > .status').textContent !== ''`, { what: 'the failed read' });
+  const press = (name) => q(`[...${row('gone')}.querySelectorAll('button')].find((b) => b.textContent === '${name}').click()`);
+  await press('Archive');
+  await p.waitFor(`[...${row('gone')}.querySelectorAll('button')].some((b) => b.textContent === 'Unarchive')`, { what: 'the true label' });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(mock.state.items.get('gone').archivedAt, '2026-01-02T00:00:00.000Z');
+  await press('Unarchive');
+  await p.waitFor(`[...${row('gone')}.querySelectorAll('button')].some((b) => b.textContent === 'Archive')`, { what: 'unarchived' });
+  assert.equal(mock.state.items.get('gone').archivedAt, null);
+});
+
 test('a row is one link with its name first; the menu stays', async () => {
   mock.seed([item('a')]);
   await open(1);
@@ -195,18 +236,44 @@ test('the filters hold the number of links and the links with tags to check', as
   assert.equal(await q(`document.querySelector('#tags-to-check a').getAttribute('href')`), '/link.html?id=suggest');
 });
 
+test('two quick taps on suggested tags keep the topics and lose no tag', async () => {
+  const suggestedTags = [{ tag: 'rust', kind: 'new' }, { tag: 'go', kind: 'new' }];
+  mock.seed([item('tagged', { steps: [{ step: 'summarise', status: 'done', result: { suggestedTags } }] })]);
+  mock.state.learnings = [];
+  await p.goto(`${base}/link.html?id=tagged`);
+  await p.waitFor(`document.querySelector('#link .item-suggestions button') !== null`, { what: 'the page' });
+  await q(`(async () => {
+    const box = document.querySelector('#link .link-details');
+    box.insertAdjacentHTML('beforeend', '<div class="chips item-topics">A topic</div>');
+  })()`);
+  await q(`document.querySelectorAll('#link .item-suggestions button').forEach((b) => b.click())`);
+  await p.waitFor(`document.querySelectorAll('#link .item-tags a').length === 2`, { what: 'the first tag' });
+  assert.equal(await q(`document.querySelector('#link .item-topics').textContent`), 'A topic');
+  await q(`document.querySelector('#link .item-suggestions button').click()`);
+  await p.waitFor(`document.querySelectorAll('#link .item-tags a').length === 3`, { what: 'the second tag' });
+  assert.deepEqual(mock.state.items.get('tagged').tags, ['secret-tag', 'rust', 'go']);
+  assert.equal(await q(`document.querySelector('#link .item-topics').textContent`), 'A topic');
+});
+
 test('each thing that left the row is on the page of the link', async () => {
-  mock.seed([item('full', { title: 'Everything', note: 'my note', status: 'failed', problem: { step: 'fetch', message: 'the page answered 403' }, archivedAt: '2026-01-02T00:00:00.000Z', foundVia: { id: 'other', title: 'The post' }, steps: [{ step: 'summarise', status: 'done', result: { suggestedTags: [{ tag: 'rust', kind: 'new' }] } }] }), item('other', { title: 'The post' })]);
+  mock.seed([item('full', { title: 'Everything', note: 'my note', status: 'failed', links: [{ url: 'https://github.com/a/sure', title: 'Sure repo', status: 'confirmed' }, { url: 'https://example.org/maybe', title: 'Maybe page', status: 'guess' }], problem: { step: 'fetch', message: 'the page answered 403' }, archivedAt: '2026-01-02T00:00:00.000Z', foundVia: { id: 'other', title: 'The post' }, steps: [{ step: 'summarise', status: 'done', result: { suggestedTags: [{ tag: 'rust', kind: 'new' }] } }] }), item('other', { title: 'The post' })]);
   await p.goto(`${base}/link.html?id=full`);
   await p.waitFor(`document.querySelector('#link .link-details') !== null`, { what: 'the page' });
   const text = await q(`document.querySelector('#link').innerText`);
-  for (const part of ['First sentence. Second sentence.', 'example.com/full', 'failed', 'secret-tag', '+ rust (new)', 'my note', 'archived', 'fetch: the page answered 403', 'The post']) assert.ok(text.includes(part), part);
+  for (const part of ['First sentence. Second sentence.', 'example.com/full', 'failed', 'secret-tag', '+ rust (new)', 'my note', 'archived', 'fetch: the page answered 403', 'The post', 'Link: Sure repo', 'Possible link (a guess): Maybe page']) assert.ok(text.includes(part), part);
   assert.equal(await q(`document.querySelector('#link time') !== null`), true);
   await q(`document.querySelector('#link .item-suggestions button').click()`);
   await p.waitFor(`[...document.querySelectorAll('#link .item-tags a')].some((a) => a.textContent === 'rust')`, { what: 'tag added' });
   assert.deepEqual(mock.state.items.get('full').tags, ['secret-tag', 'rust']);
   await q(`[...document.querySelectorAll('#link .link-problem button')].find((b) => b.textContent === 'Retry').click()`);
   await p.waitFor(`document.querySelector('#link .link-problem [role=status]').textContent.startsWith('Queued')`, { what: 'retried' });
+});
+
+test('from 900 px the tags to check show in the open filter pane', async () => {
+  mock.seed([item('suggest', { steps: [{ step: 'summarise', status: 'done', result: { suggestedTags: [{ tag: 'rust', kind: 'new' }] } }] })]);
+  await view(1280, 800);
+  await open(1);
+  await p.waitFor(`!document.getElementById('tags-to-check').hidden`, { what: 'tags to check' });
 });
 
 test('from 900 px one column of at most 820 px next to the filters, with the first sentence of the summary', async () => {

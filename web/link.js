@@ -10,7 +10,7 @@ import { suggestionsFor } from './lib/suggestions.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { mountAir } from './lib/scene.js';
 import { factsOf, siteOf, thingsOf } from './lib/things.js';
-import { focusRow, thingsSection } from './lib/things-view.js';
+import { focusRow, linksList, thingsSection } from './lib/things-view.js';
 
 const ITEM_DELAY_MS = 2000;
 const ITEM_TRIES = 15;
@@ -102,6 +102,8 @@ function detailsPart(item) {
     box.append(address);
   }
   if (item.note) box.append(el('p', 'note', item.note));
+  const links = linksList(item);
+  if (links) box.append(links);
   if (item.tags?.length) box.append(el('div', 'chips item-tags', ...item.tags.map((tag) => anchor(`/index.html?tag=${encodeURIComponent(tag)}`, 'chip tag', tag))));
   const suggestions = suggestionsFor(item);
   if (suggestions.length) {
@@ -111,7 +113,7 @@ function detailsPart(item) {
       const b = el('button', `chip suggestion ${kind}`, kind === 'new' ? `+ ${tag} (new)` : `+ ${tag}`);
       b.type = 'button';
       b.setAttribute('aria-label', `Add ${kind} tag ${tag}`);
-      b.addEventListener('click', () => addTag(item, tag, box, b, problem));
+      b.addEventListener('click', () => addTag(item, tag, box, problem));
       return b;
     }));
     chips.setAttribute('aria-label', 'Suggested tags');
@@ -120,17 +122,21 @@ function detailsPart(item) {
   return box;
 }
 
-async function addTag(item, tag, box, chip, problem) {
-  chip.disabled = true;
+async function addTag(item, tag, box, problem) {
+  const chips = box.querySelectorAll('.suggestion');
+  chips.forEach((chip) => { chip.disabled = true; });
   problem.textContent = '';
   const result = await patchCapture(item.id, suggestionPatch(item, tag));
   if (!result.ok) {
-    chip.disabled = false;
+    chips.forEach((chip) => { chip.disabled = false; });
     problem.textContent = failureMessage(result);
     if (result.status === 401 || result.status === 403) await showAuthProblem($('banner'));
     return;
   }
-  box.replaceWith(detailsPart({ ...item, ...result.body }));
+  const fresh = detailsPart({ ...item, ...result.body });
+  const topics = box.querySelector('.item-topics');
+  if (topics) fresh.append(topics);
+  box.replaceWith(fresh);
 }
 
 /** Why Squirrel stopped, and Retry. */
