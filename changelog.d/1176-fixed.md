@@ -1,0 +1,1 @@
+- An installation and an update no longer use the GitHub API, so its limit of requests for your address cannot stop them. An installation that cannot get the release makes no container, and a failed update tells the reason in the app. (#1176)

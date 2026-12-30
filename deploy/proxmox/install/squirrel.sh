@@ -42,8 +42,8 @@
 #   2. version:    VERSION in the tarball must be the version of the release tag (no downgrade through a wrong asset).
 #   3. provenance: cosign checks <tarball>.sigstore.json, the GitHub build provenance attestation (verify_provenance).
 # --skip-provenance skips step 3 only. Use it only for a tarball that you checked yourself (deploy/proxmox/README.md).
-# The download needs no token: the repository is public. Hosts: api.github.com, github.com, release-assets.githubusercontent.com
-# (the asset redirect) and tuf-repo-cdn.sigstore.dev (the Sigstore trust root). nftables allows them: they are public.
+# The download needs no token and no request to the GitHub API: the newest release is the redirect of releases/latest, and
+# the file names are fixed (#1176). Hosts: github.com, release-assets.githubusercontent.com (the asset redirect) and tuf-repo-cdn.sigstore.dev (the Sigstore trust root). nftables allows them: they are public.
 # shellcheck disable=SC2012 # ls -t sorts by time; the names are versions and generated dump names
 set -euo pipefail
 # pct exec and cron start with a short PATH; the pinned tools (D87 d) live in /usr/local/bin.
@@ -69,8 +69,8 @@ TRANSFER_WORK=/var/lib/squirrel/transfer-work
 # SQUIRREL_QUIET_WAIT (seconds) is a test hook.
 QUIET_WAIT="${SQUIRREL_QUIET_WAIT:-500}"
 SQUIRREL_REPO="${SQUIRREL_REPO:-droosma/squirrel}"
-# Only deploy/test/test-install.sh sets another API address. The provenance check does not trust the API.
-GITHUB_API="${SQUIRREL_GITHUB_API:-https://api.github.com}"
+# Only deploy/test/test-install.sh sets another address. The provenance check does not trust it.
+GITHUB_URL="${SQUIRREL_GITHUB_URL:-https://github.com}"
 OIDC_ISSUER=https://token.actions.githubusercontent.com
 # The ASP.NET Core runtime of this release, from the Ubuntu archive (D32, D70). The only place that names it.
 RUNTIME_PACKAGE=aspnetcore-runtime-10.0
@@ -172,8 +172,8 @@ ensure_qjs() {
 
 # Installs the download and check tools when they are missing (the first install runs this before its package step).
 need_tools() {
-    local tool missing=""
-    for tool in curl jq; do command -v "$tool" >/dev/null || missing="$missing $tool"; done
+    local missing=""
+    command -v curl >/dev/null || missing=" curl"
     [ -f /etc/ssl/certs/ca-certificates.crt ] || missing="$missing ca-certificates"
     if [ -n "$missing" ]; then
         log "Installing$missing"
@@ -246,43 +246,70 @@ verify_provenance() {
     fi
 }
 
-# The GitHub Release JSON of a tag, or of the latest release.
-release_json() {
-    local url="$GITHUB_API/repos/$SQUIRREL_REPO/releases/latest"
-    if [ "$1" != latest ]; then url="$GITHUB_API/repos/$SQUIRREL_REPO/releases/tags/$1"; fi
-    curl -fsSL -H "Accept: application/vnd.github+json" "$url" \
-        || die "cannot read the GitHub release '$1' of $SQUIRREL_REPO. Check that this server reaches $GITHUB_API and run update again, or use update --from <tarball>"
+# The reason of a 403 or 429 answer. GitHub says in Retry-After how many seconds to wait.
+github_refused() {
+    local status="$1" headers="$2" wait minutes again="later"
+    wait="$(sed -n 's/^retry-after: *\([0-9]\{1,6\}\)\r*$/\1/Ip' "$headers" | tail -n 1)"
+    if [ -n "$wait" ]; then
+        minutes=$(((10#$wait + 59) / 60))
+        again="in $minutes minutes"
+        if [ "$minutes" -le 1 ]; then again="in 1 minute"; fi
+    fi
+    echo "GitHub refused the request (HTTP $status): this address made too many requests. Try again $again"
 }
 
-# Downloads the tarball for this machine with its .sha256 and .sigstore.json into a folder. Sets TARBALL.
+# github_get <headers file> <url> [curl options]: sets HTTP_STATUS. It stops the script when GitHub gives no answer or refuses.
+# Call it and its callers without $(...): a die in a subshell does not reach the state file, which the app shows (#1176).
+github_get() {
+    local headers="$1" url="$2"
+    shift 2
+    HTTP_STATUS="$(curl -sS --connect-timeout 30 -D "$headers" -w '%{http_code}' "$@" "$url")" \
+        || die "no answer from $GITHUB_URL: check that this server reaches it and run update again, or use update --from <tarball>"
+    case "$HTTP_STATUS" in 403 | 429) die "$(github_refused "$HTTP_STATUS" "$headers")" ;; esac
+}
+
+# find_latest_tag <folder>: sets LATEST_TAG from the redirect of releases/latest to the page of the newest release.
+find_latest_tag() {
+    local headers="${1:?}/headers" url="$GITHUB_URL/$SQUIRREL_REPO/releases/latest"
+    github_get "$headers" "$url" -I -o /dev/null --max-time 30
+    LATEST_TAG="$(sed -n 's|^location: .*/releases/tag/\(v[0-9]\{1,9\}\.[0-9]\{1,9\}\.[0-9]\{1,9\}\)\r*$|\1|Ip' "$headers")"
+    [ -n "$LATEST_TAG" ] || die "GitHub names no newest release of $SQUIRREL_REPO (HTTP $HTTP_STATUS): run update again later, or use update --version <tag>"
+}
+
+# download_release <tag> <folder>: the tarball for this machine with its .sha256 and .sigstore.json. Sets TARBALL.
 download_release() {
-    local json="$1" dir="$2" rid name file url
+    local tag="$1" dir="${2:?}" rid name file
+    [[ "$tag" =~ ^v[A-Za-z0-9._+-]+$ ]] || die "--version needs a tag such as v0.1.0"
     case "$(uname -m)" in
         x86_64) rid=linux-x64 ;;
         aarch64) rid=linux-arm64 ;;
         *) die "no Squirrel release for $(uname -m)" ;;
     esac
-    name="$(jq -r --arg rid "$rid" '[.assets[].name | select(startswith("squirrel-") and endswith("-" + $rid + ".tar.gz"))][0] // empty' <<< "$json")"
-    [ -n "$name" ] || die "the release has no $rid tarball"
+    name="squirrel-${tag#v}-$rid.tar.gz"
     for file in "$name" "$name.sha256" "$name.sigstore.json"; do
-        url="$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | .browser_download_url' <<< "$json")"
-        # A missing .sha256 or .sigstore.json stops the check later, with a clear message.
-        if [ -n "$url" ]; then curl -fsSL -o "$dir/$file" "$url" || die "cannot download $file"; fi
+        github_get "$dir/headers" "$GITHUB_URL/$SQUIRREL_REPO/releases/download/$tag/$file" -L -o "$dir/$file"
+        case "$HTTP_STATUS" in
+            200) ;;
+            404)
+                # The body is GitHub's error page. A missing .sha256 or .sigstore.json stops the check later, with a clear message.
+                rm -f "${dir:?}/${file:?}"
+                [ "$file" != "$name" ] || die "release $tag of $SQUIRREL_REPO has no file for $rid (HTTP 404), or there is no release $tag" ;;
+            *) die "cannot download $file (HTTP $HTTP_STATUS)" ;;
+        esac
     done
     TARBALL="$dir/$name"
 }
 
 # Gets a release and checks it: checksum, version and provenance. Sets TARBALL and RELEASE_VERSION.
-# get_release <folder> <tarball file or ""> <release JSON or ""> <skip provenance: 0 or 1>
+# get_release <folder> <tarball file or ""> <release tag or ""> <skip provenance: 0 or 1>
 get_release() {
-    local dir="$1" from="$2" json="$3" skip="$4" tag=""
+    local dir="$1" from="$2" tag="$3" skip="$4"
     if [ -n "$from" ]; then
         [ -f "$from" ] || die "$from does not exist"
         TARBALL="$from"
     else
-        tag="$(jq -r .tag_name <<< "$json")"
         log "Downloading Squirrel $tag from $SQUIRREL_REPO"
-        download_release "$json" "$dir"
+        download_release "$tag" "$dir"
     fi
     verify_checksum "$TARBALL"
     # Only reads VERSION: nothing in the tarball runs before the checks.
@@ -1159,12 +1186,11 @@ prune_releases() {
 # squirrel.sh fetch: gets and checks a release before squirrel-install.sh installs packages, so a bad release stops the
 # first install early. With --version, the files land in the --to folder.
 cmd_fetch() {
-    local json=""
     release_options "$@"
     [ -n "$OPT_FROM" ] || [ -n "$OPT_TAG" ] || die "usage: squirrel.sh fetch (--version <tag> | --from <tarball>) --to <folder>"
     [ -n "$OPT_FROM" ] || [ -d "$OPT_TO" ] || die "--to <folder> is required with --version"
-    if [ -z "$OPT_FROM" ]; then need_tools; json="$(release_json "$OPT_TAG")"; fi
-    get_release "$OPT_TO" "$OPT_FROM" "$json" "$OPT_SKIP"
+    if [ -z "$OPT_FROM" ]; then need_tools; fi
+    get_release "$OPT_TO" "$OPT_FROM" "$OPT_TAG" "$OPT_SKIP"
     log "Release $RELEASE_VERSION passed the checks"
 }
 
@@ -1253,7 +1279,7 @@ require_quiet() {
 }
 
 cmd_update() {
-    local json="" latest new old backup=""
+    local tag="" new old backup=""
     release_options "$@"
     [ -z "$OPT_TO" ] || die "update has no --to option"
     [ "$(id -u)" = 0 ] || die "only root can update Squirrel: run it as root"
@@ -1270,21 +1296,21 @@ cmd_update() {
     # A first install has no release and no web host to tell.
     STATE_FROM="$old"
     if [ -n "$old" ]; then write_state running "$old" "" ""; fi
+    WORK="$(mktemp -d)"
     if [ -z "$OPT_FROM" ]; then
         need_tools
-        json="$(release_json "${OPT_TAG:-latest}")"
-        latest="$(jq -r .tag_name <<< "$json")"
-        STATE_TO="${latest#v}"
+        tag="$OPT_TAG"
+        if [ -z "$tag" ]; then find_latest_tag "$WORK"; tag="$LATEST_TAG"; fi
+        STATE_TO="${tag#v}"
         if [ -n "$old" ]; then write_state running "$old" "$STATE_TO" ""; fi
-        echo "release: ${old:-none} -> ${latest#v}"
-        if [ "${latest#v}" = "$old" ]; then
-            log "Squirrel $old is already the current release ($latest)"
+        echo "release: ${old:-none} -> ${tag#v}"
+        if [ "${tag#v}" = "$old" ]; then
+            log "Squirrel $old is already the current release ($tag)"
             UPDATE_DONE=1
             return 0
         fi
     fi
-    WORK="$(mktemp -d)"
-    get_release "$WORK" "$OPT_FROM" "$json" "$OPT_SKIP"
+    get_release "$WORK" "$OPT_FROM" "$tag" "$OPT_SKIP"
 
     mkdir "$WORK/release"
     tar -xzf "$TARBALL" -C "$WORK/release"

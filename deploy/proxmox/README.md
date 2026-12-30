@@ -73,6 +73,8 @@ A stopped container with the tag is named with its `pct start` command.
 Without a terminal there is no menu: the script installs only with `--yes`.
 Without `--version`, an install takes the newest GitHub Release, or with `--tarball` the release in the file name. To get the install scripts from a tag that you chose, give `--version`.
 
+Without `--tarball`, the host script asks for the release file of this processor before it makes anything. When GitHub does not give it, the script stops and no container is made (see "How the server gets a release").
+
 ### The command
 
 **A. One command on the host.** The release file `squirrel-lxc.sh` holds its own tag, so this address always installs the newest release, and you give no `--version`:
@@ -338,7 +340,7 @@ an admin (for example one that `SQUIRREL_ALLOWED_USERS` made).
   - Outbound (INST-3): loopback (PostgreSQL), replies, DNS (port 53, also to a resolver on the LAN), DHCP and IPv6 neighbour discovery.
     Then every private, loopback, link-local, CGNAT and multicast address is rejected (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`,
     `100.64/10`, `fc00::/7`, `fe80::/10` and more). Public addresses stay open: `apt`, Claude Code and the worker's fetches need HTTPS,
-    and so does `squirrel-update` (`api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `tuf-repo-cdn.sigstore.dev`).
+    and so does `squirrel-update` (`github.com`, `release-assets.githubusercontent.com`, `tuf-repo-cdn.sigstore.dev`).
     Research with "look for new sources" on needs `hn.algolia.com`, `api.github.com` and `export.arxiv.org`. Only search words go to
     these three (README.md, "New sources").
     The worker also refuses non-public fetch targets itself (SEC-1).
@@ -412,6 +414,23 @@ A storage without snapshots refuses the command.
 `squirrel-update` switches back by itself when the new release is not healthy. Check with `/usr/local/bin/squirrel-status`.
 To go back to the previous release later, run `/usr/local/bin/squirrel-rollback` in the container. The database backup from before the update is in `/var/backups/squirrel` (see "Backups").
 
+### How the server gets a release
+
+An install and an update do not use the GitHub API (`api.github.com`). Its limit of 60 requests an hour counts for all computers behind one address. They need no token: the repository is public.
+
+- The newest release: a `HEAD` request for `https://github.com/droosma/squirrel/releases/latest`. GitHub answers with a redirect to `/releases/tag/v<version>`. A draft or a pre-release is not the newest release.
+- The files: `https://github.com/droosma/squirrel/releases/download/v<version>/squirrel-<version>-<linux-x64 or linux-arm64>.tar.gz`, with `.sha256` and `.sigstore.json`.
+- The app looks for a newer release in the same way, at most once an hour.
+
+When that fails, the script says why. The app shows the same words after a failed update.
+
+| Message | Means | Do |
+|---|---|---|
+| `no answer from ...` | The server or the host does not reach GitHub | Check the network, or use a file (see "Offline") |
+| `GitHub refused the request (HTTP 403)` or `(HTTP 429)` | This address made too many requests | Try again after the time in the message, or later |
+| `release v<version> ... has no file for <processor> (HTTP 404)` | The release has no file for this processor, or the release does not exist | Choose another release with `--version` |
+| `... names no newest release` or `... names no release` | GitHub did not redirect to a release | Try again later, or give `--version` |
+
 ### Offline
 
 When the container cannot get the release from GitHub, download the tarball, its `.sha256` and its `.sigstore.json` from the release page. Push the three files from the Proxmox host, then install the file:
@@ -427,8 +446,7 @@ The check of the provenance still needs internet access for the Sigstore trust r
 
 Every update makes the same three checks as the install (checksum, version, provenance with `cosign`). `--skip-provenance` skips only
 the provenance check. Before the migrations, the update installs the .NET runtime that the new release names (`squirrel.sh runtime`
-of that release). The GitHub API needs no token: the repository is public. An unauthenticated client may make 60 API calls per hour,
-an update makes one.
+of that release).
 When another apt run holds a lock (for example `apt-daily.service`), the update waits up to 5 minutes and says so.
 
 | Command | Does |
@@ -750,7 +768,9 @@ an anonymous `POST https://<host>/api/captures` → 401.
   It checks with the real `cosign` and a real GitHub attestation bundle (`deploy/test/other-artifact.sigstore.json`, from a manual
   `release` run) that the install and `squirrel-update` refuse a tarball without a bundle or with the bundle of another file,
   and that a refused install leaves nothing installed.
-- `squirrel-update` without options runs against a fake GitHub API on loopback (`SQUIRREL_GITHUB_API`): latest release, "already
-  current", a release with an older tarball, a missing tag. The real GitHub API and a tag attestation are first used by release `v0.1.0`.
+- `squirrel-update` runs against a fake github.com on loopback (`SQUIRREL_GITHUB_URL`) that answers 403 to each API request: latest
+  release, "already current", a release with an older tarball, a missing tag, no answer, 403, 429, and a newest release that is no
+  version. The same fake serves the update from the app and `squirrel-install.sh --version`. The real github.com and a tag attestation
+  are first used by a release.
 - The test token is not a real Claude token, so no summary runs in the test.
 - `squirrel-os-upgrade` runs once with a changed package: the test downgrades `libicu74` to the Ubuntu 24.04 release version first (the D70 rule: PostgreSQL restarts and the collations refresh).

@@ -1,4 +1,4 @@
-using System.Text.Json;
+using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 using Squirrel.Core;
 
@@ -13,6 +13,15 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
     public const string Request = "update";
     public const string DefaultStateFile = "/var/lib/squirrel/update-state.json";
     private static readonly TimeSpan CacheTime = TimeSpan.FromHours(1);
+
+    public static void Configure(HttpClient http)
+    {
+        http.BaseAddress = new Uri("https://github.com/");
+        http.Timeout = TimeSpan.FromSeconds(10);
+        http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Squirrel", null));
+    }
+
+    public static HttpMessageHandler CreateHandler() => new SocketsHttpHandler { AllowAutoRedirect = false };
 
     private readonly string? current = ReadCurrentVersion(config);
     private readonly SemaphoreSlim releaseGate = new(1, 1);
@@ -101,14 +110,18 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
         try
         {
             using var http = clients.CreateClient(HttpClientName);
-            using var response = await http.GetAsync($"repos/{Repository}/releases/latest");
-            response.EnsureSuccessStatusCode();
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            var tag = document.RootElement.GetProperty("tag_name").GetString();
-            var version = tag is ['v', .. var rest] ? rest : null;
-            return version is not null && Parse(version) is not null ? version : null;
+            using var request = new HttpRequestMessage(HttpMethod.Head, $"{Repository}/releases/latest");
+            using var response = await http.SendAsync(request);
+            var tag = ReleasePage().Match(response.Headers.Location?.OriginalString ?? "");
+            if (tag.Success)
+            {
+                return tag.Groups[1].Value;
+            }
+
+            logger.LogWarning("Cannot read the newest release from GitHub: it answered {Status} without a release.", (int)response.StatusCode);
+            return null;
         }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
         {
             logger.LogWarning(e, "Cannot read the newest release from GitHub.");
             return null;
@@ -143,6 +156,9 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
             return null;
         }
     }
+
+    [GeneratedRegex(@"/releases/tag/v([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})\z")]
+    private static partial Regex ReleasePage();
 
     [GeneratedRegex(@"\A[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}\z")]
     private static partial Regex VersionPattern();

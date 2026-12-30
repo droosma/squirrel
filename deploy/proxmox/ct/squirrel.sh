@@ -145,13 +145,49 @@ tarball_tag() {
     echo "v${BASH_REMATCH[1]}"
 }
 
-# The tag of the newest GitHub Release. The host has no jq.
-latest_tag() {
-    local url="https://api.github.com/repos/$SQUIRREL_REPO/releases/latest" json tag
-    json="$(curl -fsSL --max-time 30 "$url")" || die "no answer from $url: try again, or give --version <tag>"
-    tag="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' <<<"$json")"
-    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$url names no release tag: give --version <tag>"
-    echo "$tag"
+# github_head <url> [curl options]: a HEAD request, no request to the GitHub API (#1176). Sets HTTP_STATUS and writes the
+# headers to $WORK/headers. It stops the script when GitHub gives no answer or refuses. Call it without $(...).
+github_head() {
+    local url="$1" wait minutes again="later"
+    shift
+    HTTP_STATUS="$(curl -sSI --max-time 30 -o "$WORK/headers" -w '%{http_code}' "$@" "$url")" \
+        || die "no answer from $url: try again later. Nothing was made on this host"
+    case "$HTTP_STATUS" in
+        403 | 429)
+            wait="$(sed -n 's/^retry-after: *\([0-9]\{1,6\}\)\r*$/\1/Ip' "$WORK/headers" | tail -n 1)"
+            if [ -n "$wait" ]; then
+                minutes=$(((10#$wait + 59) / 60))
+                again="in $minutes minutes"
+                if [ "$minutes" -le 1 ]; then again="in 1 minute"; fi
+            fi
+            die "GitHub refused the request (HTTP $HTTP_STATUS): this address made too many requests. Try again $again. Nothing was made on this host" ;;
+    esac
+}
+
+# Sets TAG from the redirect of releases/latest to the page of the newest release.
+find_latest_tag() {
+    local url="https://github.com/$SQUIRREL_REPO/releases/latest"
+    github_head "$url"
+    TAG="$(sed -n 's|^location: .*/releases/tag/\(v[0-9]\{1,9\}\.[0-9]\{1,9\}\.[0-9]\{1,9\}\)\r*$|\1|Ip' "$WORK/headers")"
+    [ -n "$TAG" ] || die "$url names no release (HTTP $HTTP_STATUS): give --version <tag>. Nothing was made on this host"
+}
+
+# Before anything is made on the host: GitHub gives the release file for this processor.
+check_release() {
+    local rid url
+    case "$(uname -m)" in
+        x86_64) rid=linux-x64 ;;
+        aarch64 | arm64) rid=linux-arm64 ;;
+        *) die "no Squirrel release for $(uname -m)" ;;
+    esac
+    url="https://github.com/$SQUIRREL_REPO/releases/download/$TAG/squirrel-${TAG#v}-$rid.tar.gz"
+    if [ "$DRY_RUN" = 1 ]; then pve curl -fsSIL "$url"; return; fi
+    github_head "$url" -L
+    case "$HTTP_STATUS" in
+        200) ;;
+        404) die "release $TAG has no file for $rid (HTTP 404), or there is no release $TAG. Nothing was made on this host" ;;
+        *) die "cannot get $url (HTTP $HTTP_STATUS). Nothing was made on this host" ;;
+    esac
 }
 
 # The release in a running container, without the leading v.
@@ -1456,7 +1492,8 @@ start() {
     fi
     if [ -z "$TAG" ] && [ -n "$TARBALL" ]; then TAG="$(tarball_tag)"; fi
     TAG="${TAG:-$RELEASE_TAG}"
-    if [ -z "$TAG" ]; then TAG="$(latest_tag)"; fi
+    if [ -z "$TAG" ]; then find_latest_tag; fi
+    if [ -z "$TARBALL" ]; then check_release; fi
     get_scripts
     find_defaults
     if ui_capable; then guided_install; else text_install; fi
