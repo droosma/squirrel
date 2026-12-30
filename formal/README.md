@@ -118,7 +118,6 @@ A design needs a model when it has states that more than one process or person c
 **Not proven:**
 
 - **That the code does what the model says.** TLC never reads the code. The tests `*OrderTests` run random orders of events against the real code, on the in-memory and the Postgres adapters. They try a sample of the orders and check only some of the events and rules. A pass is not a proof.
-- **That the code follows the model today.** For `VaultSync`, the code does not follow two sentences of the contract yet: a note whose node is gone keeps its format version, and a file that the user just renamed is not renamed ([#1125](https://github.com/droosma/squirrel/issues/1125)).
 - **More than the numbers of the settings.** For example, `Jobs` has one link and two workers, and `Logins` has two persons and a limit of `MaxChanges` changes. `VaultSync` splits its cases over settings: no setting has two accounts, two runs, a merge and a new format version at the same time.
 - **A rule that a setting does not name.** A setting with `PROPERTY EndsQuiet` checks only that rule, and `EndsQuiet` is checked in fewer cases than the invariants.
 - **What a model leaves out.** Read the comment at its top. For example, `VaultSync` assumes that no request of a stopped worker arrives after the next run started.

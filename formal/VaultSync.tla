@@ -23,9 +23,6 @@
 \* - Each file of this model has the properties of the node, so each one fits a pending new note. The limit of 50
 \*   unknown files is not modelled.
 \*
-\* The code does not follow two sentences that this model found missing: the format version of a note whose node is
-\* gone (#1125, the planted fault "goneTakesFormat"), and a file that the user just renamed (#1126, "renameAnyName").
-\*
 \* One case is left out, and the pipeline contract names it (#1099): a new note that no run has found, because the
 \* worker stopped or the request for it found nothing, and that the user then deletes or moves out, is written
 \* again. `excused` marks such a file, a file that the user takes away while a delete of Squirrel waits, and a file
