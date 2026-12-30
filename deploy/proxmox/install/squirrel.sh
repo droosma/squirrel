@@ -297,6 +297,7 @@ download_release() {
             *) die "cannot download $file (HTTP $HTTP_STATUS)" ;;
         esac
     done
+    rm -f "${dir:?}/headers"
     TARBALL="$dir/$name"
 }
 
