@@ -3,7 +3,7 @@
 Capture links from your phone into a personal store for later processing.
 Website: https://droosma.github.io/squirrel/
 See [DESIGN.md](DESIGN.md) and [docs/capture-contract.md](docs/capture-contract.md).
-To change what Squirrel takes from a link, read [docs/extraction.md](docs/extraction.md).
+To change what Squirrel takes from a link, or to add a kind of thing, a reader or a finder, read [docs/extraction.md](docs/extraction.md).
 
 ## Run locally
 
@@ -414,6 +414,12 @@ With a knowledge owner set (`Knowledge:Owner`, self-hosted target only), the wor
 - A shared Instagram post or reel: its books and tools, the videos and repositories of its caption, and the article that it talks about.
 - A shared YouTube video: its books and tools, the repositories in its description, and the article that it talks about.
 - A tool that is only a guess makes no item. A book with a title and an author gets an item also without a sure address: the item then has a search address and no fetched page.
+
+**Books.** Squirrel checks the title and author of each book at [Open Library](https://openlibrary.org). With the environment variable `GoogleBooks__ApiKey`, it asks Google Books for a book that Open Library does not have. The address of a book is a Goodreads address; the finder makes no request to Goodreads.
+
+**What the video shows.** With media on, Claude also reads what a video of at most 3 minutes, or the photos of a post, show on the screen, such as a list of titles. The server takes at most 36 frames of the video and at most 10 photos, sends them to Claude, and deletes the video, the photos and the frames. It keeps the text that Claude read. `Media:Screen=false` turns this off ([Media](#media-videos-podcasts-reels)).
+
+To add a kind of thing, such as movies, see [docs/extraction.md](docs/extraction.md#add-a-kind).
 
 Such a found item belongs to the owner of the post, is in the list with a "found via" badge that opens the post, and has its own summary and tags.
 It does not enter the reading queue; **Queue this** adds it. An item that you already have at the same address is used as it is and connected to the post.
