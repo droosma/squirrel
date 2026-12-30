@@ -27,5 +27,6 @@ Before you change a prompt or add a kind of extract, read `docs/extraction.md`.
 
 - No secrets in files. Config values come from environment variables or local, git-ignored settings files.
 - LF line endings.
-- .NET: mutation testing (Stryker) runs in the PR flow, not per commit.
+- .NET: a test runs each line that a change adds or edits under `src/`; CI stops the change otherwise (`tools/coverage-check.mjs`, D1146). Where no test can, write `// no-test: <reason>` on the line, or on the line above the block.
+- .NET: mutation testing (Stryker) runs by hand (workflow `mutation`), not in the PR flow.
 - A change that adds an error path, or a connection between two parts, has a test that fails when that path or connection is removed.
