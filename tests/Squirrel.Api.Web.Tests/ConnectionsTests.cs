@@ -168,7 +168,7 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
     {
         var job = new ThingAnswerJob(Service<ICaptureStore>(), Service<IStepStore>(), Service<IContentStore>(),
             new FoundItems(Service<ICaptureStore>(), Service<IStepStore>(), Service<IContentStore>(), Service<IProcessingQueue>(), Service<IKnowledgeStore>(),
-                Mine, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance, ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName])),
+                Mine, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance, ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName])),
             TimeProvider.System);
         var runs = 0;
         while (await Service<IProcessingQueue>().ClaimAsync(TimeSpan.FromMinutes(1), QueueLanes.Knowledge, default) is { } claimed)
