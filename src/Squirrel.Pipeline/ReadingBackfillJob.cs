@@ -1,0 +1,84 @@
+using Microsoft.Extensions.Logging;
+using Squirrel.Core;
+
+namespace Squirrel.Pipeline;
+
+/// <summary>
+/// The job <c>reading-backfill</c> (docs/pipeline-contract.md "Reading version"): makes the reading version of each saved <c>web</c> item from its
+/// stored page, without a request to the site. It writes the artifact <c>reading</c> only.
+/// </summary>
+public sealed class ReadingBackfillJob(ICaptureStore captures, IContentStore content, ReadabilityExtract extract, ILogger<ReadingBackfillJob> logger) : IKindJob
+{
+    public string Kind => JobKinds.ReadingBackfill;
+
+    public async Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken cancellationToken)
+    {
+        var made = 0;
+        await foreach (var item in MissingAsync(cancellationToken))
+        {
+            try
+            {
+                if (await MakeAsync(item, cancellationToken))
+                {
+                    made++;
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "{ItemId}: the reading version could not be made; the next start tries again.", item.Id);
+            }
+        }
+
+        logger.LogInformation("Reading versions made for {Count} saved items.", made);
+        return KindJobResult.Done;
+    }
+
+    /// <summary>True when a saved item has a page and no reading version.</summary>
+    public async Task<bool> HasWorkAsync(CancellationToken cancellationToken)
+    {
+        await foreach (var _ in MissingAsync(cancellationToken))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private async IAsyncEnumerable<CaptureItem> MissingAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var query = new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
+        do
+        {
+            var page = await captures.ListAsync(query, cancellationToken);
+            foreach (var item in page.Items.Where(i => i.SourceType == SourceTypes.Web && i.Status is not (CaptureStatus.Captured or CaptureStatus.Processing)))
+            {
+                if (await content.ReadAsync(item.Id, Artifacts.Reading, cancellationToken) is null
+                    && await content.ReadAsync(item.Id, Artifacts.Html, cancellationToken) is not null
+                    && await captures.GetAsync(item.Id, cancellationToken) is { } stored)
+                {
+                    yield return stored;
+                }
+            }
+
+            query = query with { ContinuationToken = page.ContinuationToken };
+        }
+        while (query.ContinuationToken is not null);
+    }
+
+    private async Task<bool> MakeAsync(CaptureItem item, CancellationToken cancellationToken)
+    {
+        var context = new PipelineContext(item);
+        foreach (var name in extract.Inputs)
+        {
+            if (await content.ReadAsync(item.Id, name, cancellationToken) is not { } value)
+            {
+                return false;
+            }
+
+            context.Set(name, value);
+        }
+
+        await extract.RunAsync(context, cancellationToken);
+        return context.Get(Artifacts.Reading) is { } reading && await content.SaveAsync(item.Id, Artifacts.Reading, reading, cancellationToken);
+    }
+}

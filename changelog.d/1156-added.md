@@ -1,0 +1,1 @@
+- Squirrel now keeps a clean version of each article, without buttons, sign-up blocks and code between the sentences. Articles you saved before get it by themselves. (#1156)

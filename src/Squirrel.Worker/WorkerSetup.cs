@@ -126,7 +126,9 @@ public static class WorkerSetup
 
         services.AddSingleton<InstagramCaptionExtract>();
         services.AddSingleton<IHandler>(sp => sp.GetRequiredService<InstagramCaptionExtract>());
-        services.AddSingleton<IHandler, ReadabilityExtract>();
+        services.AddSingleton<ReadabilityExtract>();
+        services.AddSingleton<IHandler>(sp => sp.GetRequiredService<ReadabilityExtract>());
+        services.AddSingleton<IKindJob, ReadingBackfillJob>();
         services.AddSingleton<IHandler, ClaudeCodeHeadless>();
         services.AddSingleton(sp => CreateGitHubClient(web?.Invoke(), github, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IHandler, GitHubLinks>();
@@ -217,6 +219,7 @@ public static class WorkerSetup
         services.AddHostedService<ResearchLookCheck>();
         services.AddHostedService<KnowledgeMoveStarter>();
         services.AddHostedService<OwnerBackfillStarter>();
+        services.AddHostedService<ReadingBackfillStarter>();
         // D122: before the worker loop, so the first job already runs with the stored token.
         if (config.TryGetStoredValue("CLAUDE_CODE_OAUTH_TOKEN", out var storedToken))
         {
@@ -433,6 +436,33 @@ public sealed class KnowledgeMoveStarter(IKnowledgeStore knowledge, ILogger<Know
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex, "Moving the knowledge rows to their item owners failed; some rows may be in another user's graph. The next worker start tries again.");
+        }
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>Queues one <c>reading-backfill</c> job at start while a saved item has a page and no reading version. A failed check is logged.</summary>
+public sealed class ReadingBackfillStarter(ICaptureStore store, IContentStore content, ReadabilityExtract extract, IProcessingQueue queue, WorkerOptions options,
+    ILogger<ReadingBackfillStarter> logger, ILogger<ReadingBackfillJob> jobLogger) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!QueueLanes.Parse(options.Lanes).Contains(null))
+        {
+            return;
+        }
+
+        try
+        {
+            if (await new ReadingBackfillJob(store, content, extract, jobLogger).HasWorkAsync(cancellationToken))
+            {
+                await queue.EnqueueAsync(new ProcessingMessage(JobKinds.ReadingBackfill, ProcessingReason.Sweep, Kind: JobKinds.ReadingBackfill), cancellationToken);
+            }
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "The reading-backfill job could not be queued at start; the next start tries again.");
         }
     }
 

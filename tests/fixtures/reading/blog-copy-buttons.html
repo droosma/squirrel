@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head><title>Planning a garden with a text file</title><meta property="og:title" content="Planning a garden with a text file"></head>
+<body>
+<nav><a href="/">Home</a> <a href="/about">About</a></nav>
+<main><article>
+<h1>Planning a garden with a text file</h1>
+<p class="byline">By Sam Field · 3 March 2026 · 4 min read</p>
+<p>The garden planner keeps every bed in one small file, so a whole season fits on a single screen. You can read it on the train and change it in the shed without any account.</p>
+<h2>Install the planner</h2>
+<p>Each bed has a name, a size and a list of plants, and the planner warns you when two neighbours compete for light. That warning saved my tomatoes twice last summer.</p>
+<div class="code-block"><div class="code-header"><span>CODEShell</span><button class="copy-button">Copy</button></div><pre><code>tool install garden-planner
+garden init --beds 4</code></pre></div>
+<p>I rebuilt the old spreadsheet because it lost rows whenever two people edited it at once. The new format is plain text, which means that a mistake is easy to find and easy to undo. Run <code>garden check</code> after each change.</p>
+<div class="snippet"><div class="label">PROMPT</div><pre><code>Plan four beds for a small city garden.</code></pre></div>
+<p>The file below is the whole configuration of my own garden, so you can start from it and remove what you do not grow.</p>
+<div class="box">CODEJSON<button aria-label="Copy code">⧉</button><pre><code>{ "beds": 4, "frost": "April" }</code></pre></div>
+<div class="output"><span>Output</span><div class="copy-to-clipboard">Copy</div><pre><code>4 beds planned, 0 warnings</code></pre></div>
+<p>Then run it again:</p>
+<pre><code>garden check</code></pre>
+<p>The finished tool keeps every bed in one small file, so a whole season fits on a single screen. You can read it on the train and change it in the shed without any account.</p>
+</article></main>
+<footer>Example footer</footer>
+</body>
+</html>

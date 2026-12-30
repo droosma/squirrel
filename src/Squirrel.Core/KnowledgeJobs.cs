@@ -19,6 +19,9 @@ public static class JobKinds
     /// <summary><c>ItemId</c> is this same literal: the job is not about one item. It runs in the default lane (docs/pipeline-contract.md "Owner backfill").</summary>
     public const string OwnerBackfill = "owner-backfill";
 
+    /// <summary><c>ItemId</c> is this same literal. It runs in the default lane (docs/pipeline-contract.md "Reading version").</summary>
+    public const string ReadingBackfill = "reading-backfill";
+
     /// <summary><c>ItemId</c> is the ask id. It runs in lane <c>ask</c> (docs/pipeline-contract.md "Asks").</summary>
     public const string Ask = "ask";
 
