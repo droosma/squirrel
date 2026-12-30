@@ -7,16 +7,20 @@ export const offOnPurpose = {
   mutation: 'Switched on by hand after the merge of #1146; this line then goes.',
 };
 
-export function workflowsFromGitHub(repository = process.env.GITHUB_REPOSITORY) {
-  const lines = execFileSync('gh', ['api', '--paginate', `repos/${repository}/actions/workflows`, '--jq', '.workflows[] | [.name, .state] | @json'], {
+export function parseWorkflows(text) {
+  return text.split('\n').filter(Boolean).map((line) => {
+    const [name, state] = [JSON.parse(line)].flat();
+    if (typeof name !== 'string' || typeof state !== 'string') throw new SyntaxError(`not a name and a state: ${line}`);
+    return { name, state };
+  });
+}
+
+export function workflowsFromGitHub(exec = execFileSync, repository = process.env.GITHUB_REPOSITORY) {
+  return parseWorkflows(exec('gh', ['api', '--paginate', `repos/${repository}/actions/workflows`, '--jq', '.workflows[] | [.name, .state] | @json'], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'inherit'],
     timeout: 60_000,
-  });
-  return lines.split('\n').filter(Boolean).map((line) => {
-    const [name, state] = JSON.parse(line);
-    return { name, state };
-  });
+  }));
 }
 
 export function run(list = workflowsFromGitHub, allowed = offOnPurpose, log = console.log) {
@@ -25,12 +29,20 @@ export function run(list = workflowsFromGitHub, allowed = offOnPurpose, log = co
     workflows = list();
     if (workflows.length === 0) throw new Error('the list is empty');
   } catch (error) {
+    if (error instanceof SyntaxError) {
+      log(`::error::The answer of GitHub cannot be read: ${error.message.split('\n')[0]}`);
+      return 1;
+    }
     log(`::warning::The state of the workflows is not known, GitHub gave no answer: ${error.message.split('\n')[0]}`);
     return 0;
   }
   let off = 0;
   for (const { name, state } of workflows) {
-    if (state === 'active' || state === 'deleted') continue;
+    if (state === 'deleted') continue;
+    if (state === 'active') {
+      if (Object.hasOwn(allowed, name)) log(`::warning::The workflow "${name}" is active again. Remove its line from tools/workflow-state.mjs.`);
+      continue;
+    }
     if (Object.hasOwn(allowed, name)) {
       log(`workflow "${name}" is off on purpose (${state}): ${allowed[name]}`);
       continue;

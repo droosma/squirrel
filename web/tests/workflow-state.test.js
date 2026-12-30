@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { run } from '../../tools/workflow-state.mjs';
+import { run, workflowsFromGitHub } from '../../tools/workflow-state.mjs';
 
 function check(list, allowed = {}) {
   const said = [];
@@ -28,6 +28,30 @@ test('no answer of GitHub is a warning, not a failure', () => {
     const { status, out } = check(list);
     assert.equal(status, 0);
     assert.match(out, /^::warning::/);
+  }
+});
+
+test('an active workflow that is still listed as off is a warning', () => {
+  const { status, out } = check(() => [{ name: 'orders', state: 'active' }], { orders: 'no orders in this month' });
+  assert.equal(status, 0);
+  assert.match(out, /^::warning::.*"orders" is active again/);
+});
+
+test('the workflows come from the GitHub API, one name and state on each line', () => {
+  let call;
+  const list = workflowsFromGitHub((command, args) => {
+    call = [command, ...args];
+    return '["ci","active"]\n["mutation","disabled_manually"]\n';
+  }, 'o/r');
+  assert.deepEqual(call, ['gh', 'api', '--paginate', 'repos/o/r/actions/workflows', '--jq', '.workflows[] | [.name, .state] | @json']);
+  assert.deepEqual(list, [{ name: 'ci', state: 'active' }, { name: 'mutation', state: 'disabled_manually' }]);
+});
+
+test('an answer that cannot be read fails', () => {
+  for (const answer of ['<html>', '{"name":"ci"}', '[1,2]']) {
+    const { status, out } = check(() => workflowsFromGitHub(() => answer, 'o/r'));
+    assert.equal(status, 1, answer);
+    assert.match(out, /^::error::The answer of GitHub cannot be read/);
   }
 });
 
