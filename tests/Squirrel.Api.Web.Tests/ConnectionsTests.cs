@@ -465,13 +465,13 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
     public async Task Another_users_items_never_appear()
     {
         var theirs = await Reel("Their reel", "github:43");
-        var found = await FoundItem();
+        var found = await FoundItem("onlyhere");
         Assert.False(await Service<IKnowledgeStore>().AddLinkAsync(Mine, new KnowledgeLink(KnowledgeModel.Mentions, theirs, found, "model", theirs), default));
         var (service, _) = ServiceWithEdges(new ItemEdge(theirs, found, DateTimeOffset.UnixEpoch));
         var scope = new OwnerScope(new ItemOwner("github", "42"), IncludeUnowned: false);
 
         var item = (await service.GetAsync(scope, found, default))!;
-        var listed = (await service.ListAsync(scope, new CaptureQuery([], [], null, 100), default)).Items.Single(i => i.Id == found);
+        var listed = (await service.ListAsync(scope, new CaptureQuery([], [], null, 100) { Terms = ["onlyhere"] }, default)).Items.Single(i => i.Id == found);
 
         Assert.Null(item.FoundVia);
         Assert.Null(item.Related);
