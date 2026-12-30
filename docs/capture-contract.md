@@ -8,7 +8,7 @@ Targets: the self-hosted host implements every endpoint. Azure is a capture-only
 
 ## What is new in v40
 
-v40 shows the steps of an update ([#1171](https://github.com/droosma/squirrel/issues/1171)): the update shape of `GET /api/update` and of the 202 answer of `POST /api/update` has the fields `step`, `stepAt`, `startedAt`, `progress`, `size`, `steps` and `news` ("The update shape"). It is additive: no field or route of v40 goes away, and the `schemaVersion` of capture bodies stays 2. A client of an earlier release ignores them. Self-hosted host only (D47).
+v40 shows the steps of an update ([#1171](https://github.com/droosma/squirrel/issues/1171)): the update shape of `GET /api/update` and of the 202 answer of `POST /api/update` has the fields `step`, `stepAt`, `startedAt`, `progress`, `size`, `steps` and `news` ("The update shape"). It is additive: no field or route of v39 goes away, and the `schemaVersion` of capture bodies stays 2. A client of an earlier release ignores them. Self-hosted host only (D47).
 
 ## What is new in v39
 
