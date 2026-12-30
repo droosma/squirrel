@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +37,7 @@ State 3: <Overwrite line 10, col 1 to line 10, col 20 of module M>
 `;
 
 // `settings` maps a case to what the fake TLC prints and its exit code.
-function check(settings, { jar = 'jar', args = [], java = '21.0.1', docker = true, path = process.env.PATH } = {}) {
+function check(settings, { jar = 'jar', args = [], java = '21.0.1', docker = true, path = process.env.PATH, free = 16, jobs } = {}) {
   const dir = temp();
   const sha = createHash('sha256').update('jar').digest('hex');
   write(join(dir, 'formal/check.sh'), script.replace(/^sha=.*$/m, `sha=${sha}`), 0o755);
@@ -47,7 +47,18 @@ function check(settings, { jar = 'jar', args = [], java = '21.0.1', docker = tru
     write(join(dir, `out/M.${name}.cfg`), output);
     write(join(dir, `out/M.${name}.cfg.status`), String(status));
   }
-  const tlc = `while [ "$1" != -config ]; do shift; done
+  write(join(dir, 'meminfo'), `MemTotal: 99999999 kB\nMemAvailable: ${Math.round(free * 1024 * 1024)} kB\n`);
+  const tlc = `args="$*"
+while [ "$1" != -config ]; do
+  case $1 in
+    -Djava.io.tmpdir=*) tmp=\${1#*=}; [ -d "$tmp" ] && [ -z "$(ls -A "$tmp")" ] && touch "$tmp/Naturals.tla" || tmp=unusable ;;
+  esac
+  shift
+done
+echo "$args" >>"${dir}/java-args"
+echo start >>"${dir}/runs"
+sleep "\${FAKE_SECONDS:-0}"
+echo end >>"${dir}/runs"
 cat "${dir}/out/$2"
 exit "$(cat "${dir}/out/$2.status")"
 `;
@@ -63,11 +74,17 @@ ${tlc}`, 0o755);
   write(cached, jar);
   const run = spawnSync('bash', [join(dir, 'formal/check.sh'), ...args], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${join(dir, 'bin')}:${path}`, TLA_CACHE: join(dir, 'cache') },
+    env: {
+      ...process.env, PATH: `${join(dir, 'bin')}:${path}`, TLA_CACHE: join(dir, 'cache'), TLA_MEMINFO: join(dir, 'meminfo'),
+      TLA_JOBS: jobs ?? '', FAKE_SECONDS: jobs !== undefined || free !== 16 ? '1' : '0',
+    },
   });
   const recorded = join(dir, 'docker-args');
   const dockerArgs = existsSync(recorded) ? readFileSync(recorded, 'utf8').trimEnd().split('\n') : null;
-  return { status: run.status, out: run.stdout + run.stderr, dir, jar: cached, dockerArgs };
+  const lines = (name) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8').trimEnd().split('\n') : []);
+  let running = 0;
+  const atOnce = Math.max(0, ...lines('runs').map((line) => (running += line === 'start' ? 1 : -1)));
+  return { status: run.status, out: run.stdout + run.stderr, dir, jar: cached, dockerArgs, atOnce, javaArgs: lines('java-args') };
 }
 
 test('a rule that holds and a planted fault that is found pass, with the steps in words', () => {
@@ -120,11 +137,70 @@ test('an older Java runs TLC in Docker, with the model and the jar read only', (
   assert.match(run.out, /^M\.today: 7 situations, \d+ s, ok$/m);
   const image = /^image=(.*)$/m.exec(script)[1];
   assert.deepEqual(run.dockerArgs, [
-    'run', '--rm', '--network', 'none', '--user', `${process.getuid()}:${process.getgid()}`, '-w', '/formal',
+    'run', '--rm', '--network', 'none', '--memory', '1536m', '--memory-swap', '1536m', '--user', `${process.getuid()}:${process.getgid()}`, '-w', '/formal',
     '-v', `${join(run.dir, 'formal')}:/formal:ro`, '-v', `${run.jar}:/tla2tools.jar:ro`, image,
-    'java', '-XX:+UseParallelGC', '-cp', '/tla2tools.jar', 'tlc2.TLC', '-metadir', '/tmp/states', '-config', 'M.today.cfg', 'M.tla',
+    'java', '-Xmx1024m', '-XX:+UseParallelGC', '-cp', '/tla2tools.jar', 'tlc2.TLC', '-metadir', '/tmp/states', '-config', 'M.today.cfg', 'M.tla',
   ]);
 });
+
+test('Java gets the same memory limit, and each run a temp folder and a state folder of its own', () => {
+  const run = check({ first: [passes, 0], second: [passes, 0] });
+  assert.equal(run.status, 0, run.out);
+  const folders = run.javaArgs.map((args) => {
+    assert.match(args, /^-Xmx1024m /);
+    const tmp = / -Djava\.io\.tmpdir=(\S+)/.exec(args)[1];
+    const states = / -metadir (\S+)/.exec(args)[1];
+    assert.equal(dirname(states), dirname(tmp));
+    assert.equal(existsSync(tmp), false);
+    return dirname(tmp);
+  });
+  assert.equal(new Set(folders).size, 2);
+});
+
+test('a run removes its folder before the next run starts', () => {
+  const dir = temp();
+  const kept = join(dir, 'kept');
+  write(join(dir, 'rm'), `#!/usr/bin/env bash
+case "$2" in */run/*) echo "$2" >>"${kept}" ;; esac
+exec /bin/rm "$@"
+`, 0o755);
+  const run = check({ first: [passes, 0], second: [passes, 0] }, { path: `${dir}:${process.env.PATH}` });
+  assert.equal(run.status, 0, run.out);
+  assert.equal(new Set(readFileSync(kept, 'utf8').trimEnd().split('\n')).size, 2);
+});
+
+const six = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map((name) => [name, [passes, 0]]));
+
+test('little free memory gives one run at a time, and more memory gives no more than 4', () => {
+  assert.equal(check(six, { free: 1 }).atOnce, 1);
+  assert.equal(check(six, { free: 2.9 }).atOnce, 1);
+  assert.equal(check(six, { free: 3 }).atOnce, Math.min(2, availableParallelism()));
+  assert.equal(check(six, { free: 64 }).atOnce, Math.min(4, availableParallelism()));
+});
+
+test('TLA_JOBS sets the number of runs at the same time', () => {
+  assert.equal(check(six, { free: 1, jobs: '3' }).atOnce, 3);
+  const run = check(six, { jobs: 'many' });
+  assert.equal(run.status, 1, run.out);
+  assert.match(run.out, /TLA_JOBS must be a number of 1 or more, not many/);
+});
+
+for (const [name, output, status] of [
+  ['TLC itself', 'Error: Java ran out of memory during liveness checking.  Running Java with a larger memory\n', 1],
+  ['a Java error', 'Exception in thread "main" java.lang.OutOfMemoryError: Java heap space\n', 1],
+  ['a JVM that cannot start', '# There is insufficient memory for the Java Runtime Environment to continue.\n', 1],
+  ['a killed run', 'Computing initial states...\n', 137],
+  ['a kill after a broken rule', breaks('Kept'), 137],
+]) {
+  test(`a run without enough memory (${name}) fails the check and does not say that a rule is broken`, () => {
+    for (const setting of ['today', 'planted-Kept']) {
+      const run = check({ [setting]: [output, status] });
+      assert.equal(run.status, 1, run.out);
+      assert.match(run.out, new RegExp(`FAULT: TLC ran out of memory \\(exit ${status}\\)$`, 'm'));
+      assert.doesNotMatch(run.out, /is broken|to break|The user writes/);
+    }
+  });
+}
 
 test('an older Java without Docker stops with a clear text', () => {
   const tools = temp();

@@ -26,6 +26,16 @@ formal/check.sh VaultWrite  # each setting of one model
 
 You need Java 17 or later, or else Docker. The first run downloads TLC (a fixed version with a fixed SHA-256) to `~/.cache/squirrel-tla`. The large models take minutes.
 
+### Memory
+
+Each run of TLC has a Java heap of 1 GB. With Docker, its container has a limit of 1.5 GB. The script starts one run for each 1.5 GB of memory that is free at the start: at least 1 and at most 4, and no more than the processors. It reads the free memory from `/proc/meminfo`. Without that file, it starts one run at a time. To set the number yourself:
+
+```sh
+TLA_JOBS=2 formal/check.sh
+```
+
+Each run has its own temp folder and its own state folder. TLC unpacks its standard modules to the temp folder, so two runs that share it can fail by chance. A run that does not have enough memory gives `FAULT: TLC ran out of memory`. That says nothing about the rules. When a new setting needs more memory, make its numbers smaller, or change `heap` and `limit` in the script.
+
 The script prints one line for each setting:
 
 ```
