@@ -203,7 +203,7 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
         // SmartReader and AngleSharp take no cancellation token: parse on a thread we can abandon on timeout.
         var clock = Stopwatch.StartNew();
         var parse = new TaskCompletionSource<(PageMetadata, Article)>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var reading = new TaskCompletionSource<ReadingResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reading = new TaskCompletionSource<ReadingResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var web = context.Item.SourceType == SourceTypes.Web;
         var thread = new Thread(() =>
         {
@@ -214,21 +214,19 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
                 var article = new Reader(page.FinalUrl.AbsoluteUri, document) { ContinueIfNotReadable = true }.GetArticle();
                 var text = CleanText(article.TextContent);
                 parse.TrySetResult((metadata, article));
-                try
+                if (web && text.Length >= options.MinTextLength)
                 {
-                    reading.TrySetResult(web && text.Length >= options.MinTextLength
-                        ? Read(page, article, metadata.Title ?? NullIfEmpty(article.Title), metadata.Language, text)
-                        : null);
-                }
-                catch (Exception e)
-                {
-                    reading.TrySetException(e);
+                    reading.TrySetResult(Read(page, article, metadata.Title ?? NullIfEmpty(article.Title), metadata.Language, text));
                 }
             }
             catch (Exception e)
             {
                 parse.TrySetException(e);
-                reading.TrySetResult(null);
+                reading.TrySetException(e);
+            }
+            finally
+            {
+                reading.TrySetCanceled();
             }
         }) { IsBackground = true };
         thread.Start();
@@ -280,12 +278,11 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
         return StepOutcome.Done(result);
     }
 
-    private async Task<JsonObject> ReadingAsync(PipelineContext context, Task<ReadingResult?> reading, TimeSpan left, CancellationToken cancellationToken)
+    private async Task<JsonObject> ReadingAsync(PipelineContext context, Task<ReadingResult> reading, TimeSpan left, CancellationToken cancellationToken)
     {
         try
         {
-            var made = await reading.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, cancellationToken)
-                ?? throw new InvalidOperationException("No reading version.");
+            var made = await reading.WaitAsync(TimeSpan.FromTicks(Math.Max(0, left.Ticks)), cancellationToken);
             context.Set(Artifacts.Reading, JsonSerializer.Serialize(made.Version, SquirrelJson.Options));
             return made.Summary();
         }

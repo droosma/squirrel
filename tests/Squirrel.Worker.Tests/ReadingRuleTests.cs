@@ -203,6 +203,100 @@ public class ReadingRuleTests
         Assert.Equal(["paragraph: " + Filler, "code: run"], Lines(Build(document.Body!.InnerHtml)));
     }
 
+    [Theory]
+    [InlineData("<button>Copy</button>", 0)]
+    [InlineData("<div><span>Shell</span><i></i><i></i><i></i><i></i><i></i><i></i><i></i><button>Copy</button></div>", 0)]
+    [InlineData("<div><div><div><div><pre>run</pre></div></div></div></div>", 0)]
+    [InlineData("<div><span>Shell</span><button>Copy</button><button>Copy</button></div>", 1)]
+    [InlineData("<div>Shell</div><!-- a comment --><pre>run</pre>", 1)]
+    [InlineData("<div><span>Shell</span> <span>code</span></div><pre>run</pre>", 1)]
+    public void A_label_is_marked_once_and_only_near_its_code_block(string html, int labels)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+
+        ReadingVersion.Mark(document);
+
+        Assert.Equal(labels, document.QuerySelectorAll("[data-squirrel-label]").Count(mark => mark.TextContent == "Shell"));
+    }
+
+    [Theory]
+    [InlineData("<ul><li>Read more <a href=\"/a\">here</a></li></ul>")]
+    [InlineData("<dl><dt>Read more <a href=\"/a\">here</a></dt></dl>")]
+    [InlineData("<dl><dd>Read more <a href=\"/a\">here</a></dd></dl>")]
+    [InlineData("<table><tr><td>Read more <a href=\"/a\">here</a></td><td><p>x</p></td></tr></table>")]
+    [InlineData("<table><tr><th>Read more <a href=\"/a\">here</a></th><td><p>x</p></td></tr></table>")]
+    [InlineData("<h3>Read more <a href=\"/a\">here</a></h3>")]
+    public void A_heading_a_list_item_or_a_cell_with_a_link_stays(string html)
+    {
+        var result = Build($"<p>{Filler}</p>{html}");
+
+        Assert.Contains(result.Version.Blocks, b => b.Text == "Read more here");
+    }
+
+    [Fact]
+    public void A_long_block_with_a_button_in_a_small_box_stays()
+    {
+        var result = Build($"<p>{Filler} Sign up for news. <span><button>Go</button></span></p>");
+
+        Assert.Equal(["paragraph: " + Filler + " Sign up for news."], Lines(result));
+    }
+
+    [Fact]
+    public void Keys_samples_and_the_captions_of_a_large_table_are_kept()
+    {
+        var result = Build($"<p>{Filler} Press <kbd>Ctrl[1]</kbd> for <samp>ok[2]</samp>.</p><code><pre>run</pre></code><pre></pre><table><caption>Beds</caption><tr><td><p>North</p></td></tr></table>");
+
+        Assert.Equal(["paragraph: " + Filler + " Press Ctrl[1] for ok[2].", "code: run", "caption: Beds", "paragraph: North"], Lines(result));
+    }
+
+    [Theory]
+    [InlineData("<sup></sup>", "x")]
+    [InlineData("<sup>[a]</sup>", "x[a]")]
+    [InlineData("<sup>[1234]</sup>", "x[1234]")]
+    [InlineData("<sup>2</sup>", "x2")]
+    [InlineData("<sup>[2]</sup>", "x")]
+    public void Only_a_number_of_a_footnote_is_a_footnote_mark(string sup, string word)
+    {
+        var result = Build($"<p>{Filler} See x{sup}.</p>");
+
+        Assert.Equal(["paragraph: " + Filler + $" See {word}."], Lines(result));
+    }
+
+    [Theory]
+    [InlineData(".")]
+    [InlineData("!")]
+    [InlineData("?")]
+    [InlineData("…")]
+    [InlineData("。")]
+    [InlineData("！")]
+    [InlineData("？")]
+    [InlineData(":")]
+    [InlineData("：")]
+    public void A_dated_line_with_an_end_mark_is_no_byline(string mark)
+    {
+        Assert.Equal(2, Build($"<p>By Sam on 3 March 2026{mark}</p><p>{Filler}</p>").Version.Blocks.Count);
+    }
+
+    [Theory]
+    [InlineData("By")]
+    [InlineData("Door")]
+    public void A_line_with_a_long_name_of_the_author_is_out_at_the_start(string by)
+    {
+        const string Author = "The garden club of the north side";
+
+        var result = Build($"<p>{by} {Author}</p><p>{Filler}</p>", author: Author);
+
+        Assert.Equal(["paragraph: " + Filler], Lines(result));
+    }
+
+    [Theory]
+    [InlineData("<blockquote>3 March 2026</blockquote>")]
+    [InlineData("<p>On 3 March 2026 the town council of the north side met about the seeds again</p>")]
+    public void A_quote_and_a_long_line_with_a_date_are_no_byline(string line)
+    {
+        Assert.Equal(2, Build($"{line}<p>{Filler}</p>").Version.Blocks.Count);
+    }
+
     [Fact]
     public void Code_in_a_table_cell_keeps_its_brackets()
     {

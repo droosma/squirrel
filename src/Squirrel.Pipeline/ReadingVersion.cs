@@ -56,6 +56,7 @@ public static partial class ReadingVersion
     private const int LinkParagraphWords = 12;
     private const int BylineRest = 6;
     private const int ItemBylineRest = 2;
+    private const string SentenceMarks = ".!?…。！？";
     private const string NeverALabel = "h1,h2,h3,h4,h5,h6,li,td,th,dt,dd,pre,code";
     private const string ListPhrases = @"related (articles|posts|stories)|read (next|more)|you (may|might) also like|lees (ook|meer|verder)|gerelateerde (artikelen|berichten)|gerelateerd";
 
@@ -70,6 +71,10 @@ public static partial class ReadingVersion
         "main", "menu", "nav", "ol", "optgroup", "option", "p", "pre", "search", "section", "summary", "table", "tbody", "td", "tfoot", "th",
         "thead", "tr", "ul",
     };
+
+    private static readonly HashSet<string> NotOfALine = new(StringComparer.Ordinal) { "pre", "script", "style", "svg" };
+
+    private static readonly HashSet<string> NotOutside = new(NotOfALine, StringComparer.Ordinal) { "code", "h1", "h2", "h3", "h4", "h5", "h6" };
 
     private static readonly HashSet<string> LabelWords = new(StringComparer.Ordinal)
     {
@@ -109,12 +114,12 @@ public static partial class ReadingVersion
 
     public static ReadingResult Make(FetchedPage page, Article article, string? title, string? language, string text)
     {
-        var html = article.Content ?? "";
+        var html = article.Content!;
         var document = new HtmlParser().ParseDocument(page.Html);
         if (Mark(document) > 0)
         {
             // A second parse, so the marks never change `text`.
-            html = new Reader(page.FinalUrl.AbsoluteUri, document) { ContinueIfNotReadable = true }.GetArticle().Content ?? "";
+            html = new Reader(page.FinalUrl.AbsoluteUri, document) { ContinueIfNotReadable = true }.GetArticle().Content!;
         }
 
         return Build(html, title, article.Author, language, text);
@@ -126,7 +131,7 @@ public static partial class ReadingVersion
         var marks = MarkAsking(document);
         foreach (var control in document.QuerySelectorAll("button,[role=button],[class*=copy],[class*=Copy]").Where(IsCopyControl).ToList())
         {
-            if (control.LocalName != "button" && control.Closest(NeverALabel) is null && !HasCodeBlock(control) && IsLabel(control.TextContent))
+            if (control.LocalName != "button" && control.Closest(NeverALabel) is null && control.QuerySelector("pre") is null && IsLabel(control.TextContent))
             {
                 marks += control.Descendants<IText>().ToList().Sum(text => SetMark(document, text, Label));
             }
@@ -143,10 +148,10 @@ public static partial class ReadingVersion
             }
 
             // A label is judged by all the text of its block: inline markup splits one sentence into several short text nodes.
-            var lines = box.Descendants<IText>().Where(t => t.ParentElement is { } p && p.Closest("pre") is null && !IsCodeBlockOrControl(p, box)).GroupBy(t => BlockOf(t, box)).ToList();
+            var lines = box.Descendants<IText>().Where(t => t.ParentElement is { } p && p.Closest("pre") is null && !IsInside(p, box, NotOfALine)).GroupBy(t => BlockOf(t, box)).ToList();
             foreach (var line in lines.Where(l => IsLabel(string.Concat(l.Select(t => t.Data)))))
             {
-                foreach (var text in line.Where(t => !InsideCodeOrControl(t.ParentElement!, box) && t.ParentElement!.Closest(NeverALabel) is null).ToList())
+                foreach (var text in line.Where(t => t.ParentElement!.Closest(NeverALabel) is null).ToList())
                 {
                     marks += SetMark(document, text, Label);
                 }
@@ -156,9 +161,10 @@ public static partial class ReadingVersion
         foreach (var pre in document.QuerySelectorAll("pre"))
         {
             INode node = pre;
-            for (var up = 0; up < 3 && node.ParentElement is { } parent && PreviousContent(node) is null; up++)
+            // The head of the document is before its body, so this never climbs above the body.
+            for (var up = 0; up < 3 && PreviousContent(node) is null; up++)
             {
-                node = parent;
+                node = node.ParentElement!;
             }
 
             if (PreviousContent(node) is IElement head && head.Closest(NeverALabel) is null && head.QuerySelector("pre,h1,h2,h3,h4,h5,h6,li,td,th,dt,dd") is null)
@@ -174,13 +180,11 @@ public static partial class ReadingVersion
         return marks;
     }
 
-    private static bool HasCodeBlock(IElement element) => element.Closest("pre") is not null || element.QuerySelector("pre") is not null;
-
     // Only the box directly around a control asks, and only a short one: in a large box a button says nothing about a sentence.
     private static int MarkAsking(IDocument document)
     {
         var boxes = document.QuerySelectorAll("button,form,input:not([type=hidden]):not([type=checkbox]):not([type=radio]),[role=button],[role=form]")
-            .Where(c => !IsCopyControl(c) && c.ParentElement?.Closest("form,[role=form]") is null)
+            .Where(c => !IsCopyControl(c) && c.ParentElement!.Closest("form,[role=form]") is null)
             .Select(c => c.ParentElement)
             .OfType<IElement>()
             .Where(box => box.LocalName is not ("body" or "main" or "article"))
@@ -331,12 +335,12 @@ public static partial class ReadingVersion
         var text = Prose(element);
         return !IsHeading(element) && element.LocalName is not ("li" or "dt" or "dd" or "td" or "th")
             && Words(text) <= LinkParagraphWords && ListPhraseStart().IsMatch(text)
-            && element.QuerySelectorAll("a[href]").Concat(element.LocalName == "a" ? [element] : []).Any(LeavesPage);
+            && element.QuerySelectorAll("a[href]").Any(LeavesPage);
     }
 
-    private static bool IsSentence(string text) => text is [.., '.' or '!' or '?' or '…' or '。' or '！' or '？'];
+    private static bool IsSentence(string text) => SentenceMarks.Contains(text.LastOrDefault());
 
-    private static bool LeavesPage(IElement link) => link.GetAttribute("href") is { } href && !href.Contains('#', StringComparison.Ordinal);
+    private static bool LeavesPage(IElement link) => !link.GetAttribute("href")!.Contains('#', StringComparison.Ordinal);
 
     private static List<string> Missing(string content, List<ReadingBlock> blocks)
     {
@@ -537,7 +541,7 @@ public static partial class ReadingVersion
 
         private string Cell(IElement cell) => Spaces().Replace(string.Concat(cell.Descendants<IText>().Select(t =>
         {
-            if (t.ParentElement is { } parent && IsInCode(parent))
+            if (IsInCode(t.ParentElement!))
             {
                 return t.Data;
             }
@@ -576,7 +580,7 @@ public static partial class ReadingVersion
 
     // The words of a block without its code. With a space between the parts: TextContent glues the parts of a line together.
     private static string Prose(IElement element) => Spaces().Replace(string.Join(' ', element.Descendants<IText>()
-        .Where(t => t.ParentElement is not { } parent || !IsInCode(parent))
+        .Where(t => !IsInCode(t.ParentElement!))
         .Select(t => t.Data)), " ").Trim().Replace(" .", ".", StringComparison.Ordinal);
 
     private static int Words(string text)
@@ -601,7 +605,7 @@ public static partial class ReadingVersion
 
     private static string Normal(string? text) => Spaces().Replace(text ?? "", " ").Trim().ToLowerInvariant();
 
-    private static bool EndsSentence(string text) => text.TrimEnd() is [.., ':' or '：'] || IsSentence(text.TrimEnd());
+    private static bool EndsSentence(string text) => IsSentence(text.TrimEnd()) || ":：".Contains(text.TrimEnd().LastOrDefault());
 
     private static bool IsLabel(string text)
     {
@@ -635,26 +639,14 @@ public static partial class ReadingVersion
 
     /// <summary>The text of a box without its code and its controls.</summary>
     private static string Outside(IElement box) =>
-        string.Join(' ', box.Descendants<IText>().Where(t => t.ParentElement is { } p && !InsideCodeOrControl(p, box)).Select(t => t.Data));
+        string.Join(' ', box.Descendants<IText>().Where(t => !IsInside(t.ParentElement!, box, NotOutside)).Select(t => t.Data));
 
-    private static bool IsCodeBlockOrControl(IElement element, IElement box)
+    // True for text of a part with one of these names or of a copy control, and for all text of a box that is code.
+    private static bool IsInside(IElement element, IElement box, HashSet<string> names)
     {
-        for (var e = element; e is not null && e != box; e = e.ParentElement)
+        for (var e = element; e != box; e = e.ParentElement!)
         {
-            if (e.LocalName is "pre" or "script" or "style" or "svg" || IsCopyControl(e))
-            {
-                return true;
-            }
-        }
-
-        return box.LocalName is "pre" or "code";
-    }
-
-    private static bool InsideCodeOrControl(IElement element, IElement box)
-    {
-        for (var e = element; e is not null && e != box; e = e.ParentElement)
-        {
-            if (e.LocalName is "pre" or "code" or "script" or "style" or "svg" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" || IsCopyControl(e))
+            if (names.Contains(e.LocalName) || IsCopyControl(e))
             {
                 return true;
             }
@@ -677,7 +669,8 @@ public static partial class ReadingVersion
     // The mark is on a span around the text: Readability can rename the element of a label and drop its attributes.
     private static int SetMark(IDocument document, IText text, string name)
     {
-        if (string.IsNullOrWhiteSpace(text.Data) || text.Parent is not IElement parent || parent.HasAttribute(name))
+        var parent = text.ParentElement!;
+        if (string.IsNullOrWhiteSpace(text.Data) || parent.HasAttribute(name))
         {
             return 0;
         }

@@ -89,7 +89,7 @@ public sealed class ReadingBackfillJob(ICaptureStore captures, IContentStore con
         if (context.Get(Artifacts.Reading) is not { Length: > 0 } reading)
         {
             logger.LogWarning("{ItemId}: the reading version could not be made: {Error}", item.Id,
-                (string?)outcome.Result?["reading"]?["error"] ?? outcome.Error);
+                (string?)outcome.Result!["reading"]?["error"] ?? outcome.Error);
             return false;
         }
 
