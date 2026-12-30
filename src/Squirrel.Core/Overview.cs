@@ -36,10 +36,10 @@ public sealed class OverviewGroups
             .Where(c => c.Saved.Count > 0)
             .ToDictionary(c => c.Id, c => c.Saved, StringComparer.Ordinal);
         folded = copies.Keys.ToHashSet(StringComparer.Ordinal);
+        var homes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var id in known.Select(e => e.To).Distinct(StringComparer.Ordinal))
         {
-            var node = nodes[id];
-            if (node.Client != CaptureClients.Found)
+            if (nodes[id].Client != CaptureClients.Found)
             {
                 continue;
             }
@@ -57,16 +57,16 @@ public sealed class OverviewGroups
             else if (posts[id].FirstOrDefault(p => !nodes[p].Archived && HoldsFinds(p)) is { } home)
             {
                 folded.Add(id);
-                if (!node.Archived)
-                {
-                    if (!made.TryGetValue(home, out var list))
-                    {
-                        made[home] = list = [];
-                    }
-
-                    list.Add(node);
-                }
+                homes[id] = home;
             }
+        }
+
+        foreach (var home in homes.Values.Distinct(StringComparer.Ordinal))
+        {
+            made[home] = finds[home].Distinct(StringComparer.Ordinal)
+                .Where(id => homes.GetValueOrDefault(id) == home && !nodes[id].Archived)
+                .Select(id => nodes[id])
+                .ToList();
         }
     }
 

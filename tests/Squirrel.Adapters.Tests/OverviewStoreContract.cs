@@ -154,6 +154,33 @@ public abstract class OverviewStoreContract
     }
 
     [Fact]
+    public async Task A_post_gives_its_finds_in_its_own_order_when_an_archived_post_named_one_of_them_first()
+    {
+        await StartAsync();
+        await PostWithFindsAsync("first", "shared");
+        await PostWithFindsAsync("second", "b1", "b2", "b3", "b4", "b5");
+        await MentionAsync("second", "shared");
+        await stores.Items.UpdateAsync(new OwnerScope(OwnerA, false), "first", i => i with { ArchivedAt = i.UpdatedAt }, Ct);
+
+        Assert.Equal("second[b1,b2,b3,b4,b5,shared]", await ListAsync());
+    }
+
+    [Fact]
+    public async Task A_post_that_was_read_last_gives_its_finds_in_its_own_order()
+    {
+        await StartAsync();
+        await ItemAsync("first");
+        await ItemAsync("second");
+        await FoundAsync("own");
+        await FoundAsync("shared");
+        await MentionAsync("second", "shared");
+        await MentionAsync("first", "own");
+        await MentionAsync("first", "shared");
+
+        Assert.Equal("second first[own,shared]", await ListAsync());
+    }
+
+    [Fact]
     public async Task A_saved_copy_is_the_one_entry_when_the_post_is_archived()
     {
         await StartAsync();
