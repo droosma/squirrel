@@ -442,12 +442,16 @@ public sealed class KnowledgeMoveStarter(IKnowledgeStore knowledge, ILogger<Know
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
-/// <summary>Queues one <c>reading-backfill</c> job at start while a saved item has a page and no reading version. A failed check is logged.</summary>
+/// <summary>
+/// Queues one <c>reading-backfill</c> job at start while a saved item has a page and no reading version. The check runs in the background: it reads
+/// the artifacts of the items one by one. A failed check is logged.
+/// </summary>
 public sealed class ReadingBackfillStarter(ICaptureStore store, IContentStore content, ReadabilityExtract extract, IProcessingQueue queue, WorkerOptions options,
-    ILogger<ReadingBackfillStarter> logger, ILogger<ReadingBackfillJob> jobLogger) : IHostedService
+    ILogger<ReadingBackfillStarter> logger, ILogger<ReadingBackfillJob> jobLogger) : BackgroundService
 {
-    public async Task StartAsync(CancellationToken cancellationToken)
+    protected override async Task ExecuteAsync(CancellationToken cancellationToken)
     {
+        await Task.Yield();
         if (!QueueLanes.Parse(options.Lanes).Contains(null))
         {
             return;
@@ -465,8 +469,6 @@ public sealed class ReadingBackfillStarter(ICaptureStore store, IContentStore co
             logger.LogWarning(ex, "The reading-backfill job could not be queued at start; the next start tries again.");
         }
     }
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>

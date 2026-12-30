@@ -28,6 +28,12 @@ public class ReadingBackfillTests
         new(captures ?? store, store, Extract, queue, options ?? new WorkerOptions(),
             NullLogger<ReadingBackfillStarter>.Instance, NullLogger<ReadingBackfillJob>.Instance);
 
+    private static async Task CheckAsync(ReadingBackfillStarter starter)
+    {
+        await starter.StartAsync(Ct);
+        await starter.ExecuteTask!;
+    }
+
     private static async Task SaveAsync(ICaptureStore captures, IContentStore content, CaptureItem item, bool page = true)
     {
         await captures.CreateIfAbsentAsync(item, Ct);
@@ -87,7 +93,7 @@ public class ReadingBackfillTests
         await SaveAsync(store, store, Items.New("a", status: status, url: url));
 
         await Job(store, store).RunAsync(Message, false, Ct);
-        await Starter().StartAsync(Ct);
+        await CheckAsync(Starter());
 
         Assert.Null(await store.ReadAsync("a", Artifacts.Reading, Ct));
         Assert.Empty(queue.Messages);
@@ -114,13 +120,13 @@ public class ReadingBackfillTests
     {
         await SaveAsync(store, store, Items.New("a", status: CaptureStatus.Summarised));
 
-        await Starter(new WorkerOptions { Lanes = "media" }).StartAsync(Ct);
+        await CheckAsync(Starter(new WorkerOptions { Lanes = "media" }));
         Assert.Empty(queue.Messages);
-        await Starter().StartAsync(Ct);
+        await CheckAsync(Starter());
         Assert.Equal((JobKinds.ReadingBackfill, (string?)null), (Assert.Single(queue.Messages).Kind, queue.Messages.Single().Lane));
 
         await Job(store, store).RunAsync(Message, false, Ct);
-        await Starter().StartAsync(Ct);
+        await CheckAsync(Starter());
         Assert.Single(queue.Messages);
     }
 
@@ -129,9 +135,100 @@ public class ReadingBackfillTests
     {
         var log = new Warnings();
 
-        await new ReadingBackfillStarter(null!, store, Extract, queue, new WorkerOptions(), log, NullLogger<ReadingBackfillJob>.Instance).StartAsync(Ct);
+        await CheckAsync(new ReadingBackfillStarter(null!, store, Extract, queue, new WorkerOptions(), log, NullLogger<ReadingBackfillJob>.Instance));
 
         Assert.Equal(1, log.Count);
+    }
+
+    [Fact]
+    public async Task The_start_does_not_wait_for_the_check()
+    {
+        await SaveAsync(store, store, Items.New("a", status: CaptureStatus.Summarised));
+        var gate = new TaskCompletionSource();
+        var starter = new ReadingBackfillStarter(store, new Hooked(store, () => gate.Task), Extract, queue, new WorkerOptions(),
+            NullLogger<ReadingBackfillStarter>.Instance, NullLogger<ReadingBackfillJob>.Instance);
+
+        await starter.StartAsync(Ct).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(queue.Messages);
+
+        gate.SetResult();
+        await starter.ExecuteTask!;
+        Assert.Single(queue.Messages);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_run_or_a_newer_reading_version_during_the_parse_is_not_overwritten(bool starts)
+    {
+        await SaveAsync(store, store, Items.New("a", status: CaptureStatus.Summarised));
+        var reads = 0;
+        var content = new Hooked(store, async () =>
+        {
+            // The third read is the first input of the parse.
+            if (++reads != 3)
+            {
+                return;
+            }
+
+            if (starts)
+            {
+                await store.UpdatePipelineAsync("a", i => i with { Status = CaptureStatus.Processing }, Ct);
+            }
+            else
+            {
+                await store.SaveAsync("a", Artifacts.Reading, "newer", Ct);
+            }
+        });
+
+        await Job(store, content).RunAsync(Message, false, Ct);
+
+        Assert.Equal(starts ? null : "newer", await store.ReadAsync("a", Artifacts.Reading, Ct));
+    }
+
+    [Fact]
+    public async Task An_empty_reading_version_is_made_again_and_a_failed_one_is_logged()
+    {
+        await SaveAsync(store, store, Items.New("a", status: CaptureStatus.Summarised));
+        await store.SaveAsync("a", Artifacts.Reading, "", Ct);
+        await SaveAsync(store, store, Items.New("thin", status: CaptureStatus.Summarised, url: "https://example.com/b"));
+        await store.SaveAsync("thin", Artifacts.Html, "<html><body><p>Short.</p></body></html>", Ct);
+        var log = new JobWarnings();
+
+        await new ReadingBackfillJob(store, store, Extract, log).RunAsync(Message, false, Ct);
+
+        Assert.Contains("Dibber", await store.ReadAsync("a", Artifacts.Reading, Ct));
+        Assert.Null(await store.ReadAsync("thin", Artifacts.Reading, Ct));
+        Assert.StartsWith("thin: ", Assert.Single(log.Messages));
+        Assert.Contains("Thin content", log.Messages[0]);
+    }
+
+    private sealed class JobWarnings : ILogger<ReadingBackfillJob>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+            {
+                Messages.Add(formatter(state, exception));
+            }
+        }
+    }
+
+    private sealed class Hooked(IContentStore inner, Func<Task> beforeRead) : IContentStore
+    {
+        public Task<bool> SaveAsync(string itemId, string name, string text, CancellationToken cancellationToken) => inner.SaveAsync(itemId, name, text, cancellationToken);
+
+        public async Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken)
+        {
+            await beforeRead();
+            return await inner.ReadAsync(itemId, name, cancellationToken);
+        }
     }
 
     private sealed class Warnings : ILogger<ReadingBackfillStarter>

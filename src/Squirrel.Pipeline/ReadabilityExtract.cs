@@ -292,10 +292,12 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
         catch (TimeoutException)
         {
             Abandon(reading);
+            context.Set(Artifacts.Reading, "");
             return new JsonObject { ["error"] = $"extract-timeout: no result in {options.Timeout.TotalSeconds:0.#} s" };
         }
         catch (Exception e) when (!cancellationToken.IsCancellationRequested)
         {
+            context.Set(Artifacts.Reading, "");
             return new JsonObject { ["error"] = e.Message };
         }
     }
