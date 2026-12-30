@@ -24,9 +24,6 @@ jobs:
     name: changes (code or docs only)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read # the state of the workflows
     outputs:
       code: ${{ steps.diff.outputs.code }}
       formal: ${{ steps.diff.outputs.formal }}
@@ -47,7 +44,17 @@ jobs:
           if [ "$EVENT" = pull_request ] && ! git diff --name-only "$BASE...HEAD" | grep -q -E '^formal/|^docs/[^/]*-contract\.md$|^\.github/workflows/ci\.yml$'; then formal=false; fi
           echo "formal=$formal" >> "$GITHUB_OUTPUT"
           echo "formal=$formal"
-      # D1146: a check that somebody switched off is not seen by its own runs.
+
+  # D1146: a check that somebody switched off is not seen by its own runs. No job needs this one: its failure must not skip the tests.
+  workflows:
+    name: every workflow is active
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the state of the workflows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Every workflow is active
         env:
           GH_TOKEN: ${{ github.token }}

@@ -2,7 +2,7 @@
 // Usage: node tools/coverage-check.mjs <base-ref> <results-dir>
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const reportName = 'coverage.json';
@@ -67,18 +67,59 @@ const projectOf = (file) => file.split('/').slice(0, 2).join('/');
 
 const taken = (line) => [...line.branches.values()].filter((hits) => hits > 0).length;
 const tested = (line) => line !== undefined && line.hits > 0 && taken(line) === line.branches.size;
-const indent = (text) => text.length - text.trimStart().length;
 
-function exceptionFor(source, number, lines) {
+// Comments and text in quotes can hold braces and semicolons.
+const literals = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|("{3,})[\s\S]*?\1|\$*@\$*"(?:""|[^"])*"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'/g;
+const codeOnly = (text) => text.replace(literals, (found) => (found.startsWith('/') ? '' : '""') + found.replace(/[^\n]/g, '')).split('\n').map((line) => line.trim());
+
+const carriesOn = /^(\.|\?|&&|\|\||:|\+)/;
+const header = /^(if|for|foreach|while|using|lock|switch|catch|else|fixed)\b/;
+const opener = /(\bnew\b[^;{}]*|\bwith|\bswitch|\bis|\bnot|[=(,])$/;
+const nextCode = (code, at) => code.slice(at + 1).find(Boolean) ?? '';
+
+// The first line (from 0) of the statement that has the line `at`.
+function statementStart(code, at) {
+  let start = at;
+  for (let i = at - 1; i >= 0; i--) {
+    const text = code[i];
+    if (!text) continue;
+    if (/[;}]$/.test(text) && !carriesOn.test(code[start])) break;
+    if (text.endsWith('{')) {
+      const head = text.slice(0, -1).trim() || (code.slice(0, i).findLast(Boolean) ?? '');
+      if (header.test(head) || !opener.test(head)) break;
+    }
+    start = i;
+  }
+  return start;
+}
+
+// The last line (from 0) of the statement or block that starts at or after the line `from`.
+function statementEnd(code, from) {
+  let depth = 0;
+  let head = '';
+  for (let i = from; i < code.length; i++) {
+    const text = code[i];
+    if (!text) continue;
+    head ||= text;
+    depth += (text.match(/[([{]/g)?.length ?? 0) - (text.match(/[)\]}]/g)?.length ?? 0);
+    if (depth < 0) return i;
+    if (depth > 0 || !/[;},]$/.test(text)) continue;
+    const next = nextCode(code, i);
+    if (carriesOn.test(next)) continue;
+    if (/^(if|try|else if)\b/.test(head) && /^(else|catch|finally)\b/.test(next)) continue;
+    if (/^do\b/.test(head) && /^while\b/.test(next)) continue;
+    return i;
+  }
+  return code.length - 1;
+}
+
+// A marker excuses its own line, or the statement or block below its comment line.
+function exceptionFor(source, code, number) {
   const own = marker.exec(source[number - 1] ?? '');
   if (own) return { at: number, reason: own[1].trim() };
-  let outer = indent(source[number - 1] ?? '');
   for (let at = number - 1; at > 0; at--) {
-    const text = source[at - 1] ?? '';
-    const above = markerLine.exec(text);
-    if (above && indent(text) <= outer) return { at, reason: above[1].trim() };
-    if (tested(lines.get(at))) return null;
-    if (text.trim()) outer = Math.min(outer, indent(text));
+    const above = markerLine.exec(source[at - 1] ?? '');
+    if (above && statementEnd(code, at) >= number - 1) return { at, reason: above[1].trim() };
   }
   return null;
 }
@@ -98,20 +139,33 @@ export function check({ changed, covered, read }) {
     const lines = covered.get(file) ?? new Map();
     if (!covered.has(file)) warnings.push(`${file}: no coverage data, so no line of it is checked`);
     const source = read(file).split('\n').map((text) => text.replace(/\r$/, ''));
+    const code = codeOnly(source.join('\n'));
     for (const number of numbers) {
       const text = source[number - 1] ?? '';
       const line = lines.get(number);
       const exclusion = excluded.test(text);
       if (!line && !exclusion) continue;
       checked++;
-      if (!exclusion && tested(line)) continue;
+      // coverlet puts each branch of a statement on the first line of that statement.
+      let at = number;
+      if (!exclusion && tested(line)) {
+        for (at = statementStart(code, number - 1) + 1; at < number; at++) {
+          const above = lines.get(at);
+          if (above && taken(above) < above.branches.size) break;
+        }
+        if (at === number) continue;
+      }
       const where = `${file}:${number}`;
-      const exception = exceptionFor(source, number, lines);
+      const exception = exceptionFor(source, code, number) ?? (at === number ? null : exceptionFor(source, code, at));
       if (exception?.reason) exceptions.set(`${file}:${exception.at}`, exception.reason);
       else if (exception) failures.push(`${where}: the exception at line ${exception.at} has no reason: write "// no-test: <reason>"`);
       else if (exclusion) failures.push(`${where}: code is excluded from coverage without "// no-test: <reason>": ${text.trim()}`);
       else if (line.hits === 0) failures.push(`${where}: no test runs this line: ${text.trim()}`);
-      else failures.push(`${where}: the tests take ${taken(line)} of ${line.branches.size} branches: ${text.trim()}`);
+      else {
+        const branched = lines.get(at);
+        const start = at === number ? '' : ` of the statement at line ${at}`;
+        failures.push(`${where}: the tests take ${taken(branched)} of ${branched.branches.size} branches${start}: ${text.trim()}`);
+      }
     }
   }
   return { checked, failures, warnings, exceptions: [...exceptions].map(([where, reason]) => `${where}: ${reason}`) };

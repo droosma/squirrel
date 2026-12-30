@@ -140,6 +140,50 @@ test('a marker above a block excuses its lines across braces and long statements
   assert.match(past.out, /FAIL src\/P\/A\.cs:4:/);
 });
 
+test('a marker excuses only the first statement or block below it', () => {
+  const guards = ['// no-test: only a broken disk', 'if (x > 10)', '{', '    return;', '}', 'if (y is null)', '{', '    Boom();', '}'];
+  const two = run({ after: { [file]: guards }, hits: { [file]: { 2: [1, [1, 0]], 4: 0, 6: [1, [1, 0]], 8: 0 } } });
+  assert.equal(two.status, 1);
+  assert.match(two.out, /FAIL src\/P\/A\.cs:6:/);
+  assert.match(two.out, /FAIL src\/P\/A\.cs:8:/);
+  assert.doesNotMatch(two.out, /FAIL src\/P\/A\.cs:[24]:/);
+  const catches = ['try { Run(); }', '// no-test: only a broken disk', 'catch (IOException)', '{', '    Log("}");', '}', 'catch (Exception)', '{', '    Boom();', '}'];
+  const second = run({ after: { [file]: catches }, hits: { [file]: { 1: 1, 5: 0, 9: 0 } } });
+  assert.match(second.out, /FAIL src\/P\/A\.cs:9:/);
+  assert.doesNotMatch(second.out, /FAIL src\/P\/A\.cs:5:/);
+  const chain = ['// no-test: only a broken disk', 'if (a)', '{', '    One();', '}', 'else', '{', '    Two();', '}'];
+  const whole = run({ after: { [file]: chain }, hits: { [file]: { 4: 0, 8: 0 } } });
+  assert.equal(whole.status, 0, whole.out);
+});
+
+test('a new line of an old statement fails when a branch of that statement is not taken', () => {
+  const statements = [
+    ['var x = a', '    ?? Fallback();'],
+    ['var r = new R', '{', '    A = 1,', '    B = f ? 2 : 3,'],
+    ['var r = Make(', '    "a;",', '    f ? 2 : 3);'],
+    ['var r = items', '    .Where(i => { return i; })', '    .First() ?? none;'],
+  ];
+  for (const statement of statements) {
+    const after = ['Old();', ...statement];
+    const last = after.length;
+    const hits = Object.fromEntries(after.map((_, i) => [i + 1, 1]));
+    hits[2] = [1, [1, 0]];
+    const { status, out } = run({ before: { [file]: after.slice(0, -1) }, after: { [file]: after }, hits: { [file]: hits } });
+    assert.equal(status, 1, out);
+    assert.ok(out.includes(`FAIL src/P/A.cs:${last}: the tests take 1 of 2 branches of the statement at line 2:`), out);
+  }
+});
+
+test('a branch of the statement before a new line does not stop the change, and a marker above the statement excuses it', () => {
+  const before = ['if (x)', '{', '    Old();', '}', 'var y = x ?? z;'];
+  const hits = { [file]: { 1: [1, [1, 0]], 3: 1, 5: [1, [1, 0]], 6: 1 } };
+  const next = run({ before: { [file]: before }, after: { [file]: [...before, 'Run();'] }, hits });
+  assert.equal(next.status, 0, next.out);
+  const marked = ['// no-test: no test can take it', 'var x = a', '    ?? b;'];
+  const excused = run({ before: { [file]: marked.slice(0, 2) }, after: { [file]: marked }, hits: { [file]: { 2: [1, [1, 0]], 3: 1 } } });
+  assert.equal(excused.status, 0, excused.out);
+});
+
 test('code that is excluded from coverage needs a reason, and a file without coverage data is named', () => {
   const other = 'src/P/B.cs';
   const bare = run({ after: { [file]: ['[ExcludeFromCodeCoverage]', 'class B;'], [other]: lines(1) }, hits: { [other]: { 1: 1 } } });
@@ -152,8 +196,8 @@ test('code that is excluded from coverage needs a reason, and a file without cov
 });
 
 test('an exception with a reason passes and is listed; without a reason it fails', () => {
-  const body = ['Run();', '// no-test: only a real disk fails here', 'Log();', 'Throw();', 'Stop(); // no-test: the process ends'];
-  const hits = { [file]: { 1: 1, 3: 0, 4: 0, 5: 0 } };
+  const body = ['Run();', '// no-test: only a real disk fails here', 'Log();', 'Run();', 'Stop(); // no-test: the process ends'];
+  const hits = { [file]: { 1: 1, 3: 0, 4: 1, 5: 0 } };
   const excused = run({ after: { [file]: body }, hits });
   assert.equal(excused.status, 0, excused.out);
   assert.match(excused.out, /EXCEPTION src\/P\/A\.cs:2: only a real disk fails here/);
