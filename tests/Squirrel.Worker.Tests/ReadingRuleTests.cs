@@ -152,4 +152,69 @@ public class ReadingRuleTests
         Assert.Equal(["paragraph: First line of the text.", "paragraph: " + Filler], Lines(result));
         Assert.Equal(43, result.Version.Words);
     }
+
+    [Theory]
+    [InlineData("<section><p>Install it with <a href=\"/npm\">npm</a>:</p><div><button>Copy</button><pre>npm i x</pre></div></section>")]
+    [InlineData("<div>Install it with <a href=\"/npm\">npm</a>:<button>Copy</button><pre>npm i x</pre></div>")]
+    [InlineData("<div>Then install the tool with <a href=\"/npm\">npm</a><pre>npm i x</pre></div>")]
+    [InlineData("<ul><li>Install <code>foo</code> <button>Copy</button></li></ul>")]
+    [InlineData("<ul><li><span>Install it</span> <button>Copy</button></li></ul>")]
+    public void A_sentence_with_inline_markup_and_a_list_item_are_no_labels(string html)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+
+        ReadingVersion.Mark(document);
+
+        Assert.All(document.QuerySelectorAll("[data-squirrel-label]"), mark => Assert.Equal("Copy", mark.TextContent));
+    }
+
+    [Theory]
+    [InlineData("<ol><li>Log in to the server.</li><li>Run the installer.</li></ol>", 2)]
+    [InlineData("<h2>Log in to your server</h2>", 1)]
+    [InlineData("<h2><a href=\"#login\">Log in to your server</a></h2>", 1)]
+    [InlineData("<p>I learned more from this project than from any book.</p>", 1)]
+    [InlineData("<p>Log in to <a href=\"/portal\">the portal</a> and open the settings.</p>", 1)]
+    [InlineData("<p>See <a href=\"/guide\">the official installation guide</a>.</p>", 1)]
+    [InlineData("<div><p>See <a href=\"/guide\">the official installation guide</a>.</p></div>", 1)]
+    [InlineData("<div class=\"highlight\"><pre># Log in to Azure\naz login</pre></div>", 1)]
+    [InlineData("<div><pre># we use cookies\ncurl</pre></div>", 1)]
+    [InlineData("<ul><li>Share this file with them</li><li>Open the file</li></ul>", 1)]
+    public void Article_text_with_words_of_a_promotion_stays(string html, int blocks)
+    {
+        var result = Build($"<p>{Filler}</p>{html}");
+
+        Assert.Equal(1 + blocks, result.Version.Blocks.Count);
+    }
+
+    [Theory]
+    [InlineData("<p><a href=\"/next\">Read more</a></p>")]
+    [InlineData("<p>Sign up for updates <button>Go</button></p>")]
+    [InlineData("<div><h3>Sign up for updates</h3><form><input></form></div>")]
+    [InlineData("<div><a href=\"/login\">Log in to comment</a></div>")]
+    public void Words_that_are_also_in_an_article_count_with_a_link_a_form_or_a_button(string html)
+    {
+        var result = Build($"<p>{Filler}</p>{html}");
+
+        Assert.Equal(["paragraph: " + Filler], Lines(result));
+    }
+
+    [Fact]
+    public void A_line_break_in_a_heading_is_a_space()
+    {
+        var result = Build($"<h2>First part<br>second <em>and<br>third</em></h2><p>{Filler}</p>");
+
+        Assert.Equal(new ReadingBlock("heading", "First part second and third", 2), result.Version.Blocks[0]);
+        Assert.Equal(2, result.Version.Blocks.Count);
+    }
+
+    [Theory]
+    [InlineData("<ul><li>Simmer for 20 minutes</li></ul>", 2)]
+    [InlineData("<p>Wait 5 minutes first</p>", 2)]
+    [InlineData("<p>4 min</p>", 1)]
+    [InlineData("<p>Sam · 4 min</p>", 1)]
+    [InlineData("<p>Leestijd: 4 minuten</p>", 1)]
+    public void Only_a_reading_time_is_a_byline(string line, int blocks)
+    {
+        Assert.Equal(blocks, Build($"{line}<p>{Filler}</p>").Version.Blocks.Count);
+    }
 }

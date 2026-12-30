@@ -136,7 +136,7 @@ public class ReadingPageTests
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.NotNull(context.Text);
-        Assert.Null(context.Get(Artifacts.Reading));
+        Assert.Equal("", context.Get(Artifacts.Reading));
         Assert.Equal("broken", outcome.Result!["reading"]!["error"]!.GetValue<string>());
     }
 
@@ -159,7 +159,7 @@ public class ReadingPageTests
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.NotNull(context.Text);
-        Assert.Null(context.Get(Artifacts.Reading));
+        Assert.Equal("", context.Get(Artifacts.Reading));
         Assert.StartsWith("extract-timeout", outcome.Result!["reading"]!["error"]!.GetValue<string>());
     }
 }

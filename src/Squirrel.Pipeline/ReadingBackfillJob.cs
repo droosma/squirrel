@@ -50,11 +50,11 @@ public sealed class ReadingBackfillJob(ICaptureStore captures, IContentStore con
         do
         {
             var page = await captures.ListAsync(query, cancellationToken);
-            foreach (var item in page.Items.Where(i => i.SourceType == SourceTypes.Web && i.Status is not (CaptureStatus.Captured or CaptureStatus.Processing)))
+            foreach (var item in page.Items.Where(i => Takes(i.SourceType, i.Status)))
             {
-                if (await content.ReadAsync(item.Id, Artifacts.Reading, cancellationToken) is null
+                if (await IsMissingAsync(item.Id, cancellationToken)
                     && await content.ReadAsync(item.Id, Artifacts.Html, cancellationToken) is not null
-                    && await captures.GetAsync(item.Id, cancellationToken) is { } stored)
+                    && await captures.GetAsync(item.Id, cancellationToken) is { } stored && Takes(stored.SourceType, stored.Status))
                 {
                     yield return stored;
                 }
@@ -64,6 +64,13 @@ public sealed class ReadingBackfillJob(ICaptureStore captures, IContentStore con
         }
         while (query.ContinuationToken is not null);
     }
+
+    private static bool Takes(string sourceType, string status) =>
+        sourceType == SourceTypes.Web && status is not (CaptureStatus.Captured or CaptureStatus.Processing);
+
+    // An empty value is what a failed run leaves instead of an older reading version.
+    private async Task<bool> IsMissingAsync(string itemId, CancellationToken cancellationToken) =>
+        string.IsNullOrEmpty(await content.ReadAsync(itemId, Artifacts.Reading, cancellationToken));
 
     private async Task<bool> MakeAsync(CaptureItem item, CancellationToken cancellationToken)
     {
@@ -78,7 +85,17 @@ public sealed class ReadingBackfillJob(ICaptureStore captures, IContentStore con
             context.Set(name, value);
         }
 
-        await extract.RunAsync(context, cancellationToken);
-        return context.Get(Artifacts.Reading) is { } reading && await content.SaveAsync(item.Id, Artifacts.Reading, reading, cancellationToken);
+        var outcome = await extract.RunAsync(context, cancellationToken);
+        if (context.Get(Artifacts.Reading) is not { Length: > 0 } reading)
+        {
+            logger.LogWarning("{ItemId}: the reading version could not be made: {Error}", item.Id,
+                (string?)outcome.Result?["reading"]?["error"] ?? outcome.Error);
+            return false;
+        }
+
+        // A run can have started, or stored its own reading version, while the page was parsed.
+        return await captures.GetAsync(item.Id, cancellationToken) is { } now && Takes(now.SourceType, now.Status)
+            && await IsMissingAsync(item.Id, cancellationToken)
+            && await content.SaveAsync(item.Id, Artifacts.Reading, reading, cancellationToken);
     }
 }

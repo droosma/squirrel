@@ -631,6 +631,7 @@ The step `extract` (handler `Readability`) stores, next to `text`, the artifact 
   "blocks": [ { "kind": "heading", "level": 2, "text": "..." }, { "kind": "paragraph", "text": "..." } ] }
 ```
 
+- A line break in a heading is a space: the heading is one block.
 - `kind` is `heading`, `paragraph`, `item`, `quote`, `code`, `table` or `caption`. Only a heading has `level`. A `code` block keeps its lines. A `table` block has one line per row, with ` | ` between the cells.
 - `title` is the extracted title. `language` is the `lang` of the page, else null.
 - `words` counts the words of the `heading`, `paragraph`, `item` and `quote` blocks: what a reader reads.
@@ -643,17 +644,17 @@ The step result has `reading`: `{ "words", "blocks" (count), "rough", "rules": {
 | Rule name | What it does |
 |---|---|
 | `controls` | Removes `button`, `form`, `nav`, `aside`, `svg`, `script`, hidden elements (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`) and elements with the role of one of these. |
-| `codeLabels` | Removes a short text (at most 4 words, no end of a sentence) that is the head of a code block, or that stands in the same box as a copy button. A heading and a list item are not labels. |
-| `promotions` | Removes a block to subscribe, share, sign in, follow, accept cookies or read more, and a list of related articles: more than half of the words are links (links to a place in the same page do not count, and a heading is exempt), or a block of at most 40 words has words of a small list in English and Dutch. |
-| `headerAndRepeats` | Removes the title and the lines with author, date and reading time at the start, and a block of more than 4 words that is there twice. `code` and `table` blocks can repeat. |
+| `codeLabels` | Removes a short text (at most 4 words, no end of a sentence) that is the head of a code block, or that stands in the same box as a copy button. The length and the end of a sentence are those of the whole block that holds the text, not of one part of its markup. A heading and a list item are not labels. |
+| `promotions` | Removes a block to subscribe, share, sign in, follow, accept cookies or read more, and a list of related articles: more than half of the words are links (links to a place in the same page do not count; a heading is exempt, and so is a block with a sentence that has words outside its links), or a block of at most 40 words has words of a small list in English and Dutch. Words in code do not count. Words that are also in an article (such as `log in to`, `sign up for`, `read more`) count only when the block has a form or a button, or a link with these words. A list or other container goes as a whole only when its heading matches, not because one of its items does. |
+| `headerAndRepeats` | Removes the title and the lines with author, date and reading time (a line of its own, or with a word such as `read`) at the start, and a block of more than 4 words that is there twice. `code` and `table` blocks can repeat. |
 | `setApart` | Counts the `code`, `table` and `caption` blocks, which are kept as their own kind. Inline code stays in its sentence. |
 | `footnoteMarks` | Removes a footnote mark such as `[1]` from a sentence, not from code. |
 
 **Rough version.** When all blocks together have less than half of the words of `text`, the rules took too much. Then the blocks are the lines of `text` as paragraphs, and `rough` is `true`.
 
-**Limits.** "Extract limits" count for `reading` too: the depth cap, and `Extract:Timeout` for the parse of `text` and `reading` together. When `reading` fails or runs out of time, the step still ends `done` with its `text`; no `reading` is stored and the step result has `reading`: `{ "error": "..." }`.
+**Limits.** "Extract limits" count for `reading` too: the depth cap, and `Extract:Timeout` for the parse of `text` and `reading` together. When `reading` fails or runs out of time, the step still ends `done` with its `text`; the step stores an empty `reading`, so no older reading version stays next to the new text, and the step result has `reading`: `{ "error": "..." }`. An empty `reading` is a missing one.
 
-**Saved items.** The worker gives an item that was saved before its reading version from the stored `page.html` and `page.json`: no request to the site, no call to Claude, and no count for `Knowledge:BackfillPerDay`. At start, a worker that serves the lane `default` queues one job of kind `reading-backfill` when a `web` item has a stored page and no `reading`, unless its status is `captured` or `processing`. The job makes each missing `reading` and writes nothing else: the status, the steps and the other artifacts do not change. An item without a stored page, or whose page gives no text (too short, too deep or too slow), keeps no `reading`; a later start tries it again. A second job changes nothing. The change needs no database migration.
+**Saved items.** The worker gives an item that was saved before its reading version from the stored `page.html` and `page.json`: no request to the site, no call to Claude, and no count for `Knowledge:BackfillPerDay`. At start, a worker that serves the lane `default` queues one job of kind `reading-backfill` when a `web` item has a stored page and no `reading`, unless its status is `captured` or `processing`. The job makes each missing `reading` and writes nothing else: the status, the steps and the other artifacts do not change. An item without a stored page, or whose page gives no text (too short, too deep or too slow), keeps no `reading`; a later start tries it again, and the job logs the item and the error. The job checks the status and the missing `reading` again just before it saves. The check at start runs in the background. A second job changes nothing. The change needs no database migration.
 
 ## Artifacts (content store)
 

@@ -63,13 +63,16 @@ public static partial class ReadingVersion
     [GeneratedRegex(@"\b(copy|copied|kopieer|kopiëren|gekopieerd)\b", RegexOptions.IgnoreCase)]
     private static partial Regex CopyWord();
 
-    [GeneratedRegex(@"\b(subscribe (to|now|for)|sign up (for|to|now)|our newsletter|share (this|on)|sign in (to|with)|log ?in (to|with)|follow (us|me)|accept (all )?cookies|we use cookies|read next|read more|related (articles|posts|stories)|you (may|might) also like|more from|abonneer|meld je aan|onze nieuwsbrief|deel (dit|op)|inloggen om|log in om|volg (ons|mij)|cookies accepteren|wij gebruiken cookies|lees (ook|meer|verder)|gerelateerde (artikelen|berichten))\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(our newsletter|share (this|on)|(sign|log) ?in to (continue|read|keep)|follow (us|me)|accept (all )?cookies|we use cookies|read next|related (articles|posts|stories)|you (may|might) also like|abonneer|meld je aan voor|onze nieuwsbrief|deel (dit|op)|volg (ons|mij)|cookies accepteren|wij gebruiken cookies|lees ook|gerelateerde (artikelen|berichten))\b", RegexOptions.IgnoreCase)]
     private static partial Regex PromotionPhrase();
+
+    [GeneratedRegex(@"\b(subscribe (to|now|for)|sign up (for|to|now)|sign in (to|with)|log ?in (to|with)|read more|more from|meld je aan|inloggen om|log in om|lees (meer|verder))\b", RegexOptions.IgnoreCase)]
+    private static partial Regex WeakPromotionPhrase();
 
     [GeneratedRegex(@"^(subscribe|share|sign in|sign up|log in|follow|abonneren|delen|inloggen|volgen)[!.]?$", RegexOptions.IgnoreCase)]
     private static partial Regex PromotionLine();
 
-    [GeneratedRegex(@"^(by|door|written by|geschreven door)\s|\b\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\b|\b\d{1,2}\s+(jan|feb|mar|maa|mrt|apr|may|mei|jun|jul|aug|sep|oct|okt|nov|dec)\p{L}*\.?,?\s+\d{4}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}*\.?\s+\d{1,2},?\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(by|door|written by|geschreven door)\s|(^|[·•|—–]\s*)\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\.?\s*($|[·•|—–])|\b\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\s+(read|lezen|leestijd)\b|\b(reading time|leestijd)\b\W*\d|\b\d{1,2}\s+(jan|feb|mar|maa|mrt|apr|may|mei|jun|jul|aug|sep|oct|okt|nov|dec)\p{L}*\.?,?\s+\d{4}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}*\.?\s+\d{1,2},?\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b", RegexOptions.IgnoreCase)]
     private static partial Regex Byline();
 
     [GeneratedRegex(@"\s+")]
@@ -105,9 +108,11 @@ public static partial class ReadingVersion
                 continue;
             }
 
-            foreach (var text in box.Descendants<IText>().ToList())
+            // A label is judged by all the text of its block: inline markup splits one sentence into several short text nodes.
+            var lines = box.Descendants<IText>().Where(t => t.ParentElement is { } p && !IsCodeBlockOrControl(p, box)).GroupBy(t => BlockOf(t, box)).ToList();
+            foreach (var line in lines.Where(l => IsLabel(string.Concat(l.Select(t => t.Data)))))
             {
-                if (text.ParentElement is { } parent && !InsideCodeOrControl(parent, box) && IsLabel(text.Data))
+                foreach (var text in line.Where(t => !InsideCodeOrControl(t.ParentElement!, box) && t.ParentElement!.Closest("li") is null).ToList())
                 {
                     marks += SetMark(document, text);
                 }
@@ -127,7 +132,7 @@ public static partial class ReadingVersion
                 node = parent;
             }
 
-            if (PreviousContent(node) is IElement head && !IsHeadingOrList(head) && head.QuerySelector("pre,h1,h2,h3,h4,h5,h6,li") is null && IsLabel(head.TextContent))
+            if (PreviousContent(node) is IElement head && !IsHeadingOrList(head) && head.QuerySelector("pre,h1,h2,h3,h4,h5,h6,li") is null && IsLabel(LineEndingWith(head)))
             {
                 marks += head.Descendants<IText>().ToList().Sum(text => SetMark(document, text));
             }
@@ -136,11 +141,47 @@ public static partial class ReadingVersion
         return marks;
     }
 
+    private static IElement BlockOf(IText text, IElement box)
+    {
+        var element = text.ParentElement!;
+        while (element != box && Inline.Contains(element.LocalName) && element.ParentElement is { } parent)
+        {
+            element = parent;
+        }
+
+        return element;
+    }
+
+    // An inline element before a code block can be the end of a sentence: the text and inline elements before it are the same line.
+    private static string LineEndingWith(IElement head)
+    {
+        var line = head.TextContent;
+        if (Inline.Contains(head.LocalName))
+        {
+            for (var node = head.PreviousSibling; node is IText || node is IElement e && Inline.Contains(e.LocalName); node = node.PreviousSibling)
+            {
+                line = node.TextContent + line;
+            }
+        }
+
+        return line;
+    }
+
     /// <summary>The blocks of the content of Readability, after the rules.</summary>
     public static ReadingResult Build(string content, string? title, string? author, string? language, string text)
     {
         var rules = new[] { Controls, CodeLabels, Promotions, HeaderAndRepeats, SetApart, FootnoteMarks }.ToDictionary(r => r, _ => 0, StringComparer.Ordinal);
         var body = new HtmlParser().ParseDocument(content).Body!;
+
+        // Taken before the controls go: a form or a button in a block is a sign that the block asks something.
+        var asking = new HashSet<IElement>();
+        foreach (var control in body.QuerySelectorAll("button,form,input,[role=button],[role=form]").Where(c => !IsCopyControl(c)))
+        {
+            for (var e = control.ParentElement; e is not null && e != body; e = e.ParentElement)
+            {
+                asking.Add(e);
+            }
+        }
 
         foreach (var element in body.QuerySelectorAll(ControlSelector).Concat(body.QuerySelectorAll("[style]").Where(IsStyledAway)).Distinct().ToList())
         {
@@ -165,7 +206,7 @@ public static partial class ReadingVersion
 
         var counts = new Dictionary<INode, (int All, int Linked)>();
         Count(body, false, counts);
-        var walker = new Walker(counts, rules);
+        var walker = new Walker(counts, asking, rules);
         walker.Children(body, "paragraph");
         walker.Flush("paragraph");
 
@@ -233,7 +274,7 @@ public static partial class ReadingVersion
         return result;
     }
 
-    private sealed class Walker(Dictionary<INode, (int All, int Linked)> counts, Dictionary<string, int> rules)
+    private sealed class Walker(Dictionary<INode, (int All, int Linked)> counts, HashSet<IElement> asking, Dictionary<string, int> rules)
     {
         private readonly StringBuilder line = new();
 
@@ -275,6 +316,12 @@ public static partial class ReadingVersion
         private void Element(IElement element, string kind)
         {
             var tag = element.LocalName;
+            if (tag == "br" && kind == "heading")
+            {
+                line.Append(' ');
+                return;
+            }
+
             if (tag == "br")
             {
                 Flush(kind);
@@ -352,8 +399,8 @@ public static partial class ReadingVersion
                 return false;
             }
 
-            var heading = element.LocalName is ['h', >= '1' and <= '6'];
-            if (!heading && element.LocalName != "table" && linked * 2 > all)
+            var heading = IsHeading(element);
+            if (!heading && element.LocalName != "table" && linked * 2 > all && !HasSentence(element))
             {
                 return true;
             }
@@ -363,11 +410,45 @@ public static partial class ReadingVersion
                 return false;
             }
 
-            // With a space between the parts: TextContent glues a heading to the paragraph after it.
-            var text = Spaces().Replace(string.Join(' ', element.Descendants<IText>().Select(t => t.Data)), " ").Trim();
-            return PromotionPhrase().IsMatch(text) || PromotionLine().IsMatch(text);
+            if (IsLeaf(element))
+            {
+                return Asks(element, element, lineAlone: !heading && element.LocalName != "li");
+            }
+
+            // A container goes as a whole only for its heading: one child that matches is not a reason to drop the others.
+            return element.LocalName is not ("ul" or "ol" or "li" or "table")
+                && element.Descendants<IElement>().FirstOrDefault(d => IsLeaf(d) && counts.GetValueOrDefault(d).All > 0) is { } lead
+                && IsHeading(lead) && Asks(lead, element, lineAlone: true);
         }
+
+        private bool Asks(IElement block, IElement scope, bool lineAlone)
+        {
+            var text = Prose(block);
+            if (lineAlone && PromotionLine().IsMatch(text) || PromotionPhrase().IsMatch(text))
+            {
+                return true;
+            }
+
+            // These words are also in an article, so they count only with a form, a button or a link that says them.
+            return WeakPromotionPhrase().IsMatch(text)
+                && (asking.Contains(scope) || scope.QuerySelectorAll("a[href]").Concat(scope.LocalName == "a" ? [scope] : [])
+                    .Any(a => !a.GetAttribute("href")!.Contains('#', StringComparison.Ordinal) && WeakPromotionPhrase().IsMatch(Prose(a))));
+        }
+
+        private bool HasSentence(IElement element) => element.Descendants<IElement>().Prepend(element).Any(e =>
+        {
+            var (all, linked) = counts.GetValueOrDefault(e);
+            return all > linked && IsLeaf(e) && !Inline.Contains(e.LocalName) && Prose(e) is [.., '.' or '!' or '?' or '…'];
+        });
     }
+
+    private static bool IsHeading(IElement element) => element.LocalName is ['h', >= '1' and <= '6'];
+
+    private static bool IsLeaf(IElement element) => element.Descendants<IElement>().All(d => Inline.Contains(d.LocalName) || d.LocalName == "br");
+
+    // The words of a block without its code. With a space between the parts: TextContent glues the parts of a line together.
+    private static string Prose(IElement element) => Spaces().Replace(string.Join(' ', element.Descendants<IText>()
+        .Where(t => t.ParentElement?.Closest("pre,code,kbd,samp") is null).Select(t => t.Data)), " ").Trim().Replace(" .", ".", StringComparison.Ordinal);
 
     private static (int All, int Linked) Count(INode node, bool linked, Dictionary<INode, (int, int)> counts)
     {
@@ -429,6 +510,19 @@ public static partial class ReadingVersion
     /// <summary>The text of a box without its code and its controls.</summary>
     private static string Outside(IElement box) =>
         string.Join(' ', box.Descendants<IText>().Where(t => t.ParentElement is { } p && !InsideCodeOrControl(p, box)).Select(t => t.Data));
+
+    private static bool IsCodeBlockOrControl(IElement element, IElement box)
+    {
+        for (var e = element; e is not null && e != box; e = e.ParentElement)
+        {
+            if (e.LocalName is "pre" or "script" or "style" or "svg" || IsCopyControl(e))
+            {
+                return true;
+            }
+        }
+
+        return box.LocalName is "pre" or "code";
+    }
 
     private static bool InsideCodeOrControl(IElement element, IElement box)
     {
