@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using AngleSharp.Html.Dom;
 using AngleSharp.Html.Parser;
@@ -90,7 +92,7 @@ public sealed record PageMetadata(
                 // Parse fills objects lazily: a duplicate key throws on first access. Read every node here.
                 Force(root);
             }
-            catch (Exception e) when (e is System.Text.Json.JsonException or ArgumentException)
+            catch (Exception e) when (e is JsonException or ArgumentException)
             {
                 continue;
             }
@@ -139,11 +141,14 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
 
     public string Version => "1";
 
-    public string Configuration => $"minTextLength={options.MinTextLength};maxDepth={options.MaxDepth};{PageMetadata.Version}";
+    public string Configuration => $"minTextLength={options.MinTextLength};maxDepth={options.MaxDepth};{PageMetadata.Version};reading={ReadingVersion.Format}";
 
     public IReadOnlyList<string> Inputs => [Artifacts.Html, Artifacts.Page];
 
-    public IReadOnlyList<string> Outputs => [Artifacts.Text, Artifacts.Title];
+    public IReadOnlyList<string> Outputs => [Artifacts.Text, Artifacts.Title, Artifacts.Reading];
+
+    /// <summary>Makes the reading version. Tests replace it.</summary>
+    public Func<FetchedPage, Article, string?, string?, string, ReadingResult> Read { get; init; } = ReadingVersion.Make;
 
     public bool CanHandle(CaptureItem item) => true;
 
@@ -196,18 +201,34 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
         }
 
         // SmartReader and AngleSharp take no cancellation token: parse on a thread we can abandon on timeout.
+        var clock = Stopwatch.StartNew();
         var parse = new TaskCompletionSource<(PageMetadata, Article)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reading = new TaskCompletionSource<ReadingResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var web = context.Item.SourceType == SourceTypes.Web;
         var thread = new Thread(() =>
         {
             try
             {
                 var document = new HtmlParser().ParseDocument(page.Html);
-                parse.TrySetResult((PageMetadata.Read(document, page.FinalUrl),
-                    new Reader(page.FinalUrl.AbsoluteUri, document) { ContinueIfNotReadable = true }.GetArticle()));
+                var metadata = PageMetadata.Read(document, page.FinalUrl);
+                var article = new Reader(page.FinalUrl.AbsoluteUri, document) { ContinueIfNotReadable = true }.GetArticle();
+                var text = CleanText(article.TextContent);
+                parse.TrySetResult((metadata, article));
+                try
+                {
+                    reading.TrySetResult(web && text.Length >= options.MinTextLength
+                        ? Read(page, article, metadata.Title ?? NullIfEmpty(article.Title), metadata.Language, text)
+                        : null);
+                }
+                catch (Exception e)
+                {
+                    reading.TrySetException(e);
+                }
             }
             catch (Exception e)
             {
                 parse.TrySetException(e);
+                reading.TrySetResult(null);
             }
         }) { IsBackground = true };
         thread.Start();
@@ -217,8 +238,7 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
         }
         catch (TimeoutException)
         {
-            Interlocked.Increment(ref abandoned);
-            _ = parse.Task.ContinueWith(_ => Interlocked.Decrement(ref abandoned), TaskScheduler.Default);
+            Abandon(reading.Task);
             return StepOutcome.Stop(StepStatus.NeedsExtractor, $"extract-timeout: no result in {options.Timeout.TotalSeconds:0.#} s", new JsonObject());
         }
 
@@ -250,9 +270,44 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
         }
 
         context.Text = text;
+        if (web)
+        {
+            result["reading"] = await ReadingAsync(context, reading.Task, options.Timeout - clock.Elapsed, cancellationToken);
+        }
+
         result["contentRef"] = Artifacts.Text;
         result["contentLength"] = text.Length;
         return StepOutcome.Done(result);
+    }
+
+    private async Task<JsonObject> ReadingAsync(PipelineContext context, Task<ReadingResult?> reading, TimeSpan left, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var made = await reading.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, cancellationToken)
+                ?? throw new InvalidOperationException("No reading version.");
+            context.Set(Artifacts.Reading, JsonSerializer.Serialize(made.Version, SquirrelJson.Options));
+            return made.Summary();
+        }
+        catch (TimeoutException)
+        {
+            Abandon(reading);
+            return new JsonObject { ["error"] = $"extract-timeout: no result in {options.Timeout.TotalSeconds:0.#} s" };
+        }
+        catch (Exception e) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new JsonObject { ["error"] = e.Message };
+        }
+    }
+
+    private static void Abandon(Task parse)
+    {
+        Interlocked.Increment(ref abandoned);
+        _ = parse.ContinueWith(t =>
+        {
+            _ = t.Exception;
+            Interlocked.Decrement(ref abandoned);
+        }, TaskScheduler.Default);
     }
 
     /// <summary>Removes control characters (also NUL, which Postgres text refuses), trims each line and keeps at most one empty line in a row.</summary>

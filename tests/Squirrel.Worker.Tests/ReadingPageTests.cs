@@ -1,0 +1,165 @@
+using System.Text.Json;
+using Squirrel.Core;
+using Squirrel.Pipeline;
+
+namespace Squirrel.Tests;
+
+/// <summary>The reading version of whole pages (tests/fixtures/reading), through the extract step.</summary>
+public class ReadingPageTests
+{
+    private const string Garden = "The garden planner keeps every bed in one small file, so a whole season fits on a single screen. You can read it on the train and change it in the shed without any account.";
+    private const string Beds = "Each bed has a name, a size and a list of plants, and the planner warns you when two neighbours compete for light. That warning saved my tomatoes twice last summer.";
+    private const string Rebuilt = "I rebuilt the old spreadsheet because it lost rows whenever two people edited it at once. The new format is plain text, which means that a mistake is easy to find and easy to undo.";
+
+    public static string Page(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "reading", name + ".html"));
+
+    private static async Task<(Reading Reading, JsonElement Result, string Text)> ExtractAsync(string name)
+    {
+        var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", Page(name)) };
+        var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        return (JsonSerializer.Deserialize<Reading>(context.Get(Artifacts.Reading)!, SquirrelJson.Options)!,
+            JsonSerializer.SerializeToElement(outcome.Result).GetProperty("reading"), context.Text!);
+    }
+
+    private static string[] Lines(Reading reading) => reading.Blocks.Select(b => $"{b.Kind}{b.Level}: {b.Text}").ToArray();
+
+    private static string Counts(JsonElement result) => string.Join(' ', result.GetProperty("rules").EnumerateObject().Select(r => $"{r.Name}={r.Value}"));
+
+    [Fact]
+    public async Task A_blog_with_copy_buttons_keeps_every_sentence_and_no_label_or_code_in_the_words_to_read()
+    {
+        var (reading, result, text) = await ExtractAsync("blog-copy-buttons");
+
+        Assert.Equal(
+            [
+                "paragraph: " + Garden,
+                "heading2: Install the planner",
+                "paragraph: " + Beds,
+                "code: tool install garden-planner\ngarden init --beds 4",
+                "paragraph: " + Rebuilt + " Run garden check after each change.",
+                "code: Plan four beds for a small city garden.",
+                "paragraph: The file below is the whole configuration of my own garden, so you can start from it and remove what you do not grow.",
+                "code: { \"beds\": 4, \"frost\": \"April\" }",
+                "code: 4 beds planned, 0 warnings",
+                "paragraph: Then run it again:",
+                "code: garden check",
+                "paragraph: " + Garden.Replace("garden planner", "finished tool", StringComparison.Ordinal),
+            ],
+            Lines(reading));
+        Assert.Equal("controls=0 codeLabels=4 promotions=0 headerAndRepeats=0 setApart=5 footnoteMarks=0", Counts(result));
+        Assert.Equal((173, 173, 12, false), (reading.Words, result.GetProperty("words").GetInt32(), result.GetProperty("blocks").GetInt32(), result.GetProperty("rough").GetBoolean()));
+        Assert.Equal((1, "en", "Planning a garden with a text file", false), (reading.Version, reading.Language, reading.Title, reading.Rough));
+        Assert.Contains("CODEJSON", text);
+        Assert.Contains("PROMPT", text);
+    }
+
+    [Theory]
+    [InlineData("newsletter", "controls=0 codeLabels=0 promotions=5 headerAndRepeats=0 setApart=0 footnoteMarks=0",
+        "paragraph: " + Garden, "paragraph: " + Beds, "paragraph: " + Rebuilt,
+        "paragraph: The paper notebook keeps every bed in one small file, so a whole season fits on a single screen. You can read it on the train and change it in the shed without any account.")]
+    [InlineData("news-related", "controls=0 codeLabels=0 promotions=1 headerAndRepeats=2 setApart=0 footnoteMarks=0",
+        "paragraph: " + Garden, "quote: People bring back more seeds than they borrow, and that surprised all of us.", "paragraph: " + Beds, "paragraph: " + Rebuilt)]
+    [InlineData("footnotes-tables", "controls=0 codeLabels=0 promotions=0 headerAndRepeats=0 setApart=3 footnoteMarks=3",
+        "paragraph: " + Garden, "paragraph: " + Beds + " The gauges agree within two millimetres. The list stays in values[0] of the script.",
+        "caption: Rain per gauge in April", "table: Gauge | Millimetres\nNorth | 41\nSouth | 39\nEast | 40", "caption: A gauge made from a lemonade bottle.",
+        "paragraph: " + Rebuilt, "heading2: Notes", "item: The planner is a small script of my own.", "item: Readings were taken at eight in the morning.")]
+    [InlineData("dutch", "controls=0 codeLabels=1 promotions=2 headerAndRepeats=1 setApart=1 footnoteMarks=0",
+        "paragraph: De tuinplanner bewaart elk bed in een klein bestand, zodat een heel seizoen op een enkel scherm past. Je leest het in de trein en past het aan in de schuur zonder account.",
+        "paragraph: Elk bed heeft een naam, een maat en een lijst met planten, en de planner waarschuwt als twee buren om licht vechten. Die waarschuwing redde vorige zomer mijn tomaten.",
+        "paragraph: Ik heb het oude rekenblad vervangen omdat er regels verdwenen als twee mensen het tegelijk bewerkten. Het nieuwe formaat is platte tekst, dus een fout is snel gevonden.",
+        "code: tuin start --bedden 4")]
+    [InlineData("br-only", "controls=0 codeLabels=0 promotions=0 headerAndRepeats=0 setApart=0 footnoteMarks=0",
+        "paragraph: " + Garden, "paragraph: " + Beds, "paragraph: " + Rebuilt, "paragraph: Warm greetings from the shed.")]
+    [InlineData("list", "controls=0 codeLabels=0 promotions=0 headerAndRepeats=0 setApart=0 footnoteMarks=0",
+        "paragraph: This is the whole list, in the order in which I reach for the tools on a normal Saturday.",
+        "item: Dibber: a pointed stick that makes a hole of the same depth for every bulb. Details",
+        "item: Hori knife: cuts roots, measures depth and opens bags of soil. Details",
+        "item: Soil sieve: keeps stones out of the seed trays in early spring. Details",
+        "item: Watering can: a fine rose does not wash small seeds away. Details",
+        "item: Twine: ties beans to canes without cutting into the stem. Details",
+        "item: Kneeling mat: saves the knees during a long afternoon of weeding. Details",
+        "item: Labels: without them every seedling looks like every other seedling. Details",
+        "paragraph: Nothing else in my shed earns its place as well as these seven do.")]
+    public async Task A_page_gives_its_blocks_and_the_counts_of_the_rules(string name, string counts, params string[] blocks)
+    {
+        var (reading, result, _) = await ExtractAsync(name);
+
+        Assert.Equal(blocks, Lines(reading));
+        Assert.Equal(counts, Counts(result));
+    }
+
+    [Fact]
+    public async Task A_large_page_of_many_boxes_is_done_within_the_limits()
+    {
+        var box = $"<div><div><span>Shell</span><button>Copy</button></div><pre><code>run</code></pre></div><div><p>{string.Join(' ', Enumerable.Repeat(Garden, 24))} <a href=\"/x\">more</a></p></div>";
+        var html = $"<html><body><article>{string.Concat(Enumerable.Repeat(box, 2 * 1024 * 1024 / box.Length))}</article></body></html>";
+        var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/big"), "text/html", html) };
+
+        var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.NotNull(context.Get(Artifacts.Reading));
+    }
+
+    [Fact]
+    public async Task A_page_that_is_nested_too_deep_has_no_reading_version()
+    {
+        var html = "<html><body>" + string.Concat(Enumerable.Repeat("<div><button>Copy</button>", 2000)) + Garden;
+        var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/deep"), "text/html", html) };
+
+        var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+
+        Assert.StartsWith("extract-too-deep", outcome.Error);
+        Assert.Null(context.Get(Artifacts.Reading));
+    }
+
+    [Fact]
+    public async Task Only_a_web_item_has_a_reading_version()
+    {
+        var context = new PipelineContext(Items.New("a", url: "https://arxiv.org/abs/1")) { Page = new FetchedPage(new Uri("https://arxiv.org/abs/1"), "text/html", Page("list")) };
+
+        var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Null(context.Get(Artifacts.Reading));
+        Assert.False(outcome.Result!.ContainsKey("reading"));
+    }
+
+    [Fact]
+    public async Task A_failing_reading_version_leaves_the_text_and_says_why()
+    {
+        var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", Page("list")) };
+
+        var outcome = await new ReadabilityExtract(new ExtractOptions()) { Read = (_, _, _, _, _) => throw new InvalidOperationException("broken") }
+            .RunAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.NotNull(context.Text);
+        Assert.Null(context.Get(Artifacts.Reading));
+        Assert.Equal("broken", outcome.Result!["reading"]!["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_reading_version_over_the_time_limit_leaves_the_text_and_says_why()
+    {
+        using var release = new ManualResetEventSlim();
+        var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", Page("list")) };
+        var extract = new ReadabilityExtract(new ExtractOptions { Timeout = TimeSpan.FromSeconds(5) })
+        {
+            Read = (_, _, _, _, _) =>
+            {
+                release.Wait(TimeSpan.FromSeconds(60));
+                return new ReadingResult(new Reading(1, null, null, 0, []), new Dictionary<string, int>());
+            },
+        };
+
+        var outcome = await extract.RunAsync(context, CancellationToken.None);
+        release.Set();
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.NotNull(context.Text);
+        Assert.Null(context.Get(Artifacts.Reading));
+        Assert.StartsWith("extract-timeout", outcome.Result!["reading"]!["error"]!.GetValue<string>());
+    }
+}

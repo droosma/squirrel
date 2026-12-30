@@ -120,6 +120,7 @@ public class WorkerHostTests
         Assert.Equal(2, articleSteps[2].Result!.Value.GetProperty("suggestedTags").GetArrayLength()); // the fake also proposes a new tag
         Assert.Empty(article.Tags);
         Assert.NotNull(await host.Services.GetRequiredService<IContentStore>().ReadAsync(articleId, Artifacts.Text, CancellationToken.None));
+        Assert.NotNull(await host.Services.GetRequiredService<IContentStore>().ReadAsync(articleId, Artifacts.Reading, CancellationToken.None));
         Assert.Equal(("needs-extractor", (string?)null), (reel.Status, reel.Summary));
         Assert.StartsWith("No Instagram caption", reelSteps[^1].Error);
         Assert.Single(cli.Calls);
@@ -177,6 +178,27 @@ public class WorkerHostTests
         // The job that ran is completed (no retry; only its follow-up step is queued). The job after the change was never claimed.
         Assert.Equal([("waiting", ProcessingReason.Captured), ("running", ProcessingReason.Reprocess)], queue.Messages.Select(m => (m.ItemId, m.Reason)));
         Assert.Equal("captured", (await store.GetAsync("waiting", CancellationToken.None))!.Status);
+    }
+
+    [Fact]
+    public async Task The_worker_makes_the_reading_version_of_a_saved_item_at_start()
+    {
+        using var host = Build(new FakeClaudeCli(() => FakeClaudeCli.Success("unused")));
+        var store = host.Services.GetRequiredService<ICaptureStore>();
+        var content = host.Services.GetRequiredService<IContentStore>();
+        await store.CreateIfAbsentAsync(Items.New("old", status: "summarised"), CancellationToken.None);
+        await content.SaveAsync("old", Artifacts.Html, ReadingPageTests.Page("list"), CancellationToken.None);
+        await content.SaveAsync("old", Artifacts.Page, """{"finalUrl":"https://example.com/a","contentType":"text/html"}""", CancellationToken.None);
+
+        await host.StartAsync();
+        for (var i = 0; i < 100 && await content.ReadAsync("old", Artifacts.Reading, CancellationToken.None) is null; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        await host.StopAsync();
+
+        Assert.NotNull(await content.ReadAsync("old", Artifacts.Reading, CancellationToken.None));
     }
 
     [Fact]

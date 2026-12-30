@@ -253,7 +253,7 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `extract` | `InstagramComments` (only an `instagram` item that may be a reel, see "Instagram reels"; wraps the two handlers below, runs first) | `page.html`, `page.json` | `text`, `title`, `comments`, and `screen` (from `ScreenText`) |
 | `extract` | `InstagramReelTranscript` (only an `instagram` item that may be a reel, only when `Media:Enabled`, D95), else `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
 | `extract` | `ScreenText` (wraps the handler of the row above for an item that may be a reel, and `YouTubeTranscript`, only while the reader `screen` is on, "What the pictures of a post show") | `page.html`, `page.json`, and `screen` (when stored) | `text`, `title`, `screen` |
-| `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
+| `extract` | `Readability` | `page.html`, `page.json` | `text`, `title`, and `reading` (only `sourceType` `web`, "Reading version") |
 | `summarise` | `ClaudeCodeHeadless` | `text`, `title`, the item `note` (D79), and `screen` and `thing` (when stored, "The input of the summary") | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
 | `links` | `GitHubLinks` (D59) | `text`, `title`, `page.html` (only its `meta[name=keywords]`, #348) | none (the links go into the item) |
 | `follow` | `LinkFollow` (D90) | `text` | `followed` |
@@ -622,6 +622,39 @@ On timeout the worker abandons that thread and goes on.
 `ReadabilityExtract.AbandonedParses` counts the threads still running.
 The depth cap and `Fetch:MaxBytes` bound how long an abandoned thread runs.
 
+## Reading version
+
+The step `extract` (handler `Readability`) stores, next to `text`, the artifact `reading` for an item with `sourceType` `web`: the article as a list of blocks, without what does not belong to it. No step reads it. `text`, the summary and the learnings do not use it. It makes no call to Claude.
+
+```json
+{ "version": 1, "title": "...", "language": "en", "words": 812,
+  "blocks": [ { "kind": "heading", "level": 2, "text": "..." }, { "kind": "paragraph", "text": "..." } ] }
+```
+
+- `kind` is `heading`, `paragraph`, `item`, `quote`, `code`, `table` or `caption`. Only a heading has `level`. A `code` block keeps its lines. A `table` block has one line per row, with ` | ` between the cells.
+- `title` is the extracted title. `language` is the `lang` of the page, else null.
+- `words` counts the words of the `heading`, `paragraph`, `item` and `quote` blocks: what a reader reads.
+- `rough` is there, and `true`, only for a rough version (see below).
+
+The blocks come from the HTML that Readability leaves, not from its text. Readability removes copy buttons itself, so the labels of rule 2 are marked in a second parse of the page before Readability runs. That parse does not change `text`.
+
+The step result has `reading`: `{ "words", "blocks" (count), "rough", "rules": { <name>: <count> } }`. The rules:
+
+| Rule name | What it does |
+|---|---|
+| `controls` | Removes `button`, `form`, `nav`, `aside`, `svg`, `script`, hidden elements (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`) and elements with the role of one of these. |
+| `codeLabels` | Removes a short text (at most 4 words, no end of a sentence) that is the head of a code block, or that stands in the same box as a copy button. A heading and a list item are not labels. |
+| `promotions` | Removes a block to subscribe, share, sign in, follow, accept cookies or read more, and a list of related articles: more than half of the words are links (links to a place in the same page do not count, and a heading is exempt), or a block of at most 40 words has words of a small list in English and Dutch. |
+| `headerAndRepeats` | Removes the title and the lines with author, date and reading time at the start, and a block of more than 4 words that is there twice. `code` and `table` blocks can repeat. |
+| `setApart` | Counts the `code`, `table` and `caption` blocks, which are kept as their own kind. Inline code stays in its sentence. |
+| `footnoteMarks` | Removes a footnote mark such as `[1]` from a sentence, not from code. |
+
+**Rough version.** When all blocks together have less than half of the words of `text`, the rules took too much. Then the blocks are the lines of `text` as paragraphs, and `rough` is `true`.
+
+**Limits.** "Extract limits" count for `reading` too: the depth cap, and `Extract:Timeout` for the parse of `text` and `reading` together. When `reading` fails or runs out of time, the step still ends `done` with its `text`; no `reading` is stored and the step result has `reading`: `{ "error": "..." }`.
+
+**Saved items.** The worker gives an item that was saved before its reading version from the stored `page.html` and `page.json`: no request to the site, no call to Claude, and no count for `Knowledge:BackfillPerDay`. At start, a worker that serves the lane `default` queues one job of kind `reading-backfill` when a `web` item has a stored page and no `reading`, unless its status is `captured` or `processing`. The job makes each missing `reading` and writes nothing else: the status, the steps and the other artifacts do not change. An item without a stored page, or whose page gives no text (too short, too deep or too slow), keeps no `reading`; a later start tries it again. A second job changes nothing. The change needs no database migration.
+
 ## Artifacts (content store)
 
 Large or intermediate data is not in the item.
@@ -637,6 +670,7 @@ Deleting the item deletes its artifacts.
 | `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive", "description" (see "YouTube handlers") }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript` and `ItemLearnings`. |
 | `episode.json` | `{ "feedUrl" (or null), "guid" (or null), "title", "enclosureUrl", "enclosureType", "enclosureLength" (bytes, or null), "duration" (seconds, or null), "transcripts" (array of `{ "url", "type" }`, from `podcast:transcript`), "resolvedBy" (array of the resolution steps, in order), "notes" (show notes as text, at most 20 000 characters, or null), "show" (the title of the feed, or null) }`. Written by `PodcastFeed` (D86); read by `PodcastTranscript` and `ItemLearnings`. |
 | `followed` | `[{ "url", "finalUrl", "title", "excerpt", "error" }]` from the `follow` step (D90): one entry per fetched link, at most `Follow:MaxLinks`. `excerpt` is cut to `Follow:MaxChars`. `error` is null on success. Read by `distil`. |
+| `reading` | The article as a list of blocks, for a `web` item ("Reading version"). |
 | `screen` | `{ "version", "blocks": [{ "source": "screen", "text" }] }`: the blocks of the reader `screen` and the version of its prompt file ("Readers"). Written by `extract` and `things`; read by `extract`, `summarise` and `things`. |
 | `summary-title` | The title from the summary step (D62): plain text, at most 80 characters, cut as in "Display title". Stored as an empty text when the title is empty after cleaning. A run from `links` reads it when stored. |
 
