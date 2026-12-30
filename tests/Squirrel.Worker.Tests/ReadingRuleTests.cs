@@ -353,6 +353,7 @@ public class ReadingRuleTests
     [InlineData("<div><pre><span>npm start</span><button>Copy</button></pre></div>")]
     [InlineData("<pre><div><span>npm start</span><button>Copy</button></div></pre>")]
     [InlineData("<div><pre class=\"copy\">copy it</pre></div>")]
+    [InlineData("<div><code><span>Shell</span><button>Copy</button></code></div>")]
     public void Text_of_a_code_block_is_never_a_label(string html)
     {
         var document = new HtmlParser().ParseDocument(html);
