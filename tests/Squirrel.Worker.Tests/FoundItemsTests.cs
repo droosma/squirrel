@@ -220,6 +220,25 @@ public class FoundItemsTests
     }
 
     [Theory]
+    [InlineData("article", "guess", "yes", 1)]
+    [InlineData("article", "confirmed", "no", 0)]
+    [InlineData("tool", "guess", "yes", 0)]
+    public async Task An_answer_on_an_article_holds_after_a_run_words_its_name_differently(string kind, string status, string answer, int count)
+    {
+        var reel = await SaveAsync("reel", Reel);
+        await StoreStepAsync("reel", PipelineSteps.Things, new JsonObject
+        {
+            ["things"] = new JsonArray(new JsonObject { ["kind"] = kind, ["name"] = "new words", ["status"] = status, ["url"] = Article }),
+        });
+        await StoreStepAsync("reel", PipelineSteps.Answers, new JsonObject
+        {
+            ["answers"] = new JsonArray(new JsonObject { ["kind"] = kind, ["name"] = "old words", ["url"] = Article, ["answer"] = answer }),
+        });
+
+        Assert.Equal(count, (await RunAsync(reel)).Count);
+    }
+
+    [Theory]
     [InlineData("article", 0)]
     [InlineData("tool", 1)]
     public async Task The_old_articles_result_gives_no_item_after_a_run_that_knew_the_kind(string kind, int count)
