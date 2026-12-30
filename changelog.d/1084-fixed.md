@@ -1,1 +1,0 @@
-- When a background job of a link is taken over because its time ran out, the run that lost the job now stores nothing more. It can no longer leave a link half done. (#1084)

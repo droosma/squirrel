@@ -1,1 +1,0 @@
-- An Instagram post or video that writes and says almost nothing, but shows something, now gets a summary and its things too: Squirrel reads the screen for it. Older links that showed as not readable for this reason are read once more. It counts in the 60 posts a day, and turning off reading the screen keeps it as before. (#1117)

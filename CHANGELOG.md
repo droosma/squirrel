@@ -11,6 +11,35 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.28.0] - 2026-12-30
+
+Squirrel now finds the tools, books and articles in a post and makes each a link of its own, shows how far your notes are, and waits with you while it restarts.
+
+### Added
+
+- Squirrel reads what an Instagram or YouTube post shows on the screen: the text in the frames of a video of at most 3 minutes and in the photos of a post, such as the titles of books on their covers. It is on when audio and video is on, reads at most 60 posts in a day, and Settings turns it off next to audio and video (`Media:Screen=false`). Older links get it too. (#1074)
+- Squirrel finds the books that an Instagram or YouTube post presents by name. Each gets its Goodreads page (by ISBN, else a search), with the author, year, rating of readers and series from Open Library, and from Google Books when you set `GoogleBooks:ApiKey`. Squirrel makes no request to Goodreads. A book that a saved web page names gets no catalogue address any more. (#1075)
+- Each book and each tool that a shared post presents is now a link of its own, with a link back to the post and the words and rating of that post. A found book gets the tag `book`, and its text comes from the book catalogue, so no page is fetched. The API and MCP show `things`, `thing` and `said` and `rating` in `related`; `tools` stays for now. One post can now make up to 20 items (before: 8), and a day up to 100 (before: 40). (#1076)
+- The page of a link lists what the post presents under "In this post", by kind, with what its maker said and his rating. A guess says "Maybe": "Yes, this is it" makes a link of it, "No" keeps that address away. The page of a book or a tool shows "You saw this in" with each post that names it, and for a book the author, year, series, the rating of readers and "Open at Goodreads". This takes the place of the list of tools on the home page. (#1078)
+- An Instagram post or video that writes and says almost nothing, but shows something, now gets a summary and its things too: Squirrel reads the screen for it. Older links that showed as not readable for this reason are read once more. It counts in the 60 posts a day, and turning off reading the screen keeps it as before. (#1117)
+- While your notes go to OneDrive, Settings shows how far it is, which note is being written and about how long it takes, and at the end how many notes are there, with a link to the folder. (#1133)
+
+### Changed
+
+- The article that a reel or video presents is now one of its things, next to tools and books. It can also be recognised from the text on the screen. Older reels and videos get it through the backfill. (#1077)
+- While Squirrel restarts or updates, a pop-up with the squirrel waits with you and closes when it is back. When it does not come back, it says what to do. (#1134)
+
+### Fixed
+
+- When a background job of a link is taken over because its time ran out, the run that lost the job now stores nothing more. It can no longer leave a link half done. (#1084)
+- Older links no longer show as blocked when Claude has no room left to read them again. They keep their summary and go on by themselves later, and Settings says until when they wait. Links that were blocked in this way get their status back. (#1124)
+- A note that you deleted in Obsidian now stays deleted after an update of Squirrel or after bringing two accounts together, and a name that you give a note is no longer replaced by a rename that Squirrel still had to do. (#1125)
+- Sign-in in Settings now says how far you are with an account, and shows at the button what is left to do. (#1135)
+
+### Security
+
+- With Microsoft, adding, merging or removing a login now always needs a sign-in in which Microsoft asked you to sign in again. A normal sign-in is no longer enough, so a person with your unlocked phone cannot log out, sign in without a password and change how you sign in. (#1110)
+
 ## [0.27.0] - 2026-12-29
 
 Your links and learnings as notes in Obsidian through your OneDrive, sign in with GitHub or Microsoft, and a short Settings page.

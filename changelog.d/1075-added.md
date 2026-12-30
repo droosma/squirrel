@@ -1,1 +1,0 @@
-- Squirrel finds the books that an Instagram or YouTube post presents by name. Each gets its Goodreads page (by ISBN, else a search), with the author, year, rating of readers and series from Open Library, and from Google Books when you set `GoogleBooks:ApiKey`. Squirrel makes no request to Goodreads. A book that a saved web page names gets no catalogue address any more. (#1075)
