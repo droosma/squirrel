@@ -23,7 +23,7 @@ public class OverviewTests
     [InlineData(null, "github", "tool")]
     [InlineData(null, "web", "article")]
     [InlineData(null, "youtube", "mixed")]
-    [InlineData("film", "web", "article")]
+    [InlineData("film", "web", "mixed")]
     public void The_kind_of_a_find(string? thingKind, string sourceType, string kind) =>
         Assert.Equal(kind, MadeKind.Of(thingKind, new OverviewNode("a", CaptureClients.Found, "https://example.com/a", sourceType, null, false, "")));
 
