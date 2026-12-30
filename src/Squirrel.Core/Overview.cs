@@ -9,7 +9,7 @@ public sealed record OverviewRow(CaptureListItem Item, FoundVia? Via, IReadOnlyL
 
 public sealed record OverviewPage(IReadOnlyList<OverviewRow> Rows, string? ContinuationToken);
 
-public sealed record OverviewNode(string Id, string Client, string Url, string SourceType, string? Title, bool Archived);
+public sealed record OverviewNode(string Id, string Client, string Url, string SourceType, string? Title, bool Archived, string CapturedAt);
 
 public sealed record SavedAddress(string Id, string Url);
 
@@ -20,16 +20,22 @@ public sealed class OverviewGroups
     private readonly ILookup<string, string> finds;
     private readonly Dictionary<string, List<OverviewNode>> made = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FoundVia> viaOfSaved = new(StringComparer.Ordinal);
-    private readonly HashSet<string> folded = new(StringComparer.Ordinal);
+    private readonly HashSet<string> folded;
 
     public OverviewGroups(IEnumerable<(string From, string To)> edges, IEnumerable<OverviewNode> ends, IEnumerable<SavedAddress> saved)
     {
         nodes = ends.ToDictionary(n => n.Id, StringComparer.Ordinal);
         var known = edges.Where(e => e.From != e.To && nodes.ContainsKey(e.From) && nodes.ContainsKey(e.To)).ToList();
-        posts = known.ToLookup(e => e.To, e => e.From, StringComparer.Ordinal);
+        posts = known.OrderBy(e => nodes[e.From].CapturedAt, StringComparer.Ordinal).ThenBy(e => e.From, StringComparer.Ordinal)
+            .ToLookup(e => e.To, e => e.From, StringComparer.Ordinal);
         finds = known.ToLookup(e => e.From, e => e.To, StringComparer.Ordinal);
 
         var savedByAddress = saved.ToLookup(s => AddressKey(s.Url), s => s.Id, StringComparer.Ordinal);
+        var copies = nodes.Values.Where(n => n.Client == CaptureClients.Found)
+            .Select(n => (n.Id, Saved: savedByAddress[AddressKey(n.Url)].ToList()))
+            .Where(c => c.Saved.Count > 0)
+            .ToDictionary(c => c.Id, c => c.Saved, StringComparer.Ordinal);
+        folded = copies.Keys.ToHashSet(StringComparer.Ordinal);
         foreach (var id in known.Select(e => e.To).Distinct(StringComparer.Ordinal))
         {
             var node = nodes[id];
@@ -38,28 +44,28 @@ public sealed class OverviewGroups
                 continue;
             }
 
-            var home = posts[id].FirstOrDefault(p => !nodes[p].Archived && HoldsFinds(p));
-            if (home is not null)
+            if (copies.TryGetValue(id, out var savedCopies))
+            {
+                if (ViaOfNode(id) is { } via)
+                {
+                    foreach (var copy in savedCopies)
+                    {
+                        viaOfSaved.TryAdd(copy, via);
+                    }
+                }
+            }
+            else if (posts[id].FirstOrDefault(p => !nodes[p].Archived && HoldsFinds(p)) is { } home)
             {
                 folded.Add(id);
-            }
-
-            var copies = savedByAddress[AddressKey(node.Url)].ToList();
-            if (copies.Count > 0 && ViaOfNode(id) is { } via)
-            {
-                foreach (var copy in copies)
+                if (!node.Archived)
                 {
-                    viaOfSaved.TryAdd(copy, via);
-                }
-            }
-            else if (copies.Count == 0 && home is not null && !node.Archived)
-            {
-                if (!made.TryGetValue(home, out var list))
-                {
-                    made[home] = list = [];
-                }
+                    if (!made.TryGetValue(home, out var list))
+                    {
+                        made[home] = list = [];
+                    }
 
-                list.Add(node);
+                    list.Add(node);
+                }
             }
         }
     }
@@ -76,7 +82,8 @@ public sealed class OverviewGroups
 
     public static CaptureQuery ForList(CaptureQuery query, string? via) => query with { Listing = via is null ? "overview" : "via:" + via };
 
-    private bool HoldsFinds(string id) => nodes[id].Client != CaptureClients.Found || posts[id].All(p => nodes[p].Archived);
+    private bool HoldsFinds(string id) =>
+        nodes[id].Client != CaptureClients.Found || (!folded.Contains(id) && posts[id].All(p => nodes[p].Archived));
 
     private FoundVia? ViaOfNode(string id) =>
         (posts[id].FirstOrDefault(p => !nodes[p].Archived) ?? posts[id].FirstOrDefault()) is { } post ? new FoundVia(post, nodes[post].Title) : null;
