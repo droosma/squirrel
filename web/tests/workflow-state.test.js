@@ -31,6 +31,20 @@ test('no answer of GitHub is a warning, not a failure', () => {
   }
 });
 
+test('a refusal of GitHub fails, and a rate limit is a warning', () => {
+  const refusal = (stderr) => check(() => workflowsFromGitHub(() => {
+    throw Object.assign(new Error('Command failed: gh api'), { stderr });
+  }, 'o/r'));
+  for (const status of [401, 403, 404]) {
+    const refused = refusal(`gh: Refused (HTTP ${status})\n`);
+    assert.equal(refused.status, 1);
+    assert.match(refused.out, /^::error::GitHub refuses the list of the workflows: gh: Refused/);
+  }
+  const limited = refusal('gh: API rate limit exceeded (HTTP 403)\n');
+  assert.equal(limited.status, 0);
+  assert.match(limited.out, /^::warning::.*rate limit/);
+});
+
 test('an active workflow that is still listed as off is a warning', () => {
   const { status, out } = check(() => [{ name: 'orders', state: 'active' }], { orders: 'no orders in this month' });
   assert.equal(status, 0);
