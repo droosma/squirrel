@@ -104,12 +104,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       # Includes the shared adapter suite for InMemory and Postgres. Testcontainers starts Postgres in Docker.
       - name: Test
-        run: dotnet test Squirrel.slnx -c Release --no-build --filter "Backend!=AzureEmulators" --logger "console;verbosity=normal" --collect:"XPlat Code Coverage" --results-directory coverage
+        run: dotnet test Squirrel.slnx -c Release --no-build --filter "Backend!=AzureEmulators" --logger "console;verbosity=normal" --collect:"XPlat Code Coverage;Format=json" --results-directory coverage
       # D1146: the Cosmos DB and Azurite code runs only in these tests.
       - name: Coverage of the Azure emulator tests
         if: github.event_name == 'pull_request'
-        run: dotnet test tests/Squirrel.Adapters.Tests -c Release --no-build --filter "Backend=AzureEmulators" --collect:"XPlat Code Coverage" --results-directory coverage
-      # D1146: a changed line that no test runs stops the change.
+        run: dotnet test tests/Squirrel.Adapters.Tests -c Release --no-build --filter "Backend=AzureEmulators" --collect:"XPlat Code Coverage;Format=json" --results-directory coverage
+      # D1146: a changed line or branch that no test runs stops the change.
       - name: A test runs each changed line
         if: github.event_name == 'pull_request'
         env:

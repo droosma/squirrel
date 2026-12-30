@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const script = join(root, 'tools/coverage-check.mjs');
 const lines = (count) => Array.from({ length: count }, (_, i) => `var a${i + 1} = ${i + 1};`);
 
-// `before` and `after` map a path to its lines (null deletes). `hits` maps a path to { line: hits | [hits, condition] }.
+// `before` and `after` map a path to its lines (null deletes). `hits` maps a path to { line: hits | [hits, ...branchHits per report] }.
 function run({ before = {}, after = {}, moves = [], hits, reports = 1 }) {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'coverage-check-')));
   const results = join(repo, '.results');
@@ -41,16 +41,17 @@ function run({ before = {}, after = {}, moves = [], hits, reports = 1 }) {
     put(after);
     commit();
     for (let i = 0; i < reports; i++) {
-      const classes = Object.entries(hits).map(([path, numbers]) => {
-        const rows = Object.entries(numbers).map(([number, value]) => {
-          const [count, condition] = [value].flat();
-          const branch = condition ? ` branch="True" condition-coverage="${condition}"` : ' branch="False"';
-          return `<line number="${number}" hits="${count}"${branch} />`;
-        });
-        return `<class name="C" filename="${path.slice(4)}"><methods /><lines>${rows.join('')}</lines></class>`;
-      });
+      const module = Object.fromEntries(Object.entries(hits).map(([path, numbers]) => {
+        const data = { Lines: {}, Branches: [] };
+        for (const [number, value] of Object.entries(numbers)) {
+          const [count, ...perReport] = [value].flat();
+          data.Lines[number] = count;
+          (perReport[i] ?? perReport[0] ?? []).forEach((taken, at) => data.Branches.push({ Line: Number(number), Offset: 1, EndOffset: 2, Path: at, Hits: taken }));
+        }
+        return [join(repo, path), { C: { 'M()': data } }];
+      }));
       mkdirSync(join(results, `r${i}`), { recursive: true });
-      writeFileSync(join(results, `r${i}`, 'coverage.cobertura.xml'), `<coverage><sources><source>${repo}/src/</source></sources>${classes.join('')}</coverage>`);
+      writeFileSync(join(results, `r${i}`, 'coverage.json'), JSON.stringify({ 'P.dll': module }));
     }
     const done = spawnSync(process.execPath, [script, 'main', results], { cwd: repo, encoding: 'utf8' });
     return { status: done.status, out: done.stdout + done.stderr };
@@ -106,10 +107,48 @@ test('a project that no report has fails', () => {
   assert.match(out, /src\/Q\/New\.cs:1: no coverage report has the project src\/Q/);
 });
 
-test('one report that runs a line is enough, and half of the branches is a warning', () => {
-  const { status, out } = run({ after: { [file]: ['if (x) Run();'] }, hits: { [file]: { 1: [3, '50% (1/2)'] } }, reports: 2 });
+test('a changed line with a branch that no test takes fails', () => {
+  const { status, out } = run({ after: { [file]: ['if (x) Run();'] }, hits: { [file]: { 1: [3, [3, 0]] } } });
+  assert.equal(status, 1);
+  assert.match(out, /FAIL src\/P\/A\.cs:1: the tests take 1 of 2 branches: if \(x\) Run\(\);/);
+});
+
+test('the branches and lines of all reports count together', () => {
+  const { status, out } = run({ after: { [file]: ['if (x) Run();'] }, hits: { [file]: { 1: [3, [3, 0], [0, 1]] } }, reports: 2 });
   assert.equal(status, 0, out);
-  assert.match(out, /WARNING src\/P\/A\.cs:1: the tests take 1 of 2 branches/);
+});
+
+test('a re-indented old line without a test does not stop the change', () => {
+  const after = ['if (on)', '{', '    Old();', '}'];
+  const { status, out } = run({ before: { [file]: ['Old();'] }, after: { [file]: after }, hits: { [file]: { 1: 1, 3: 0 } } });
+  assert.equal(status, 0, out);
+});
+
+test('a marker above a block excuses its lines across braces and long statements, and not the code after the block', () => {
+  const block = ['Run();', '// no-test: only a broken disk', 'if (x > 10)', '{', '    Log(a,', '        b);', '', '    return;', '}'];
+  const hits = { [file]: { 1: 1, 3: [1, [1, 0]], 5: 0, 6: 0, 8: 0 } };
+  const excused = run({ after: { [file]: block }, hits });
+  assert.equal(excused.status, 0, excused.out);
+  assert.match(excused.out, /EXCEPTION src\/P\/A\.cs:2: only a broken disk/);
+  const inner = ['{', '    // no-test: only here', '    Log();', '}', 'Boom();'];
+  const outside = run({ after: { [file]: inner }, hits: { [file]: { 3: 0, 5: 0 } } });
+  assert.equal(outside.status, 1);
+  assert.match(outside.out, /FAIL src\/P\/A\.cs:5:/);
+  assert.doesNotMatch(outside.out, /FAIL src\/P\/A\.cs:3:/);
+  const past = run({ after: { [file]: ['// no-test: first only', 'Throw();', 'Run();', 'Boom();'] }, hits: { [file]: { 2: 0, 3: 1, 4: 0 } } });
+  assert.equal(past.status, 1);
+  assert.match(past.out, /FAIL src\/P\/A\.cs:4:/);
+});
+
+test('code that is excluded from coverage needs a reason, and a file without coverage data is named', () => {
+  const other = 'src/P/B.cs';
+  const bare = run({ after: { [file]: ['[ExcludeFromCodeCoverage]', 'class B;'], [other]: lines(1) }, hits: { [other]: { 1: 1 } } });
+  assert.equal(bare.status, 1);
+  assert.match(bare.out, /FAIL src\/P\/A\.cs:1: code is excluded from coverage/);
+  assert.match(bare.out, /WARNING src\/P\/A\.cs: no coverage data/);
+  const excused = run({ after: { [file]: ['// no-test: needs real hardware', '[ExcludeFromCodeCoverage]', 'class B;'], [other]: lines(1) }, hits: { [other]: { 1: 1 } } });
+  assert.equal(excused.status, 0, excused.out);
+  assert.match(excused.out, /EXCEPTION src\/P\/A\.cs:1: needs real hardware/);
 });
 
 test('an exception with a reason passes and is listed; without a reason it fails', () => {
@@ -127,7 +166,7 @@ test('an exception with a reason passes and is listed; without a reason it fails
 test('CI collects the coverage of the whole suite and runs the check on a pull request', () => {
   const ci = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
   const job = /^  build-test:\n([\s\S]*?)^  azure-emulators:/m.exec(ci)[1];
-  assert.equal(job.match(/--collect:"XPlat Code Coverage" --results-directory coverage/g).length, 2);
+  assert.equal(job.match(/--collect:"XPlat Code Coverage;Format=json" --results-directory coverage/g).length, 2);
   assert.match(job, /fetch-depth: 0/);
   assert.match(job, /if: github\.event_name == 'pull_request'\n\s+env:\n\s+BASE: origin\/\$\{\{ github\.base_ref \}\}\n\s+run: node tools\/coverage-check\.mjs "\$BASE" coverage/);
 });
