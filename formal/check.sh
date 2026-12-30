@@ -35,7 +35,11 @@ java_major() { java -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | he
 major=
 if command -v java >/dev/null; then major=$(java_major) || major=; fi
 if [ "${major:-0}" -ge 17 ]; then
-  tlc() { (cd "$dir" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -metadir "$meta/states/${1%.cfg}" -config "$1" "$2"); }
+  # TLC unpacks its standard modules into java.io.tmpdir, so runs that share it read half-written files.
+  tlc() {
+    mkdir -p "$meta/tmp/${1%.cfg}"
+    (cd "$dir" && java -XX:+UseParallelGC -Djava.io.tmpdir="$meta/tmp/${1%.cfg}" -cp "$jar" tlc2.TLC -metadir "$meta/states/${1%.cfg}" -config "$1" "$2")
+  }
 elif command -v docker >/dev/null; then
   tlc() {
     docker run --rm --network none --user "$(id -u):$(id -g)" -w /formal \
