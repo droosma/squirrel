@@ -455,6 +455,20 @@ check "update: the newest release is not healthy: exit 1" not_healthy
 check "update: the old release runs" current_is "$V4"
 check "update: /health is 200 after the way back" healthy
 check "update: a failed health check gives back and then failed" state_step failed back '["download","verify","quiet","backup","install","database","restart","check","back"]'
+# The old release is not healthy either: /health does not answer for both.
+docker exec -i "$LXC" sh -c 'cat > /usr/local/bin/curl && chmod 0755 /usr/local/bin/curl' <<'STUB'
+#!/bin/sh
+case "$*" in */health*) exit 22 ;; esac
+exec /usr/bin/curl "$@"
+STUB
+both_unhealthy() { local out; if out="$(in_ct update --skip-provenance)"; then echo "$out"; return 1; fi; [[ "$out" == *"release $V4 is not healthy either"* ]] || { echo "$out"; return 1; }; }
+check "update: the old release is not healthy either: exit 1, says so" both_unhealthy
+lxc "rm /usr/local/bin/curl"
+check "update: the old release is not healthy either: failed at check, after back" \
+    lxc "jq -e '.state == \"failed\" and .step == \"check\" and ([.steps[].step][-2:] == [\"check\",\"back\"]) and .stepAt == .steps[-2].at' $state_file"
+check "update: after that, $V4 is current" current_is "$V4"
+for _ in $(seq 30); do healthy >/dev/null 2>&1 && break; sleep 2; done
+check "update: /health is 200 when the old release answers again" healthy
 serve_latest "v$V4"
 
 echo "== update from the app (#878): the web host leaves the file 'update'"

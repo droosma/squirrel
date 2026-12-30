@@ -31,10 +31,11 @@ export function stepRows({ step, state, steps }) {
   const ran = (name) => started.some((entry) => entry.step === name);
   // An update from a file has no download, and only a failed health check goes back.
   const names = Object.keys(STEP_NAMES)
-    .filter((name) => name !== 'back' || step === 'back')
+    .filter((name) => name !== 'back' || step === 'back' || ran(name))
     .filter((name) => name !== 'download' || !started.length || ran(name) || step === name);
   if (step && !names.includes(step)) names.push(step);
-  const failed = state === 'failed' ? (step === 'back' ? 'check' : step) : null;
+  // On the way back the health check has already failed, also while the update still runs.
+  const failed = step === 'back' ? 'check' : state === 'failed' ? step : null;
   const at = names.indexOf(step);
   return names.map((name, index) => {
     const i = started.findIndex((entry) => entry.step === name);
@@ -63,12 +64,15 @@ export function progressLine({ step }) {
   return `Updating: ${name[0].toLowerCase()}${name.slice(1)}`;
 }
 
-/** Why it failed and what runs now. `back`: the health check failed and the old release runs again. */
-export function failureSentences({ step, current, from, message }) {
+/**
+ * Why it failed and what runs now. `back`: the health check failed and the old release runs again. `check` after `back`:
+ * the old release is not healthy either.
+ */
+export function failureSentences({ step, steps, current, from, message }) {
   const reason = message ? `${message.replace(/[.\s]+$/, '')}.` : '';
-  const runs = step === 'back' && current === from
-    ? `Squirrel is back on ${current}. Nothing is lost.`
-    : `Squirrel still runs ${current}.`;
+  let runs = `Squirrel still runs ${current}.`;
+  if (step === 'back' && current === from) runs = `Squirrel is back on ${current}. Nothing is lost.`;
+  else if (step === 'check' && steps?.some((entry) => entry.step === 'back')) runs = `Squirrel went back to ${current}, but it is not healthy either.`;
   return [reason, runs].filter(Boolean).join(' ');
 }
 

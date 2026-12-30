@@ -34,6 +34,18 @@ test('a failed step is marked; a failed health check marks the check and shows t
   assert.deepEqual(shown(stepRows(back)).slice(-2), ['check:failed', 'back:done']);
 });
 
+test('while the update goes back, the check is marked as failed', () => {
+  const back = view(['download', 'verify', 'quiet', 'backup', 'install', 'database', 'restart', 'check', 'back']);
+  assert.deepEqual(shown(stepRows(back)).slice(-2), ['check:failed', 'back:now']);
+});
+
+test('an old release that is not healthy either keeps the way back and says so', () => {
+  const all = ['download', 'verify', 'quiet', 'backup', 'install', 'database', 'restart', 'check', 'back'];
+  const sick = view(all, { state: 'failed', step: 'check', current: '0.28.0', from: '0.28.0', message: 'update to 0.29.0 failed' });
+  assert.deepEqual(shown(stepRows(sick)).slice(-2), ['check:failed', 'back:done']);
+  assert.equal(failureSentences(sick), 'update to 0.29.0 failed. Squirrel went back to 0.28.0, but it is not healthy either.');
+});
+
 test('an unknown step is "Working on it", after the steps that ran', () => {
   const rows = stepRows(view(['download', 'verify', 'polish']));
   assert.deepEqual(rows.at(-1), { step: 'polish', label: 'Working on it', status: 'now' });

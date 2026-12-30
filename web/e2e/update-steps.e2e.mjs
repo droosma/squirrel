@@ -142,6 +142,38 @@ test('a server that is away for 20 seconds: the list stays and "Restarting" runs
   await popup(p).says('Squirrel 0.29.0 is here', '', { timeout: 30000 });
 });
 
+test('a reload while the web host restarts shows the pop-up again when the server answers', async () => {
+  set(at('restart'));
+  await open();
+  await runs('restart');
+  Object.assign(mock.state, { updateAwayFrom: Date.now(), updateAwayUntil: Date.now() + 3000 });
+  await open();
+  await p.waitFor(`document.getElementById('version-state').textContent === 'Could not check' || document.querySelector('dialog.restart-dialog') !== null`);
+  await runs('restart');
+  set(DONE());
+  await popup(p).says('Squirrel 0.29.0 is here', '', { timeout: 15000 });
+});
+
+test('a done update to a release that is not the latest has the news of its own release and no link', async () => {
+  set(at('check'));
+  await open();
+  await runs('check');
+  set({ ...DONE(), latest: '0.30.0', available: true });
+  await popup(p).says('Squirrel 0.29.0 is here', '', { timeout: 15000 });
+  assert.deepEqual(await p.evaluate(`[document.querySelectorAll('.restart-end p').length, document.querySelectorAll('.restart-end a').length]`), [NEWS.length, 0]);
+});
+
+test('Try again keeps the title of the steps, not that of the failure', async () => {
+  set(at('backup'));
+  await open();
+  await runs('backup');
+  await p.speedUp(200);
+  Object.assign(mock.state, { updateAwayFrom: Date.now(), updateAwayUntil: Infinity });
+  await popup(p).says('Squirrel is not back', '', { timeout: 30000 });
+  await popup(p).press('Try again');
+  assert.equal(await p.evaluate(`document.getElementById('restart-title').textContent`), 'Updating Squirrel to 0.29.0');
+});
+
 test('Hide leaves one line in the row Version, which opens the pop-up again', async () => {
   set(at('backup'));
   await open();
