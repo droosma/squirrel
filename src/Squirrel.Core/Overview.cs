@@ -110,6 +110,7 @@ public static class MadeKind
 
     public static string Of(string? thingKind, OverviewNode find) =>
         thingKind is Tool or Book or Article ? thingKind
+        : thingKind is not null ? Mixed
         : find.SourceType == SourceTypes.GitHub ? Tool
         : find.SourceType == SourceTypes.Web ? Article
         : Mixed;

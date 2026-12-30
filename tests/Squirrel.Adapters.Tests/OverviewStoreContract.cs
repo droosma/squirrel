@@ -264,6 +264,30 @@ public abstract class OverviewStoreContract
     }
 
     [Fact]
+    public async Task A_find_whose_post_is_archived_holds_its_own_finds()
+    {
+        await StartAsync();
+        await PostWithFindsAsync("post", "video");
+        await FoundAsync("tool");
+        await MentionAsync("video", "tool");
+        await stores.Items.UpdateAsync(new OwnerScope(OwnerA, false), "post", i => i with { ArchivedAt = i.UpdatedAt }, Ct);
+
+        Assert.Equal("video<post[tool]", await ListAsync());
+    }
+
+    [Fact]
+    public async Task A_find_whose_post_is_deleted_holds_its_own_finds()
+    {
+        await StartAsync();
+        await PostWithFindsAsync("post", "video");
+        await FoundAsync("tool");
+        await MentionAsync("video", "tool");
+        Assert.True(await stores.Items.DeleteAsync(new OwnerScope(OwnerA, false), "post", Ct));
+
+        Assert.Equal("video[tool]", await ListAsync());
+    }
+
+    [Fact]
     public async Task Two_finds_that_name_each_other_are_both_entries()
     {
         await StartAsync();
