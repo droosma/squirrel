@@ -1,1 +1,0 @@
-- While Squirrel restarts or updates, a pop-up with the squirrel waits with you and closes when it is back. When it does not come back, it says what to do. (#1134)

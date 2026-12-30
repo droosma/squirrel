@@ -1,1 +1,0 @@
-- Squirrel reads what an Instagram or YouTube post shows on the screen: the text in the frames of a video of at most 3 minutes and in the photos of a post, such as the titles of books on their covers. It is on when audio and video is on, reads at most 60 posts in a day, and Settings turns it off next to audio and video (`Media:Screen=false`). Older links get it too. (#1074)

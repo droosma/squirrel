@@ -1,1 +1,0 @@
-- A note that you deleted in Obsidian now stays deleted after an update of Squirrel or after bringing two accounts together, and a name that you give a note is no longer replaced by a rename that Squirrel still had to do. (#1125)
