@@ -101,12 +101,18 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
                        WHERE o.learning_id = i.learning_id AND o.item_id <> i.item_id AND o.added_at < i.added_at
                          AND NOT EXISTS (
                              SELECT 1 FROM links k WHERE k.provider = {owner.Provider} AND k.user_id = {owner.UserId} AND k.kind = 'mentions'
-                               AND ((k.from_id = i.item_id AND k.to_id = o.item_id) OR (k.from_id = o.item_id AND k.to_id = i.item_id)))))::int AS known
+                               AND ((k.from_id = i.item_id AND k.to_id = o.item_id) OR (k.from_id = o.item_id AND k.to_id = i.item_id)))))::int AS known,
+                   count(*) FILTER (WHERE l.done_at IS NULL AND NOT EXISTS (
+                       SELECT 1 FROM learning_sources o
+                       WHERE o.learning_id = i.learning_id AND o.item_id <> i.item_id AND o.added_at < i.added_at
+                         AND NOT EXISTS (
+                             SELECT 1 FROM links k WHERE k.provider = {owner.Provider} AND k.user_id = {owner.UserId} AND k.kind = 'mentions'
+                               AND ((k.from_id = i.item_id AND k.to_id = o.item_id) OR (k.from_id = o.item_id AND k.to_id = i.item_id)))))::int AS new_open
             FROM learning_sources i JOIN learnings l ON l.id = i.learning_id
             WHERE l.owner_provider = {owner.Provider} AND l.owner_user_id = {owner.UserId} AND i.item_id = ANY({ids})
             GROUP BY i.item_id
             """).ToListAsync(ct);
-        return rows.ToDictionary(r => r.ItemId, r => new ItemLearningCounts(r.Total, r.Known), StringComparer.Ordinal);
+        return rows.ToDictionary(r => r.ItemId, r => new ItemLearningCounts(r.Total, r.Known, r.NewOpen), StringComparer.Ordinal);
     }
 
     public async Task<LearningPage> ListAsync(KnowledgeOwner owner, LearningQuery query, CancellationToken ct)
@@ -627,7 +633,7 @@ public sealed class PostgresLearningStore(IDbContextFactory<SquirrelDbContext> c
         public bool IsNew { get; set; }
     }
 
-    private sealed record ItemCountRow(string ItemId, int Total, int Known);
+    private sealed record ItemCountRow(string ItemId, int Total, int Known, int NewOpen);
 
     private sealed record ItemOwnerRow(string? OwnerProvider, string? OwnerUserId);
 

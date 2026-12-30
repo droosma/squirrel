@@ -60,10 +60,10 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         Service<IStepStore>().AddAsync(id, new CaptureStep(step, step, "1", StepStatus.Done, null, null,
             JsonSerializer.SerializeToElement(result, SquirrelJson.Options), null, Guid.NewGuid().ToString()), default);
 
-    private async Task<List<string>> MakeItems(string id)
+    private async Task<List<string>> MakeItems(string id, KnowledgeOwner? owner = null)
     {
         var step = new FoundItems(Service<ICaptureStore>(), Service<IStepStore>(), Service<IContentStore>(), Service<IProcessingQueue>(),
-            Service<IKnowledgeStore>(), Mine, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance,
+            Service<IKnowledgeStore>(), owner ?? Mine, new FoundOptions(), TimeProvider.System, NullLogger<FoundItems>.Instance,
             ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]));
         var outcome = await step.RunAsync(new PipelineContext((await Service<ICaptureStore>().GetAsync(id, default))!), default);
         await Step(id, PipelineSteps.Found, outcome.Result!);
@@ -78,6 +78,44 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         Details = new Dictionary<string, object> { ["year"] = 2021 },
         Text = $"Book {i} by Author {i}",
     };
+
+    [Fact]
+    public async Task The_overview_folds_the_books_of_a_reel_into_the_reel_and_says_what_is_useful()
+    {
+        const string user = "github:43";
+        var owner = new KnowledgeOwner("github", "43");
+        var reel = await Create($"https://www.instagram.com/reel/{Guid.NewGuid():N}/", "Six books", user: user);
+        await Step(reel, PipelineSteps.Things, new { things = Enumerable.Range(1, 6).Select(i => Book(i, "Said " + i)).ToArray() });
+        var ids = await MakeItems(reel, owner);
+        await Service<IReadingQueueStore>().SetEstimateAsync(reel, new ReadingEstimate(150, "watch"), default);
+        await Service<ICaptureStore>().UpdatePipelineAsync(reel, i => i with { Status = CaptureStatus.Summarised, Summary = "s", DisplayTitle = "Books to read" }, default);
+        await Service<ILearningStore>().ReplaceForItemAsync(owner, reel, [new LearningEntry("Read daily", "why", "how", "quote", 0)], default);
+
+        var overview = await Send(HttpMethod.Get, "/api/captures?view=overview", user: user);
+        var finds = await Send(HttpMethod.Get, "/api/captures?via=" + reel, user: user);
+        var list = await Send(HttpMethod.Get, "/api/captures", user: user);
+        log.WriteLine(overview.GetRawText());
+        log.WriteLine(finds.GetRawText());
+
+        var post = Assert.Single(overview.GetProperty("items").EnumerateArray());
+        var captured = post.GetProperty("capturedAt").GetString();
+        var url = post.GetProperty("url").GetString();
+        Assert.Equal($$"""{"id":"{{reel}}","url":"{{url}}","sourceType":"instagram","capturedAt":"{{captured}}","title":"Books to read","state":null,"minutes":3,"newLearnings":1,"queued":true,"made":{"count":6,"kind":"book","names":["Book 1","Book 2","Book 3","Book 4","Book 5"]},"via":null}""",
+            post.GetRawText());
+        Assert.Equal(ids.Order(StringComparer.Ordinal), finds.GetProperty("items").EnumerateArray().Select(f => f.GetProperty("id").GetString()!).Order(StringComparer.Ordinal));
+        var find = finds.GetProperty("items")[0];
+        Assert.Equal(("working", "null", "false", "null", $$"""{"id":"{{reel}}","title":"Books to read"}"""),
+            (find.GetProperty("state").GetString(), Raw(find, "minutes"), Raw(find, "queued"), Raw(find, "made"), Raw(find, "via")));
+        Assert.Equal(7, list.GetProperty("items").GetArrayLength());
+        Assert.True(list.GetProperty("items")[0].TryGetProperty("summary", out _));
+        Assert.False(list.GetProperty("items")[0].TryGetProperty("made", out _));
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/captures?view=cards");
+        request.Headers.Add(WebHostFactory.TestUserHeader, user);
+        var refused = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("invalid-filter", await refused.Content.ReadAsStringAsync());
+    }
 
     [Fact]
     public async Task The_ten_books_of_a_reel_are_ten_items_that_link_back_with_the_words_of_the_reel()

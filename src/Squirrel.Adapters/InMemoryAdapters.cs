@@ -59,7 +59,17 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
     /// <summary>Unscoped worker read: every item that matches the filters, whatever its owner.</summary>
     public Task<CapturePage> ListAsync(CaptureQuery query, CancellationToken cancellationToken) => ListPage(null, query);
 
-    private Task<CapturePage> ListPage(OwnerScope? scope, CaptureQuery query)
+    private Task<CapturePage> ListPage(OwnerScope? scope, CaptureQuery query) => Task.FromResult(Page(scope, query, _ => true));
+
+    internal IReadOnlyList<CaptureItem> All(OwnerScope scope)
+    {
+        lock (gate)
+        {
+            return items.Values.Where(i => InScope(i, scope)).ToList();
+        }
+    }
+
+    internal CapturePage Page(OwnerScope? scope, CaptureQuery query, Func<CaptureItem, bool> shown)
     {
         var after = query.ContinuationToken is null ? null : SortKey(KeysetToken.Decode(query, query.ContinuationToken));
         List<CaptureItem> matches;
@@ -68,6 +78,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
             matches = items.Values
                 .Where(i => scope is null || InScope(i, scope))
                 .Where(query.Matches)
+                .Where(shown)
                 .Where(i => after is null || string.CompareOrdinal(SortKey(i), after) < 0)
                 .OrderByDescending(SortKey, StringComparer.Ordinal)
                 .Take(query.PageSize + 1)
@@ -76,7 +87,7 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
 
         var page = matches.Take(query.PageSize).Select(CaptureListItem.From).ToList();
         var next = matches.Count > query.PageSize ? KeysetToken.Encode(query, page[^1].CapturedAt, page[^1].Id) : null;
-        return Task.FromResult(new CapturePage(page, next));
+        return new CapturePage(page, next);
     }
 
     public Task<CaptureCounts> CountAsync(OwnerScope scope, CaptureQuery query, CancellationToken cancellationToken)
@@ -408,6 +419,23 @@ public sealed class InMemoryReadingQueueStore : IReadingQueueStore
 
         var page = matches.Take(query.PageSize).ToList();
         return new QueuePage(page, KeysetToken.Encode(query, page[^1].QueuedAt, page[^1].Id), unreadCount);
+    }
+
+    public Task<IReadOnlyDictionary<string, QueueState>> StatesAsync(ItemOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            var states = new Dictionary<string, QueueState>(StringComparer.Ordinal);
+            foreach (var itemId in itemIds)
+            {
+                if (entries.TryGetValue((owner, itemId), out var entry))
+                {
+                    states[itemId] = new QueueState(!entry.Done, entry.Estimate);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyDictionary<string, QueueState>>(states);
+        }
     }
 
     public Task<int> SetEstimateAsync(string itemId, ReadingEstimate estimate, CancellationToken ct)

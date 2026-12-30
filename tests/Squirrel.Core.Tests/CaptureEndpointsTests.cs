@@ -39,6 +39,16 @@ public class CaptureEndpointsTests
     private static JsonElement Json(EndpointResult result) =>
         JsonDocument.Parse(JsonSerializer.Serialize(result.Body, SquirrelJson.Options)).RootElement;
 
+    [Theory]
+    [InlineData("view", "overview")]
+    [InlineData("via", "a")]
+    public async Task A_host_without_an_overview_store_keeps_the_present_list(string name, string value)
+    {
+        var result = await endpoints.ListAsync(new CallerIdentity("github", "12345678", null), n => n == name ? [value] : [], CancellationToken.None);
+
+        Assert.IsType<CaptureListResponse>(result.Body);
+    }
+
     [Fact]
     public async Task Post_without_identity_is_401_with_no_body()
     {

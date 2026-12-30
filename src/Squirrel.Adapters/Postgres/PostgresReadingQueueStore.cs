@@ -89,6 +89,18 @@ public sealed class PostgresReadingQueueStore(IDbContextFactory<SquirrelDbContex
         return new QueuePage(page, matches.Count > query.PageSize ? KeysetToken.Encode(query, page[^1].QueuedAt, page[^1].Id) : null, unreadCount);
     }
 
+    public async Task<IReadOnlyDictionary<string, QueueState>> StatesAsync(ItemOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        var ids = itemIds.ToArray();
+        var rows = await db.ReadingQueue.Where(q => q.OwnerProvider == owner.Provider && q.OwnerUserId == owner.UserId && ids.Contains(q.ItemId))
+            .Select(q => new { q.ItemId, q.DoneAt, q.EstimateSeconds, q.EstimateKind })
+            .ToListAsync(ct);
+        return rows.ToDictionary(r => r.ItemId,
+            r => new QueueState(r.DoneAt == null, r.EstimateSeconds is { } seconds && r.EstimateKind is { } kind ? new ReadingEstimate(seconds, kind) : null),
+            StringComparer.Ordinal);
+    }
+
     public async Task<int> SetEstimateAsync(string itemId, ReadingEstimate estimate, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);

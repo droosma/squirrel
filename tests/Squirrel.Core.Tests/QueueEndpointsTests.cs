@@ -90,6 +90,9 @@ public class QueueEndpointsTests
 
         public Dictionary<string, ReadingEstimate> Estimates { get; } = [];
 
+        public Task<IReadOnlyDictionary<string, QueueState>> StatesAsync(ItemOwner owner, IReadOnlyCollection<string> itemIds, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<string, QueueState>>(new Dictionary<string, QueueState>());
+
         public Task<int> SetEstimateAsync(string itemId, ReadingEstimate estimate, CancellationToken ct)
         {
             if (FailEstimateWith is not null)

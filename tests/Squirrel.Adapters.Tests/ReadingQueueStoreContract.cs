@@ -128,6 +128,25 @@ public abstract class ReadingQueueStoreContract
     }
 
     [Fact]
+    public async Task The_states_of_items_are_the_owners_unread_and_done_entries_with_their_estimate()
+    {
+        var stores = await StoresAsync();
+        await QueueAsync(stores, Item("unread"));
+        await QueueAsync(stores, Item("done", "captured"));
+        await stores.Items.CreateIfAbsentAsync(Item("never"), Ct);
+        await stores.Queue.SetEstimateAsync("done", new ReadingEstimate(120, "read"), Ct);
+        await stores.Queue.MarkDoneAsync(OwnerA, "done", Ct);
+
+        var states = await stores.Queue.StatesAsync(OwnerA, ["unread", "done", "never", "missing"], Ct);
+
+        Assert.Equal(["done", "unread"], states.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(new QueueState(true, null), states["unread"]);
+        Assert.Equal(new QueueState(false, new ReadingEstimate(120, "read")), states["done"]);
+        Assert.Empty(await stores.Queue.StatesAsync(new ItemOwner("test", "other"), ["unread", "done"], Ct));
+        Assert.Empty(await stores.Queue.StatesAsync(OwnerA, [], Ct));
+    }
+
+    [Fact]
     public async Task Another_owner_does_not_see_or_change_the_entry()
     {
         var stores = await StoresAsync();

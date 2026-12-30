@@ -575,10 +575,12 @@ public abstract class LearningStoreContract
         var counts = await Store.CountForItemsAsync(Me, ["older", "article", "reel", "later", "empty", "unknown"], Ct);
 
         Assert.Equal(["article", "later", "older", "reel"], counts.Keys.Order(StringComparer.Ordinal));
-        Assert.Equal(new ItemLearningCounts(1, 0), counts["older"]);
-        Assert.Equal(new ItemLearningCounts(1, 0), counts["article"]);
-        Assert.Equal(new ItemLearningCounts(1, 0), counts["reel"]);
-        Assert.Equal(new ItemLearningCounts(2, 1), counts["later"]);
+        Assert.Equal(new ItemLearningCounts(1, 0, 1), counts["older"]);
+        Assert.Equal(new ItemLearningCounts(1, 0, 1), counts["article"]);
+        Assert.Equal(new ItemLearningCounts(1, 0, 1), counts["reel"]);
+        Assert.Equal(new ItemLearningCounts(2, 1, 1), counts["later"]);
+        Assert.NotNull(await Store.SetDoneAsync(Me, own, true, Ct));
+        Assert.Equal(new ItemLearningCounts(1, 0, 0), (await Store.CountForItemsAsync(Me, ["reel"], Ct))["reel"]);
         Assert.Empty(await Store.CountForItemsAsync(Other, ["older", "later"], Ct));
         Assert.Empty(await Store.CountForItemsAsync(Me, [], Ct));
     }

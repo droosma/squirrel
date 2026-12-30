@@ -11,7 +11,7 @@ public sealed record LearningEntry(string Text, string Why, string? How, string?
 
 public sealed record ItemLearningView(string Id, string Text, string Why, string? How, int Links, bool IsNew, bool Done);
 
-public sealed record ItemLearningCounts(int Total, int Known);
+public sealed record ItemLearningCounts(int Total, int Known, int NewOpen);
 
 public sealed record ReplaceResult(IReadOnlyList<string> Ids);
 

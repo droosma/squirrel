@@ -283,6 +283,8 @@ public sealed record CaptureQuery(IReadOnlyList<string> Statuses, IReadOnlyList<
 
     public ArchivedFilter Archived { get; init; } = ArchivedFilter.NotArchived;
 
+    public string? Listing { get; init; }
+
     /// <summary>
     /// Builds a query from the query string. <paramref name="values"/> returns all values of a parameter (none when absent); a single-value parameter uses the first.
     /// Empty values count as absent, except tag. A page size above the maximum is capped.

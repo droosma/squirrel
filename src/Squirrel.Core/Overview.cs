@@ -1,0 +1,124 @@
+namespace Squirrel.Core;
+
+public interface IOverviewStore
+{
+    Task<OverviewPage> ListAsync(OwnerScope scope, CaptureQuery query, string? via, CancellationToken cancellationToken);
+}
+
+public sealed record OverviewRow(CaptureListItem Item, FoundVia? Via, IReadOnlyList<OverviewNode> Made);
+
+public sealed record OverviewPage(IReadOnlyList<OverviewRow> Rows, string? ContinuationToken);
+
+public sealed record OverviewNode(string Id, string Client, string Url, string SourceType, string? Title, bool Archived);
+
+public sealed record SavedAddress(string Id, string Url);
+
+public sealed class OverviewGroups
+{
+    private readonly Dictionary<string, OverviewNode> nodes;
+    private readonly ILookup<string, string> posts;
+    private readonly ILookup<string, string> finds;
+    private readonly Dictionary<string, List<OverviewNode>> made = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FoundVia> viaOfSaved = new(StringComparer.Ordinal);
+    private readonly HashSet<string> folded = new(StringComparer.Ordinal);
+
+    public OverviewGroups(IEnumerable<(string From, string To)> edges, IEnumerable<OverviewNode> ends, IEnumerable<SavedAddress> saved)
+    {
+        nodes = ends.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        var known = edges.Where(e => e.From != e.To && nodes.ContainsKey(e.From) && nodes.ContainsKey(e.To)).ToList();
+        posts = known.ToLookup(e => e.To, e => e.From, StringComparer.Ordinal);
+        finds = known.ToLookup(e => e.From, e => e.To, StringComparer.Ordinal);
+
+        var savedByAddress = saved.ToLookup(s => AddressKey(s.Url), s => s.Id, StringComparer.Ordinal);
+        foreach (var id in known.Select(e => e.To).Distinct(StringComparer.Ordinal))
+        {
+            var node = nodes[id];
+            if (node.Client != CaptureClients.Found)
+            {
+                continue;
+            }
+
+            var home = posts[id].FirstOrDefault(p => !nodes[p].Archived && HoldsFinds(p));
+            if (home is not null)
+            {
+                folded.Add(id);
+            }
+
+            var copies = savedByAddress[AddressKey(node.Url)].ToList();
+            if (copies.Count > 0 && ViaOfNode(id) is { } via)
+            {
+                foreach (var copy in copies)
+                {
+                    viaOfSaved.TryAdd(copy, via);
+                }
+            }
+            else if (copies.Count == 0 && home is not null && !node.Archived)
+            {
+                if (!made.TryGetValue(home, out var list))
+                {
+                    made[home] = list = [];
+                }
+
+                list.Add(node);
+            }
+        }
+    }
+
+    public IReadOnlyCollection<string> Folded => folded;
+
+    public IReadOnlyCollection<string> FindsOf(string postId) => finds[postId].Distinct(StringComparer.Ordinal).ToList();
+
+    public OverviewRow Row(CaptureListItem item, bool folding) =>
+        new(item, ViaOfNode(item.Id) ?? viaOfSaved.GetValueOrDefault(item.Id), folding && made.TryGetValue(item.Id, out var list) ? list : []);
+
+    public static bool Folds(CaptureQuery query, string? via) =>
+        via is null && query is { Terms.Count: 0, Tags.Count: 0, Untagged: false, Statuses.Count: 0, SourceTypes.Count: 0, Archived: ArchivedFilter.NotArchived };
+
+    public static CaptureQuery ForList(CaptureQuery query, string? via) => query with { Listing = via is null ? "overview" : "via:" + via };
+
+    private bool HoldsFinds(string id) => nodes[id].Client != CaptureClients.Found || posts[id].All(p => nodes[p].Archived);
+
+    private FoundVia? ViaOfNode(string id) =>
+        (posts[id].FirstOrDefault(p => !nodes[p].Archived) ?? posts[id].FirstOrDefault()) is { } post ? new FoundVia(post, nodes[post].Title) : null;
+
+    private static string AddressKey(string url) => (PageAddress.Canonical(url) ?? PageAddress.Page(url) ?? PageAddress.Of(url)).Key;
+}
+
+public sealed record OverviewResponse(IReadOnlyList<OverviewEntry> Items, string? ContinuationToken);
+
+public sealed record OverviewEntry(string Id, string Url, string SourceType, string CapturedAt, string? Title, string? State, int? Minutes,
+    int NewLearnings, bool Queued, OverviewMade? Made, FoundVia? Via);
+
+public sealed record OverviewMade(int Count, string Kind, IReadOnlyList<string> Names)
+{
+    public const int MaxNames = 5;
+}
+
+public static class MadeKind
+{
+    public const string Tool = "tool";
+    public const string Book = "book";
+    public const string Article = "article";
+    public const string Mixed = "mixed";
+
+    public static string Of(string? thingKind, OverviewNode find) =>
+        thingKind is Tool or Book or Article ? thingKind
+        : find.SourceType == SourceTypes.GitHub ? Tool
+        : find.SourceType == SourceTypes.Web ? Article
+        : Mixed;
+}
+
+public static class OverviewState
+{
+    public const string Working = "working";
+    public const string Blocked = "blocked";
+    public const string Failed = "failed";
+
+    public static string? Of(string status) => status switch
+    {
+        CaptureStatus.Captured or CaptureStatus.Processing => Working,
+        CaptureStatus.BlockedAuth or CaptureStatus.BlockedQuota => Blocked,
+        CaptureStatus.Failed or CaptureStatus.NeedsExtractor => Failed,
+        _ => null,
+    };
+}

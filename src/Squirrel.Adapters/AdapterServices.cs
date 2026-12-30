@@ -57,6 +57,7 @@ public static class AdapterServices
                 services.AddSingleton<InMemoryLearningStore>(sp => new InMemoryLearningStore(sp.GetRequiredService<InMemoryCaptureStore>(),
                     sp.GetRequiredService<InMemoryKnowledgeStore>(), sp.GetService<TimeProvider>() ?? TimeProvider.System));
                 services.AddSingleton<ILearningStore>(sp => sp.GetRequiredService<InMemoryLearningStore>());
+                services.AddSingleton<IOverviewStore>(sp => new InMemoryOverviewStore(sp.GetRequiredService<InMemoryCaptureStore>(), sp.GetRequiredService<InMemoryKnowledgeStore>()));
                 services.AddSingleton<IExtractStore>(sp => new InMemoryExtractStore(sp.GetRequiredService<InMemoryCaptureStore>()));
                 services.AddSingleton<IRecallStore>(sp => new InMemoryRecallStore(sp.GetRequiredService<InMemoryCaptureStore>(), sp.GetRequiredService<InMemoryKnowledgeStore>()));
                 services.AddSingleton<IReadingQueueStore>(sp => new InMemoryReadingQueueStore(sp.GetRequiredService<InMemoryCaptureStore>(),
@@ -89,6 +90,7 @@ public static class AdapterServices
                 services.AddSingleton<IStepStore, PostgresStepStore>();
                 services.AddSingleton<IKnowledgeStore, PostgresKnowledgeStore>();
                 services.AddSingleton<IRecallStore, PostgresRecallStore>();
+                services.AddSingleton<IOverviewStore, PostgresOverviewStore>();
                 services.AddSingleton<IExtractStore, PostgresExtractStore>();
                 services.AddSingleton<ILearningStore>(sp => new PostgresLearningStore(sp.GetRequiredService<IDbContextFactory<SquirrelDbContext>>(),
                     sp.GetService<TimeProvider>() ?? TimeProvider.System, IsReadOnly(config)));
