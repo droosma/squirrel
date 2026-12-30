@@ -55,6 +55,11 @@
         <button type="button" id="filter-pane-toggle" class="icon-button" aria-label="Hide filters" aria-expanded="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
       </div>
       <div class="filter-body">
+      <p id="link-count" class="link-count"></p>
+      <details id="tags-to-check" class="fgroup" hidden>
+        <summary>Tags to check <span id="tags-to-check-count" class="n"></span></summary>
+        <ul id="tags-to-check-list"></ul>
+      </details>
       <div class="filter-row">
       <details class="fgroup" open>
         <summary>Status</summary>
@@ -108,8 +113,7 @@
     </section>
     <section id="saved-section">
       <div class="saved-head">
-        <h2 id="saved-heading">Saved</h2>
-        <span id="link-count" class="link-count"></span>
+        <h2 id="saved-heading" class="visually-hidden">Links</h2>
       </div>
       <p id="server-status" class="status" role="status"></p>
       <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>

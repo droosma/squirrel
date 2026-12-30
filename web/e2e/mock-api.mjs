@@ -433,6 +433,24 @@ export function createMockApi() {
     return { ...rest, learningCount: learnings && learnings.length, suggestedTags: suggested ?? null };
   }
 
+  // Contract v39 "The overview". A find is an item with `foundVia`; one that the worker made (`client` squirrel/found) stands with its post.
+  const OVERVIEW_STATES = { captured: 'working', processing: 'working', 'blocked-auth': 'blocked', 'blocked-quota': 'blocked', failed: 'failed', 'needs-extractor': 'failed' };
+  const findsOf = (id) => [...state.items.values()].filter((i) => i.foundVia?.id === id);
+
+  function overviewEntry(item, folding) {
+    const { learningCount, knownLearnings } = listItem(item);
+    const entry = state.queue.get(item.id);
+    const made = folding ? findsOf(item.id).filter((f) => f.client === 'squirrel/found' && f.archivedAt === null) : [];
+    const kinds = new Set(made.map((f) => f.thingKind ?? (f.sourceType === 'github' ? 'tool' : 'article')));
+    return {
+      id: item.id, url: item.url, sourceType: item.sourceType, capturedAt: item.capturedAt, title: item.displayTitle ?? item.title, summary: item.summary,
+      state: OVERVIEW_STATES[item.status] ?? null, minutes: entry?.estimate ? Math.max(1, Math.round(entry.estimate.seconds / 60)) : null,
+      newLearnings: learningCount ? learningCount - (knownLearnings ?? learningCount) : 0, queued: Boolean(entry && !entry.done),
+      made: made.length ? { count: made.length, kind: kinds.size === 1 ? [...kinds][0] : 'mixed', names: made.slice(0, 5).map((f) => f.title ?? f.url) } : null,
+      via: item.foundVia ?? null,
+    };
+  }
+
   function tagList() {
     const byTag = new Map();
     for (const item of state.items.values()) {
@@ -749,9 +767,15 @@ export function createMockApi() {
       if (start === undefined) return send(res, 400, { error: 'invalid-continuation-token', message: 'The continuation token is not valid.' });
       const items = listItems(p);
       if (items.invalid) return send(res, 400, { error: 'invalid-filter', message: items.invalid });
-      const rows = byFacet(byFacet(items, p, 'status'), p, 'sourceType');
+      const via = p.get('via');
+      const overview = via !== null || p.get('view') === 'overview';
+      const folding = overview && !via && ['q', 'status', 'sourceType', 'tag', 'untagged', 'archived'].every((name) => !p.get(name) || p.get(name) === 'false');
+      const posts = new Set([...state.items.values()].filter((i) => i.archivedAt === null).map((i) => i.id));
+      const rows = byFacet(byFacet(items, p, 'status'), p, 'sourceType')
+        .filter((i) => !via || i.foundVia?.id === via)
+        .filter((i) => !folding || !(i.client === 'squirrel/found' && posts.has(i.foundVia?.id)));
       const end = Number(start) + Math.min(size, 100);
-      return send(res, 200, { items: rows.slice(Number(start), end).map(listItem), continuationToken: end < rows.length ? `offset:${end}` : null });
+      return send(res, 200, { items: rows.slice(Number(start), end).map((i) => (overview ? overviewEntry(i, folding) : listItem(i))), continuationToken: end < rows.length ? `offset:${end}` : null });
     }
     if (req.method === 'POST' && url.pathname === '/api/captures') {
       if (state.items.has(body.id)) return send(res, 200, { id: body.id, status: 'captured' });

@@ -255,6 +255,7 @@ test('list edit form: typed input survives a forced reload; cancel clears the dr
   const item = `[...document.querySelectorAll('#server-list .item')].find((li) => li.querySelector('h3').textContent === 'Draft share')`;
   await p.waitFor(`Boolean(${item})`, { what: 'synced item in the list' });
   await p.evaluate(`[...${item}.querySelectorAll('button')].find((b) => b.textContent === 'Edit').click()`);
+  await p.waitFor(`document.querySelector('.edit-form textarea') !== null`, { what: 'edit form' });
   await p.evaluate(`document.querySelector('.edit-form textarea').select()`);
   await browser.send('Input.insertText', { text: 'edited later' }, p.sessionId);
   await p.waitFor(`${idbGet('kv', `draft:edit:${shareId}`)}.then((d) => d?.note === 'edited later')`, { what: 'edit draft saved' });

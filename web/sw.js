@@ -64,6 +64,8 @@ const SHELL_FILES = [
   '/lib/logins.js', '/lib/signin.js', '/lib/app-panel.js',
   '/lib/motion.js',
   '/lib/onedrive.js',
+  '/lib/overview.js',
+  '/lib/overview-row.js',
   '/lib/page.js',
   '/lib/progress.js',
   '/lib/remove-item.js',

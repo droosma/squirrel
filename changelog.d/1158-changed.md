@@ -1,0 +1,1 @@
+- The overview is calmer: each link is a short row with an icon for its kind, its title, the minutes and what is new to learn. The finds of a post stand in a box that unfolds, days are headings, and summary, address, tags and status are on the page of the link. (#1158)

@@ -4,7 +4,10 @@ import { isHttpUrl, summaryOf } from './lib/capture.js';
 import { byOf, creatorOf, dayOf, extractsOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, sightingsOf, subjectsOf } from './lib/learnings.js';
 import { learningRow } from './lib/learning-row.js';
 import { anchor, el, renderAuthLink, setUpBack, showAuthProblem, startServiceWorker } from './lib/page.js';
-import { isProblem, toneFor } from './lib/row-rules.js';
+import { failureMessage, patchCapture, reprocessBody, statusHelp } from './lib/list-api.js';
+import { displayUrl, isProblem, problemLine, showsRetry, suggestionPatch, toneFor } from './lib/row-rules.js';
+import { suggestionsFor } from './lib/suggestions.js';
+import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { mountAir } from './lib/scene.js';
 import { factsOf, siteOf, thingsOf } from './lib/things.js';
 import { focusRow, thingsSection } from './lib/things-view.js';
@@ -65,6 +68,7 @@ async function show(item) {
   $('link').replaceChildren(...[
     heading,
     metaLine(item),
+    problemPart(item),
     score,
     subjects && el('section', 'item', el('p', 'eyebrow', subjects.heading), cardList(subjects.cards, false)),
     thingFacts(item),
@@ -73,6 +77,7 @@ async function show(item) {
     sawSection(item),
     ...learningParts(item, score !== null),
     extractSection(item),
+    detailsPart(item),
     found.length ? part('Found through', found) : null,
     shared,
     creator && part(creator.heading, creator.cards),
@@ -80,10 +85,100 @@ async function show(item) {
   const summary = $('link').querySelector('.summary');
   if (summary && learningsOf(item)?.length) foldSummary(summary);
   heading.focus();
+  showTopics(item.id);
 
   const several = (learningsOf(item) ?? []).filter((l) => l.links > 1);
   const cards = sharedOf(item, await Promise.all(several.map((l) => getLearning(l.id))));
   if (cards.length) shared.replaceChildren(...part('Says the same', cards).children);
+}
+
+/** The address, the note and the tags of the link, and the tags that Squirrel suggests. */
+function detailsPart(item) {
+  const box = el('div', 'link-details');
+  if (isHttpUrl(item.url)) {
+    const address = anchor(item.url, 'url', displayUrl(item.url));
+    address.target = '_blank';
+    address.rel = 'noopener noreferrer';
+    box.append(address);
+  }
+  if (item.note) box.append(el('p', 'note', item.note));
+  if (item.tags?.length) box.append(el('div', 'chips item-tags', ...item.tags.map((tag) => anchor(`/index.html?tag=${encodeURIComponent(tag)}`, 'chip tag', tag))));
+  const suggestions = suggestionsFor(item);
+  if (suggestions.length) {
+    const problem = el('p', 'status');
+    problem.setAttribute('role', 'status');
+    const chips = el('div', 'chips item-suggestions', ...suggestions.map(({ tag, kind }) => {
+      const b = el('button', `chip suggestion ${kind}`, kind === 'new' ? `+ ${tag} (new)` : `+ ${tag}`);
+      b.type = 'button';
+      b.setAttribute('aria-label', `Add ${kind} tag ${tag}`);
+      b.addEventListener('click', () => addTag(item, tag, box, b, problem));
+      return b;
+    }));
+    chips.setAttribute('aria-label', 'Suggested tags');
+    box.append(chips, problem);
+  }
+  return box;
+}
+
+async function addTag(item, tag, box, chip, problem) {
+  chip.disabled = true;
+  problem.textContent = '';
+  const result = await patchCapture(item.id, suggestionPatch(item, tag));
+  if (!result.ok) {
+    chip.disabled = false;
+    problem.textContent = failureMessage(result);
+    if (result.status === 401 || result.status === 403) await showAuthProblem($('banner'));
+    return;
+  }
+  box.replaceWith(detailsPart({ ...item, ...result.body }));
+}
+
+/** Why Squirrel stopped, and Retry. */
+function problemPart(item) {
+  if (!isProblem(item.status)) return null;
+  const lines = [problemLine(item), statusHelp(item.status)].filter(Boolean).map((text) => el('p', 'status-help', text));
+  const message = el('p', 'status');
+  message.setAttribute('role', 'status');
+  const box = el('div', 'link-problem', ...lines);
+  if (showsRetry(item.status)) {
+    const retry = el('button', 'secondary', 'Retry');
+    retry.type = 'button';
+    retry.addEventListener('click', () => retryItem(item.id, retry, message));
+    box.append(retry);
+  }
+  box.append(message);
+  return box;
+}
+
+async function retryItem(itemId, retry, message) {
+  retry.disabled = true;
+  let res;
+  try {
+    res = await fetch(`/api/captures/${encodeURIComponent(itemId)}/reprocess`, {
+      method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: { 'content-type': 'application/json' }, body: JSON.stringify(reprocessBody('fetch')),
+    });
+  } catch {
+    res = null;
+  }
+  if (res?.ok) {
+    message.textContent = 'Queued. Squirrel reads it again.';
+    return;
+  }
+  retry.disabled = false;
+  const status = res?.type === 'opaqueredirect' ? 401 : res?.status;
+  message.textContent = failureMessage(res ? { status } : { offline: true }, 'Not queued');
+  if (status === 401 || status === 403) await showAuthProblem($('banner'));
+}
+
+async function showTopics(itemId) {
+  const body = await listTopics();
+  if (!body?.topics.length) return;
+  const topics = topicsByItem(await Promise.all(body.topics.map((t) => getTopic(t.id)))).get(itemId);
+  const box = $('link').querySelector('.link-details');
+  if (!topics || !box) return;
+  const chips = el('div', 'chips item-topics', ...topics.map((t) => anchor(`/topics.html?id=${encodeURIComponent(t.id)}`, 'chip topic', t.name)));
+  chips.setAttribute('aria-label', 'Topics');
+  box.append(chips);
 }
 
 /** A learning with its sources, or null: the page then says less, it does not fail. */
@@ -102,7 +197,7 @@ function metaLine(item) {
   stone.setAttribute('aria-hidden', 'true');
   const gem = el('span', tone ? `gem tone-${tone}` : 'gem', stone, el('span', 'gem-word', String(item.status)));
   const by = byOf(item);
-  const meta = el('p', 'meta', gem, item.thing ? '' : el('span', '', kindOf(item.sourceType, item.url)), by && el('span', '', by));
+  const meta = el('p', 'meta', gem, item.thing ? '' : el('span', '', kindOf(item.sourceType, item.url)), by && el('span', '', by), item.archivedAt ? el('span', 'badge', 'archived') : '');
   const day = dayOf(item.capturedAt);
   if (day) {
     const time = el('time', '', day);

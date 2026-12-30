@@ -114,3 +114,9 @@ ul.extract { list-style: none; margin: 0; }
 
 /* There is no filter pane here, so the page is one column in the middle (app.css keeps room for the pane). */
 @media (min-width: 1024px) { body.link-page main { max-width: 44rem; margin: 0 auto; padding: 1rem; } }
+
+.link-details, .link-problem { display: flex; flex-direction: column; gap: 6px; margin: 0 0 0.75rem; overflow-wrap: anywhere; }
+.link-details:empty { display: none; }
+.link-details p, .link-problem p { margin: 0; }
+.link-details a.url { display: flex; align-items: center; min-height: 44px; }
+.link-problem button { align-self: flex-start; }

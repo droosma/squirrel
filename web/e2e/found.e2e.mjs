@@ -68,6 +68,8 @@ test('a row does not list the things of an item, and no link that a thing shows 
 
 test('a found item shows "found via" and opens its source', async () => {
   await open();
+  assert.equal(await p.evaluate(`document.querySelectorAll('#server-list .found-via').length`), 0, 'the overview says it in a search only');
+  await open('?q=terminal', 'video');
   const badge = `${row('video')}.querySelector('.found-via')`;
   assert.equal(await p.evaluate(`${badge}.textContent`), 'found via Four tools for agents');
   await p.evaluate(`${badge}.click()`);
