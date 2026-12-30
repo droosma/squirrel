@@ -631,7 +631,7 @@ The step `extract` (handler `Readability`) stores, next to `text`, the artifact 
 ```
 
 - A line break in a heading is a space: the heading is one block.
-- `kind` is `heading`, `paragraph`, `item`, `quote`, `code`, `table` or `caption`. Only a heading has `level`. A `code` block keeps its lines, also when the page ends them with `br`. A `table` block has one line per row, with ` | ` between the cells.
+- `kind` is `heading`, `paragraph`, `item`, `quote`, `code`, `table` or `caption`. Only a heading has `level`. A `code` block keeps its lines, also when the page ends them with `br`. A `table` block has one line per row, with ` | ` between the cells. In a cell and in a `caption` block, a `br` and the start and end of a block element are a space.
 - `title` is the extracted title. `language` is the `lang` of the page, else null.
 - `words` counts the words of the `heading`, `paragraph`, `item` and `quote` blocks: what a reader reads.
 - `rough` is there, and `true`, only for a rough version (see below).
@@ -645,7 +645,7 @@ The step result has `reading`: `{ "words", "blocks" (count), "rough", "removedSe
 | `controls` | Removes `button`, `form`, `nav`, `aside`, `svg`, `script`, hidden elements (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`) and elements with the role of one of these. |
 | `codeLabels` | Removes the label of a code block. "Labels" below gives the only conditions. |
 | `promotions` | Removes one block to subscribe, share, sign in, follow, accept cookies or read more, and a list of related articles. "Promotions" below gives the only conditions. |
-| `headerAndRepeats` | Removes the title and the lines with author, date and reading time (a line of its own, or with a word such as `read`) at the start, and a block of more than 4 words that is there twice. A line with a date, `by` or a reading time goes only when few words are left besides these: at most 6 in a paragraph, at most 2 in a list item. `code` and `table` blocks can repeat. |
+| `headerAndRepeats` | Removes the title and the lines with author, date and reading time (a line of its own, or with a word such as `read`) at the start, and a block of more than 4 words that is there twice with the same `kind`. A heading is never removed as such a repeat, so a table of contents takes no heading away. A line with a date, `by` or a reading time goes only when few words are left besides these: at most 6 in a paragraph, at most 2 in a list item. `heading`, `code` and `table` blocks can repeat. |
 | `setApart` | Counts the `code`, `table` and `caption` blocks, which are kept as their own kind. Inline code stays in its sentence. |
 | `footnoteMarks` | Removes a footnote mark such as `[1]` from a sentence, also in a table cell. A text in `code`, `kbd`, `samp` or `pre` does not change. |
 
@@ -655,11 +655,11 @@ The step result has `reading`: `{ "words", "blocks" (count), "rough", "removedSe
 
 A label goes only in one of two places: in the same small box as a copy button, or directly before a `pre`. The text is that of the whole block that holds it, not of one part of its markup. A text in `h1` to `h6`, `li`, `td`, `th`, `dt`, `dd`, `pre` or `code` is never a label.
 
-**Promotions.** A container never goes. A block is an element that holds only text and inline markup. A block goes out only when one of these is true. Words alone never remove a block. The phrases are a small list in English and Dutch (such as `log in to`, `sign up for`, `read more`, `share this`, `we use cookies`, `lees ook`). Words in code do not count.
+**Promotions.** A container never goes. A block is an element that holds only text and inline markup. A block goes out only when one of these is true. Words alone never remove a block. The phrases are a small list in English and Dutch (such as `log in to`, `sign up for`, `read more`, `share this`, `we use cookies`, `lees ook`). Words in code do not count. In a list item, a term (`dt`, `dd`), a heading or a table cell, also in an element inside one of these, only the first and the last of these conditions apply.
 
 - The box directly around the block had a form, an input or a button, and the block has a phrase of the list. A copy button, a checkbox and a radio button do not count. The block has at most 40 words. The box has at most 40 words and is not the page, `main` or `article`.
-- Its complete text is a short line of at most 8 words such as `Subscribe` or `Share this article`. A heading and a list item are exempt.
-- It is a paragraph that starts with a phrase for other articles (such as `Related articles`, `Read next`, `Read more`, `More from`, `Lees ook` or `Gerelateerd`), has a link to another page and has at most 12 words. A heading, a list item and a table cell are exempt.
+- Its complete text is a short line of at most 8 words such as `Subscribe` or `Share this article`.
+- It is a paragraph that starts with a phrase for other articles (such as `Related articles`, `Read next`, `Read more`, `More from`, `Lees ook` or `Gerelateerd`), has a link to another page and has at most 12 words.
 - It is a list (`ul` or `ol`) in which each item is one link to another page and no other words, directly below a heading with such a phrase. The heading goes with the list.
 
 **Rough version.** When all blocks together have less than half of the words of `text`, the rules took too much. Then the blocks are the lines of `text` as paragraphs, and `rough` is `true`.
