@@ -56,7 +56,7 @@ public class ReadingPageTests
 
     [Theory]
     [InlineData("newsletter", "controls=0 codeLabels=0 promotions=1 headerAndRepeats=0 setApart=0 footnoteMarks=0",
-        "paragraph: " + Garden, "paragraph: " + Beds, "paragraph: Share this post with a friend who gardens.", "paragraph: " + Rebuilt,
+        "paragraph: " + Garden, "paragraph: One letter each month, with seeds and stories.", "paragraph: " + Beds, "paragraph: Share this post with a friend who gardens.", "paragraph: " + Rebuilt,
         "paragraph: Follow us on every network that you use.", "paragraph: Sign in to read the comments of members.", "paragraph: We use cookies to count our visitors.",
         "paragraph: The paper notebook keeps every bed in one small file, so a whole season fits on a single screen. You can read it on the train and change it in the shed without any account.")]
     [InlineData("news-related", "controls=0 codeLabels=0 promotions=1 headerAndRepeats=2 setApart=0 footnoteMarks=0",
@@ -65,13 +65,13 @@ public class ReadingPageTests
         "paragraph: " + Garden, "paragraph: " + Beds + " The gauges agree within two millimetres. The list stays in values[0] of the script.",
         "caption: Rain per gauge in April", "table: Gauge | Millimetres\nNorth | 41\nSouth | 39\nEast | 40", "caption: A gauge made from a lemonade bottle.",
         "paragraph: " + Rebuilt, "heading2: Notes", "item: The planner is a small script of my own.", "item: Readings were taken at eight in the morning.")]
-    [InlineData("dutch", "controls=0 codeLabels=1 promotions=0 headerAndRepeats=1 setApart=1 footnoteMarks=0",
+    [InlineData("dutch", "controls=0 codeLabels=0 promotions=0 headerAndRepeats=1 setApart=1 footnoteMarks=0",
         "paragraph: De tuinplanner bewaart elk bed in een klein bestand, zodat een heel seizoen op een enkel scherm past. Je leest het in de trein en past het aan in de schuur zonder account.",
         "heading3: Onze nieuwsbrief", "paragraph: Meld je aan voor een brief per maand.",
         "paragraph: Elk bed heeft een naam, een maat en een lijst met planten, en de planner waarschuwt als twee buren om licht vechten. Die waarschuwing redde vorige zomer mijn tomaten.",
         "paragraph: Deel dit artikel met een vriend die ook tuiniert.",
         "paragraph: Ik heb het oude rekenblad vervangen omdat er regels verdwenen als twee mensen het tegelijk bewerkten. Het nieuwe formaat is platte tekst, dus een fout is snel gevonden.",
-        "code: tuin start --bedden 4")]
+        "paragraph: Voorbeeld", "code: tuin start --bedden 4")]
     [InlineData("br-only", "controls=0 codeLabels=0 promotions=0 headerAndRepeats=0 setApart=0 footnoteMarks=0",
         "paragraph: " + Garden, "paragraph: " + Beds, "paragraph: " + Rebuilt, "paragraph: Warm greetings from the shed.")]
     [InlineData("list", "controls=0 codeLabels=0 promotions=0 headerAndRepeats=0 setApart=0 footnoteMarks=0",
@@ -106,7 +106,7 @@ public class ReadingPageTests
     }
 
     [Fact]
-    public async Task Each_sentence_that_a_rule_takes_out_of_a_test_page_is_named_here()
+    public async Task No_rule_takes_a_sentence_out_of_a_test_page()
     {
         var removed = new List<string>();
         foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "fixtures", "reading"), "*.html").Order(StringComparer.Ordinal))
@@ -122,10 +122,8 @@ public class ReadingPageTests
             removed.AddRange(made.RemovedSentences.Select(sentence => $"{name}: {sentence}"));
         }
 
-        Assert.Equal(Removed, removed);
+        Assert.Empty(removed);
     }
-
-    private static readonly string[] Removed = ["newsletter: One letter each month, with seeds and stories."];
 
     [Fact]
     public async Task A_large_page_of_many_boxes_is_done_within_the_limits()

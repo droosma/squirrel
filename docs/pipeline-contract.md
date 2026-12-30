@@ -646,18 +646,24 @@ The step result has `reading`: `{ "words", "blocks" (count), "rough", "removedSe
 | Rule name | What it does |
 |---|---|
 | `controls` | Removes `button`, `form`, `nav`, `aside`, `svg`, `script`, hidden elements (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`) and elements with the role of one of these. |
-| `codeLabels` | Removes a short text (at most 4 words, no end of a sentence) that is the head of a code block, or that stands in the same box as a copy button. The length and the end of a sentence are those of the whole block that holds the text, not of one part of its markup. A heading, a list item and a code block are not labels. |
-| `promotions` | Removes a block to subscribe, share, sign in, follow, accept cookies or read more, and a list of related articles. "Promotions" below gives the only conditions. |
-| `headerAndRepeats` | Removes the title and the lines with author, date and reading time (a line of its own, or with a word such as `read`) at the start, and a block of more than 4 words that is there twice. A list item goes only when at most 2 words are left besides the date, author or reading time. `code` and `table` blocks can repeat. |
+| `codeLabels` | Removes the label of a code block. "Labels" below gives the only conditions. |
+| `promotions` | Removes one block to subscribe, share, sign in, follow, accept cookies or read more, and a list of related articles. "Promotions" below gives the only conditions. |
+| `headerAndRepeats` | Removes the title and the lines with author, date and reading time (a line of its own, or with a word such as `read`) at the start, and a block of more than 4 words that is there twice. A line with a date, `by` or a reading time goes only when few words are left besides these: at most 6 in a paragraph, at most 2 in a list item. `code` and `table` blocks can repeat. |
 | `setApart` | Counts the `code`, `table` and `caption` blocks, which are kept as their own kind. Inline code stays in its sentence. |
-| `footnoteMarks` | Removes a footnote mark such as `[1]` from a sentence, not from code. |
+| `footnoteMarks` | Removes a footnote mark such as `[1]` from a sentence, also in a table cell. A text in `code`, `kbd`, `samp` or `pre` does not change. |
 
-**Promotions.** A block goes out only when one of these is true. Words alone never remove a block. The phrases are a small list in English and Dutch (such as `log in to`, `sign up for`, `read more`, `share this`, `we use cookies`, `lees ook`). Words in code do not count.
+**A rule removes only what it knows.** It does not remove a text because the text looks short or has many links.
 
-- The block, or the box directly around it, had a form, an input or a button that is not a copy button, and the block has a phrase of the list. The block has at most 40 words. The box has at most 40 words and is not the page, `main` or `article`. A container goes as a whole only when its heading has a phrase, not because one of its items does. A list or a table does not go as a whole by this condition.
-- More than half of its words are in links (links to a place in the same page do not count), and it has two or more links, or it has one link, at most 12 words and starts with a phrase of the list (such as `Read next:`). A heading and a table are exempt, and so is a block with a sentence that has words outside its links.
+**Labels.** A label is a text that is made completely of words of this list, without spaces, dots and case, and that has at most 24 characters: `code`, `copy`, `copied`, `copycode`, `prompt`, `output`, `input`, `result`, `terminal`, `console`, `shell`, `bash`, `sh`, `zsh`, `powershell`, `cmd`, `json`, `jsonc`, `yaml`, `yml`, `toml`, `xml`, `html`, `css`, `scss`, `sql`, `js`, `javascript`, `jsx`, `ts`, `typescript`, `tsx`, `python`, `py`, `ruby`, `go`, `golang`, `rust`, `java`, `kotlin`, `swift`, `c`, `cpp`, `csharp`, `cs`, `php`, `dockerfile`, `docker`, `diff`, `text`, `plaintext`, `txt`, `markdown`, `md`, `kopieer`, `kopieren`, `kopiëren`, `gekopieerd`, `uitvoer`, `invoer`. So `CODEJSON`, `PROMPT`, `CODEShell`, `Copy code` and `bash` are labels. `Install`, `API key name`, `npm start`, a file name and a sentence are not.
+
+A label goes only in one of two places: in the same small box as a copy button, or directly before a `pre`. The text is that of the whole block that holds it, not of one part of its markup. A text in `h1` to `h6`, `li`, `td`, `th`, `dt`, `dd`, `pre` or `code` is never a label.
+
+**Promotions.** A container never goes. A block is an element that holds only text and inline markup. A block goes out only when one of these is true. Words alone never remove a block. The phrases are a small list in English and Dutch (such as `log in to`, `sign up for`, `read more`, `share this`, `we use cookies`, `lees ook`). Words in code do not count.
+
+- The box directly around the block had a form, an input or a button, and the block has a phrase of the list. A copy button, a checkbox and a radio button do not count. The block has at most 40 words. The box has at most 40 words and is not the page, `main` or `article`.
 - Its complete text is a short line of at most 8 words such as `Subscribe` or `Share this article`. A heading and a list item are exempt.
-- It is a heading such as `Related articles` or `Read next`, and all blocks up to the next heading of the same or a higher level go out for their links. Then the heading goes too.
+- It is a paragraph that starts with a phrase for other articles (such as `Related articles`, `Read next`, `Read more`, `More from`, `Lees ook` or `Gerelateerd`), has a link to another page and has at most 12 words. A heading, a list item and a table cell are exempt.
+- It is a list (`ul` or `ol`) in which each item is one link to another page and no other words, directly below a heading with such a phrase. The heading goes with the list.
 
 **Rough version.** When all blocks together have less than half of the words of `text`, the rules took too much. Then the blocks are the lines of `text` as paragraphs, and `rough` is `true`.
 
