@@ -26,6 +26,8 @@ import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { suggestionsFor } from './lib/suggestions.js';
 import { renderTagChips } from './lib/tag-filter.js';
 import { unreadCount } from './queue.js';
+import { dayHeading, entryOf, untilMidnight } from './lib/overview.js';
+import { drawRow, drawState } from './lib/overview-row.js';
 import { delayFor, isExpired, isFinal, isSettled, nextBatch, shouldPoll, stepsSignature } from './lib/watch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -66,10 +68,16 @@ filterPaneToggle();
 if (itemId !== null) {
   $('filters').hidden = true;
   $('saved-heading').textContent = 'Item';
+  $('saved-heading').classList.remove('visually-hidden');
   const all = document.createElement('a');
   all.href = '/index.html';
   all.textContent = 'All items';
-  $('link-count').replaceChildren(all);
+  $('saved-heading').after(all);
+} else {
+  document.body.classList.add('overview');
+  new MutationObserver(drawDays).observe($('server-list'), { childList: true });
+  setUpDays();
+  setUpTagsToCheck();
 }
 if (params.get('share') === 'lost') {
   $('banner').textContent = 'A share did not reach Squirrel. Share it again.';
@@ -101,7 +109,7 @@ async function loadTopics() {
   $('topic-filter').hidden = false;
   $('topic-filter-options').replaceChildren(...body.topics.map((t) => topicLink(t, 'chip suggestion')));
   topicsOfItem = topicsByItem(await Promise.all(body.topics.map((t) => getTopic(t.id))));
-  for (const li of $('server-list').children) addTopicChips(li);
+  if (itemId !== null) for (const li of $('server-list').children) addTopicChips(li);
 }
 
 function topicLink(topic, className) {
@@ -168,10 +176,10 @@ function setUpFilters() {
   $('more').addEventListener('click', () => loadServer(continuationToken));
 }
 
-// From 1024 px the filter panel is a left pane (app.css). The panel stays open there; the button collapses it to a rail.
+// From 900 px the filter panel is a left pane (app.css). The panel stays open there; the button collapses it to a rail.
 function filterPaneToggle() {
   const button = $('filter-pane-toggle');
-  const wide = matchMedia('(min-width: 1024px)');
+  const wide = matchMedia('(min-width: 900px)');
   const show = (collapsed) => {
     document.body.classList.toggle('filters-collapsed', collapsed);
     button.setAttribute('aria-expanded', String(!collapsed));
@@ -293,6 +301,7 @@ async function loadServer(token = null, merge = false) {
   if (itemId !== null) return merge && itemLoaded ? undefined : loadItem(); // once loaded, the one row updates itself (watch)
   merge &&= listLoaded; // nothing to merge into before the first full load has finished
   const query = buildQuery(filters, token);
+  query.set('view', 'overview');
   const seq = ++loadSeq;
   if (!merge) {
     $('more').hidden = true;
@@ -324,10 +333,7 @@ async function loadServer(token = null, merge = false) {
   const items = Array.isArray(body.items) ? body.items : [];
   const list = $('server-list');
   if (merge) {
-    const known = new Set([...list.children].map((li) => li.dataset.id));
-    const added = items.filter((item) => !known.has(item.id)).map((item) => announce(serverItem(item), item));
-    list.prepend(...added);
-    added.forEach(land); // as a row of the live socket (lib/motion.js)
+    mergeRows(items);
     showMore(); // an older load that this merge superseded may have hidden the button
   } else {
     const nodes = items.map(serverItem);
@@ -350,6 +356,84 @@ async function loadServer(token = null, merge = false) {
     }
   }
   await restoreEditDrafts();
+}
+
+// New entries take their place by time; a row that is there gets the new words.
+function mergeRows(items) {
+  const list = $('server-list');
+  const added = [];
+  for (const item of items) {
+    const known = [...list.children].find((row) => row.dataset.id === item.id);
+    if (known) {
+      if (!known.querySelector(':scope > .row-card')) continue;
+      const entry = entryOf(item, known.entry);
+      updateRow(known, watched.has(item.id) ? { ...entry, state: 'working' } : entry);
+      if (entry.state === 'working' && !watched.has(item.id)) watchItem(known, entry, { status: entry.status, signature: '[]' });
+      continue;
+    }
+    const li = serverItem(item);
+    const before = [...list.children].find((row) => row.dataset.sort < li.dataset.sort);
+    if (!before && continuationToken !== null) continue; // older than the loaded rows: it belongs to a later page
+    list.insertBefore(announce(li, item), before ?? null);
+    added.push(li);
+  }
+  added.forEach(land); // as a row of the live socket (lib/motion.js)
+  if (added.length) $('server-status').textContent = '';
+  return added.length;
+}
+
+function drawDays() {
+  let last = null;
+  for (const li of $('server-list').children) {
+    li.querySelector(':scope > .day-head')?.remove();
+    const heading = li.querySelector(':scope > .row-card') && dayHeading(li.entry.capturedAt);
+    if (!heading) continue;
+    if (heading !== last) li.prepend(line('day-head', heading, 'h2'));
+    last = heading;
+  }
+}
+
+function setUpDays() {
+  const atMidnight = () => setTimeout(() => { drawDays(); atMidnight(); }, untilMidnight() + 1000);
+  atMidnight();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) drawDays(); });
+}
+
+const CHECK_PAGES = 10;
+
+// The rows show no suggested tags, so the filters say how many links have some, and where. Read when the filters first show.
+function setUpTagsToCheck() {
+  let read = false;
+  const show = async () => {
+    if (read || !$('filter-panel').open) return;
+    read = true;
+    const links = [];
+    let token = null;
+    try {
+      for (let page = 0; page < CHECK_PAGES; page++) {
+        const query = new URLSearchParams({ pageSize: '100' });
+        if (token) query.set('continuationToken', token);
+        const res = await fetch(`/api/captures?${query}`, { credentials: 'same-origin', redirect: 'manual' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = await res.json();
+        links.push(...body.items.filter((item) => suggestionsFor(item).length));
+        token = body.continuationToken;
+        if (!token) break;
+      }
+    } catch {
+      read = false;
+      return;
+    }
+    $('tags-to-check').hidden = links.length === 0;
+    $('tags-to-check-count').textContent = `${links.length}${token ? '+' : ''}`;
+    $('tags-to-check-list').replaceChildren(...links.map((item) => {
+      const li = document.createElement('li');
+      li.append(itemLink(linkHref(item.id), item.displayTitle || item.title || displayUrl(item.url)));
+      return li;
+    }));
+  };
+  $('filter-panel').addEventListener('toggle', show);
+  show();
 }
 
 async function loadItem() {
@@ -414,7 +498,42 @@ async function restoreEditDrafts() {
   }
 }
 
-function serverItem(item) {
+const serverItem = (item) => (itemId === null ? rowItem(entryOf(item)) : cardItem(item));
+
+const isRow = (li) => li.classList.contains('row');
+
+function rowItem(entry) {
+  const li = document.createElement('li');
+  li.className = 'item row';
+  li.dataset.id = entry.id;
+  li.dataset.sort = `${entry.capturedAt}|${entry.id}`;
+  li.entry = { archived: filters.archived === 'all' ? undefined : filters.archived === 'true', ...entry };
+  const card = document.createElement('div');
+  card.className = 'row-card';
+  li.append(card);
+  const { menu, box } = itemActions({ id: entry.id, url: entry.url }, li, { title: entry.title || displayUrl(entry.url), archived: li.entry.archived, full: fullItemOf(entry.id) });
+  card.append(menu, box);
+  drawRow(card, li.entry, { showVia: hasFilters(filters) });
+  if (entry.state === 'working') watchItem(li, entry, { status: entry.status, signature: '[]' });
+  return li;
+}
+
+function updateRow(li, entry) {
+  li.entry = entry;
+  drawRow(li.querySelector(':scope > .row-card'), entry, { showVia: hasFilters(filters) });
+  li.querySelector('.row-menu summary').setAttribute('aria-label', `Actions for ${li.querySelector('h3').textContent}`);
+}
+
+// A row holds no note, tags or archived time: the menu reads the item, once, when it needs them.
+function fullItemOf(id) {
+  let item = null;
+  return async (message) => {
+    item ??= (await callApi('GET', id, null, message, { busy: 'Loading...', failed: 'Not loaded' }))?.body ?? null;
+    return item;
+  };
+}
+
+function cardItem(item) {
   const li = itemShell({
     title: item.displayTitle || item.title,
     url: item.url,
@@ -433,7 +552,9 @@ function serverItem(item) {
   if (summary) li.append(line('summary', summary));
   tagsAfterSummary(li);
   li.append(Object.assign(itemLink(linkHref(item.id), rowWords(item)), { className: 'learn-line' }));
-  li.append(itemActions(item, li));
+  const { menu, box } = itemActions(item, li, { title: li.querySelector(':scope > h3').textContent, archived: Boolean(item.archivedAt) });
+  li.querySelector('.meta').append(menu);
+  li.append(box);
   showFound(li, item);
   if (isProblem(item.status)) setRowArt(li, 'stuck', item, { still: true });
   showSuggestions(li, item);
@@ -491,13 +612,8 @@ async function onCreated({ id }) {
     setTimeout(() => { if (status.textContent === NOT_MATCHING) status.textContent = ''; }, SHOW_MS);
     return;
   }
-  const li = serverItem(item);
-  const sort = li.dataset.sort;
-  const before = [...list.children].find((row) => row.dataset.sort < sort);
-  if (!before && continuationToken !== null) return; // older than the loaded rows: it belongs to a later page
-  list.insertBefore(announce(li, item), before ?? null);
-  land(li);
-  $('server-status').textContent = '';
+  // The overview decides where it goes: a find of a post is no row of its own.
+  await loadServer(null, true);
   refreshCount();
 }
 
@@ -573,8 +689,9 @@ async function pollOne(id, { li, baseline }) {
   if (isSettled(item, baseline)) {
     if (!watched.delete(id)) return 'ok'; // the socket and the poll read it together: it moves once
     showBar(li, null);
+    if (isRow(li)) loadServer(null, true); // the finds and the minutes come from the overview
     if (item.status === 'summarised' || item.status === 'processed') {
-      showStashed(li);
+      if (!isRow(li)) showStashed(li);
       settle(li);
       cheer(document.querySelector('.scene .mate'));
     } else if (isProblem(item.status)) {
@@ -667,6 +784,12 @@ function showStashed(li) {
 
 // The bar of a running row (lib/progress.js). A null item removes it. A not final item without a bar rule shows as queued.
 function showBar(li, item) {
+  if (isRow(li)) {
+    if (li.reprocessButton) li.reprocessButton.disabled = Boolean(item);
+    const card = li.querySelector(':scope > .row-card');
+    if (card) drawState(card, item ? 'working' : li.entry.state, item ? item.status : li.entry.status);
+    return;
+  }
   const bar = item && (barFor(item) ?? barFor({ status: 'captured' }));
   if (li.reprocessButton) li.reprocessButton.disabled = Boolean(bar); // no double queue while a job is pending
   let box = li.querySelector(':scope > .run-progress');
@@ -707,6 +830,10 @@ function showBar(li, item) {
 
 // Updates status, help, summary, tags and open step details of one row in place. The edit form and focus stay.
 function applyItem(li, item) {
+  if (isRow(li)) {
+    if (li.querySelector(':scope > .row-card')) updateRow(li, entryOf(item, li.entry));
+    return;
+  }
   const shown = li.querySelector('.meta > .gem');
   if (shown && shown.textContent !== item.status) shown.replaceWith(turningGem(item.status));
   const heading = li.querySelector(':scope > h3');
@@ -806,7 +933,7 @@ function relatedSection(item) {
 }
 
 // The row after a PATCH: the response has no `related`, so the row keeps what it had.
-const patchedItem = (li, body) => serverItem({ related: li.related, ...body });
+const patchedItem = (li, body) => (isRow(li) ? rowItem(entryOf(body, li.entry)) : cardItem({ related: li.related, ...body }));
 
 /** CaptureItem.links (D59): a confirmed link is shown as found, a guess is labeled as a guess. Text only; only https links become anchors. */
 function linksList(item) {
@@ -895,32 +1022,45 @@ document.addEventListener('keydown', (event) => {
   menu.querySelector('summary').focus();
 });
 
-function itemActions(item, li) {
+function itemActions(item, li, { title, archived, full = null }) {
   const box = document.createElement('div');
   box.className = 'row-tail';
   const actions = document.createElement('div');
   actions.className = 'actions';
   const message = line('status', '');
   message.setAttribute('role', 'status');
-  const archived = Boolean(item.archivedAt);
-  const title = li.querySelector(':scope > h3').textContent;
+  const current = async () => (full ? full(message) : item);
   const menu = rowMenu(title, actions);
-  li.querySelector('.meta').append(menu);
   const closeMenu = (focus = false) => { // an action has finished
     menu.open = false;
     if (focus) menu.querySelector('summary').focus();
   };
 
   // restored: a draft from before a reload. The form opens once.
-  const openEdit = (restored = null) => {
+  const openEdit = async (restored = null) => {
     if (actions.hidden) return;
     actions.hidden = true;
+    const loaded = await current();
+    if (!loaded) {
+      actions.hidden = false;
+      return;
+    }
     closeMenu();
-    box.insertBefore(editForm(item, li, message, () => { actions.hidden = false; }, restored), message);
+    box.insertBefore(editForm(loaded, li, message, () => { actions.hidden = false; }, restored), message);
   };
   editOpeners.set(item.id, openEdit);
   const edit = button('Edit', 'secondary', () => openEdit());
-  const archive = button(archived ? 'Unarchive' : 'Archive', 'secondary', async () => {
+  const archiveWords = () => (archived ? 'Unarchive' : 'Archive');
+  const readArchived = async () => {
+    if (archived !== undefined) return true;
+    const loaded = await current();
+    if (!loaded) return false;
+    archived = Boolean(loaded.archivedAt);
+    archive.textContent = archiveWords();
+    return true;
+  };
+  const archive = button(archiveWords(), 'secondary', async () => {
+    if (!await readArchived()) return;
     const result = await callApi('PATCH', item.id, { archived: !archived }, message);
     if (!result) return;
     if (!archived) queuedIds.delete(item.id); // archive marks the entry done
@@ -972,6 +1112,7 @@ function itemActions(item, li) {
     from.focus();
   });
   li.reprocessButton = reprocess;
+  menu.addEventListener('toggle', () => { if (menu.open) readArchived(); });
   const panel = document.createElement('ul');
   panel.className = 'step-details';
   panel.hidden = true;
@@ -991,7 +1132,7 @@ function itemActions(item, li) {
   details.setAttribute('aria-expanded', 'false');
   restore();
   box.append(panel, message);
-  return box;
+  return { menu, box };
 }
 
 function editForm(item, li, message, close, restored) {

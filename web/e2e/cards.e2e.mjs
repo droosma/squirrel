@@ -1,4 +1,4 @@
-// The paper cards and their status gems (#699) in headless Chromium against the mock API.
+// The paper card of one item and its status gem (#699), and the rows of the overview in headless Chromium against the mock API.
 // Run: cd web && npm run e2e. SHOT=<path prefix> also writes the 390 px and 1280 px screenshots, light and dark.
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,6 +28,11 @@ const gem = (id) => `${row(id)}.querySelector('.meta > .gem')`;
 const width = (w) => browser.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
 const media = (name, value) => browser.send('Emulation.setEmulatedMedia', { features: [{ name, value }] }, p.sessionId);
 
+async function openItem(id) {
+  await p.goto(`${base}/index.html?item=${id}`);
+  await p.waitFor(`${row(id)} !== null`, { what: id });
+}
+
 async function open(count) {
   await p.goto(`${base}/index.html`);
   await p.waitFor(`document.querySelectorAll('#server-list li.item').length === ${count}`, { what: 'the rows' });
@@ -50,14 +55,15 @@ after(async () => {
   await mock?.close();
 });
 
-test('each row shows a gem with its status word and tone, first on the row; no gem turns on load', async () => {
+test('the card of an item shows a gem with its status word and tone, first on the card; no gem turns on load', async () => {
   mock.seed(items(STATUSES));
-  await open(STATUSES.length);
   for (const [status, tone] of STATUSES) {
+    await openItem(status);
     assert.deepEqual(await p.evaluate(`[${gem(status)}.textContent, ${gem(status)}.className, ${row(status)}.querySelector('.meta').firstElementChild === ${gem(status)}]`),
       [status, tone ? `gem tone-${tone}` : 'gem', true], status);
+    assert.equal(await p.evaluate(`document.querySelectorAll('.gem.turn').length`), 0);
   }
-  assert.equal(await p.evaluate(`document.querySelectorAll('.gem.turn').length`), 0);
+  await openItem('summarised');
   // The source type and the date are plain words, not badges.
   assert.deepEqual(await p.evaluate(`[...${row('summarised')}.querySelectorAll('.meta > .source, .meta > time')].map((e) => [e.localName, e.className])`), [['span', 'source'], ['time', '']]);
   assert.equal(await p.evaluate(`getComputedStyle(${row('summarised')}.querySelector('h3')).fontFamily.startsWith('Fraunces')`), true);
@@ -65,7 +71,7 @@ test('each row shows a gem with its status word and tone, first on the row; no g
 
 test('a live update with a new status turns the gem once; the same status does not', async () => {
   mock.seed(items([['processing']]));
-  await open(1);
+  await openItem('processing');
   // Count each gem that arrives with the turn class.
   await p.evaluate(`(() => { window.turns = 0; new MutationObserver((list) => {
     for (const m of list) for (const n of m.addedNodes) if (n.matches?.('.gem.turn')) window.turns++;
@@ -115,11 +121,12 @@ test('proof shots at 390 px and 1280 px, light and dark (SHOT only)', async (t) 
   await media('prefers-reduced-motion', 'no-preference');
 });
 
-test('a row that loads with a problem shows a still picture; a row that fails on screen moves', async () => {
+test('an item that loads with a problem shows a still picture; one that fails on screen moves', async () => {
   const src = (id) => p.evaluate(`${row(id)}.querySelector('picture.squirrel-stuck img').getAttribute('src')`);
   mock.seed(items([['failed'], ['processing']]));
-  await open(2);
+  await openItem('failed');
   assert.equal(await src('failed'), '/art/1/stuck-still.webp');
+  await openItem('processing');
   Object.assign(mock.state.items.get('processing'), { status: 'failed', steps: [{ step: 'fetch', status: 'failed', runId: 'r1' }] });
   await p.waitFor(`${row('processing')}.querySelector('picture.squirrel-stuck') !== null`, { what: 'the failure', timeout: 20000 });
   assert.equal(await src('processing'), '/art/1/stuck.webp');

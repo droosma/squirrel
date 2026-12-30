@@ -40,6 +40,12 @@ async function openLive(count) {
 const finish = (id) => Object.assign(mock.state.items.get(id), { status: 'summarised', summary: 'Done.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
 const fail = (id) => Object.assign(mock.state.items.get(id), { status: 'failed', steps: [{ step: 'fetch', status: 'failed', runId: 'r1' }] });
 
+// The card of one item: the rows of the overview have no tags, summary or art.
+async function openItem(id) {
+  await p.goto(`${base}/index.html?item=${id}`);
+  await p.waitFor(`document.querySelector('#server-list > li') !== null`, { what: id });
+}
+
 // Saves a link with the Add dialog. The sync sends it, and the list merges its row.
 async function add() {
   await p.evaluate(`document.getElementById('add-link').click()`);
@@ -118,7 +124,7 @@ test('ten items that arrive together: no more than 3 land, and nothing is left b
 
 test('a card that finishes shows its tags and summary with a movement', async () => {
   mock.seed([item('slow', 'processing')]);
-  await open(1);
+  await openItem('slow');
   await record();
   Object.assign(mock.state.items.get('slow'), { status: 'summarised', summary: 'Done.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
   await p.waitFor(`document.querySelector('#server-list p.summary')`, { what: 'the summary', timeout: 20000 });
@@ -130,7 +136,7 @@ test('a card that finishes shows its tags and summary with a movement', async ()
 
 test('the running row of a finished card fades and closes before it goes', async () => {
   mock.seed([item('slow', 'processing')]);
-  await open(1);
+  await openItem('slow');
   await record();
   finish('slow');
   await p.waitFor(`document.querySelector('#server-list .run-art[data-state="stashed"]')`, { what: 'stashed', timeout: 20000 });
@@ -144,7 +150,7 @@ test('a card shakes when its link fails', async () => {
   await open(1);
   await record();
   fail('slow');
-  await p.waitFor(`document.querySelector('#server-list .run-art[data-state="stuck"]')`, { what: 'stuck', timeout: 20000 });
+  await p.waitFor(`document.querySelector('#server-list .row-problem')`, { what: 'stuck', timeout: 20000 });
   assert.deepEqual(await moves(), ['shake']);
 });
 
@@ -169,8 +175,7 @@ test('reduced motion: no card moves and no leaf is made', async () => {
   fail('bad');
   mock.push({ type: 'settled', id: 'slow' });
   mock.push({ type: 'settled', id: 'bad' });
-  await p.waitFor(`document.querySelector('#server-list .run-art[data-state="stashed"]') && document.querySelector('#server-list .run-art[data-state="stuck"]')`, { what: 'both settled', timeout: 40000 });
-  await p.waitFor(`!document.querySelector('#server-list .run-art[data-state="stashed"]')`, { what: 'the row is gone', timeout: 8000 });
+  await p.waitFor(`!document.querySelector('#server-list li[data-id="slow"] .row-state') && document.querySelector('#server-list .row-problem')`, { what: 'both settled', timeout: 40000 });
   await add();
   await p.waitFor(`${ROWS} === 4`, { what: 'the added row', timeout: 20000 });
   mock.seed([item('new', 'summarised', 5)]);

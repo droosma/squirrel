@@ -8,7 +8,7 @@ const HELLO_LIGHTS = 14;
 
 /** True when an item of the list is processing: its status says so, or a live update shows its run already. */
 function isBusy(list) {
-  return list.querySelector('.run-progress[data-state="burying"]') !== null
+  return list.querySelector('.run-progress[data-state="burying"], .row-state[data-key="working-burying"]') !== null
     || [...list.querySelectorAll('.meta .gem-word')].some((word) => word.textContent === 'processing');
 }
 

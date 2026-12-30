@@ -25,6 +25,12 @@ async function until(fn, what, timeout = 10000) {
 
 const requests = (method, path) => mock.state.requests.filter((r) => r.method === method && (!path || r.path === path));
 const js = (value) => JSON.stringify(value);
+// The query of a list request without `view=overview`, so it reads like the address of the page.
+const listQuery = (r) => {
+  const q = new URLSearchParams(r.query);
+  q.delete('view');
+  return q.size ? `?${q}` : '';
+};
 
 async function clickChip(text, scope = 'document') {
   await p.waitFor(`[...${scope}.querySelectorAll('button.chip')].some((b) => b.textContent === ${js(text)})`, { what: `chip ${text}` });
@@ -75,7 +81,7 @@ const SAVED_CONFIRMATION = 'Saved ✓ — press Back to return. Open the list';
 // Waits until the list page loaded GET /api/captures with this query and rendered the result.
 async function listLoaded(search) {
   await p.waitFor(`location.search === ${js(search)}`, { what: `page ${search}` });
-  await until(() => requests('GET', '/api/captures').some((r) => r.query === search), `GET ${search}`);
+  await until(() => requests('GET', '/api/captures').some((r) => listQuery(r) === search), `GET ${search}`);
   await p.waitFor(`document.getElementById('server-status').textContent !== 'Loading...'`, { what: 'list rendered' });
 }
 
@@ -90,6 +96,12 @@ async function pressKey(key, code = key) {
 const hideLocal = () => p.evaluate(`(() => { const s = new CSSStyleSheet(); s.replaceSync('#local { display: none }'); document.adoptedStyleSheets.push(s); })()`);
 
 const serverTitles = () => p.evaluate(`[...document.querySelectorAll('#server-list li h3')].map((h) => h.textContent)`);
+
+// The card of one item, with all of it: the overview shows only short rows.
+async function openItem(id) {
+  await p.goto(`${base}/index.html?item=${id}`);
+  await p.waitFor(`document.querySelector('#server-list li')`, { what: `item ${id}` });
+}
 
 before(async () => {
   mock = createMockApi();
@@ -328,7 +340,7 @@ test('list: search sends q and shows only matches; values render as text', async
   await pressKey('Enter');
   await listLoaded('?q=needle');
   assert.deepEqual(await serverTitles(), ['Rust repo']);
-  assert.ok(requests('GET', '/api/captures').some((r) => r.query === '?q=needle'));
+  assert.ok(requests('GET', '/api/captures').some((r) => listQuery(r) === '?q=needle'));
 });
 
 test('list: a search with no match says so and offers a clear link', async () => {
@@ -355,9 +367,9 @@ test('list: tag filter chips combine with AND; a chosen filter is removable', as
 });
 
 test('list: a tap on a tag of an item filters by it', async () => {
-  await p.goto(`${base}/index.html?q=Go+repo`);
+  await openItem('s2');
   await clickChip('go', `document.getElementById('server-list')`);
-  await p.waitFor(`location.search === '?q=Go+repo&tag=go'`, { what: 'tag from item' });
+  await p.waitFor(`location.search === '?tag=go'`, { what: 'tag from item' });
 });
 
 test('list: "Untagged only" shows items without tags and hides the tag filter', async () => {
@@ -382,8 +394,9 @@ test('list: edit note and tags with the chip editor; PATCH sends only the change
   await clickButton('Save');
   const patch = await until(() => requests('PATCH', '/api/captures/s1')[0], 'PATCH');
   assert.deepEqual(patch.body, { note: 'new note', tags: ['rust', 'go'] });
-  await p.waitFor(`!document.querySelector('.edit-form') && document.querySelector('#server-list .note')?.textContent === 'new note'`, { what: 'updated item' });
-  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#server-list .item-tags button')].map((b) => b.textContent)`), ['rust', 'go']);
+  await p.waitFor(`!document.querySelector('.edit-form')`, { what: 'saved' });
+  assert.equal(mock.state.items.get('s1').note, 'new note');
+  assert.deepEqual(mock.state.items.get('s1').tags, ['rust', 'go']);
 });
 
 test('list: an edit form that opens before the tag list is there gets the suggestions when it arrives (#745)', async () => {
@@ -453,7 +466,7 @@ test('list: archive shows "Archived." then removes the item; the archived view r
   assert.equal(await p.evaluate(`document.activeElement.id`), 'saved-heading');
 
   await p.goto(`${base}/index.html?q=Plain&archived=true`);
-  await p.waitFor(`document.querySelector('#server-list .badge:nth-child(3)')?.textContent === 'archived'`, { what: 'archived badge' });
+  await p.waitFor(`document.querySelector('#server-list li')`, { what: 'the archived row' });
   await clickButton('Unarchive');
   const unarchive = await until(() => requests('PATCH', '/api/captures/s4')[1], 'PATCH unarchive');
   assert.deepEqual(unarchive.body, { archived: false });
@@ -465,9 +478,9 @@ test('list: in "All", archive and unarchive update the item in place with no lef
   mock.state.items.get('s4').status = 'summarised'; // a captured item would show the live "Queued…" text
   await p.goto(`${base}/index.html?q=Plain&archived=all`);
   await clickButton('Archive');
-  await p.waitFor(`document.querySelector('#server-list .badge:nth-child(3)')?.textContent === 'archived'`, { what: 'archived badge in place' });
+  await p.waitFor(`[...document.querySelectorAll('#server-list button')].some((b) => b.textContent === 'Unarchive')`, { what: 'archived item in place' });
   await clickButton('Unarchive');
-  await p.waitFor(`!document.querySelector('#server-list .badge:nth-child(3)') && [...document.querySelectorAll('#server-list button')].some((b) => b.textContent === 'Archive')`, { what: 'active item in place' });
+  await p.waitFor(`[...document.querySelectorAll('#server-list button')].some((b) => b.textContent === 'Archive')`, { what: 'active item in place' });
   await sleep(3000); // longer than the status time: the item must not fade out
   assert.equal(await p.evaluate(`document.querySelectorAll('#server-list li').length`), 1);
   assert.equal(await p.evaluate(`document.querySelector('#server-list [role=status]').textContent`), '');
@@ -532,7 +545,7 @@ test('list: Reprocess from a chosen step sends POST /reprocess and returns focus
   await clickButton('Start');
   const post = await until(() => requests('POST', '/api/captures/s4/reprocess')[0], 'POST reprocess');
   assert.deepEqual(post.body, { fromStep: 'extract' });
-  await p.waitFor(`document.getElementById('server-list').textContent.includes('Queued…')`);
+  await p.waitFor(`document.getElementById('server-list').textContent.includes('Reading it…')`);
   assert.equal(await p.evaluate(`document.activeElement.matches('.row-menu summary')`), true, 'the menu closes and its button takes focus');
   const reprocessDisabled = `[...document.querySelectorAll('#server-list button')].find((b) => b.textContent === 'Reprocess').disabled`;
   assert.equal(await p.evaluate(reprocessDisabled), true, 'disabled while the job is pending');
@@ -546,17 +559,15 @@ test('list: a captured item updates by itself when the worker finishes it; only 
   mock.seed([{ id: 'w1', url: 'https://example.com/w1', title: 'Watch me', capturedAt: '2026-11-30T10:00:00.000Z' }]);
   try {
     await p.goto(`${base}/index.html?q=Watch`);
-    await p.waitFor(`${rowText}.includes('Queued…')`, { what: 'queued label' });
-    const listGets = requests('GET', '/api/captures').length;
+    await p.waitFor(`${rowText}.includes('Reading it…')`, { what: 'reading line' });
+    assert.equal(await p.evaluate(`!!document.querySelector('#server-list .row-state picture.squirrel-holding')`), true);
+    await p.evaluate(`document.querySelector('#server-list li').dataset.keep = 'yes'`);
     const item = mock.state.items.get('w1');
     item.status = 'processing';
-    await p.waitFor(`${rowText}.includes('Processing…')`, { what: 'processing label' });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .gem[data-status]').classList.contains('tone-info')`), true);
+    await p.waitFor(`!!document.querySelector('#server-list .row-state picture.squirrel-burying')`, { what: 'processing' });
     Object.assign(item, { status: 'summarised', summary: 'Done by the worker.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
-    await p.waitFor(`${rowText}.includes('Done by the worker.') && !${rowText}.includes('Processing…')`, { what: 'summary', timeout: 10000 });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .gem[data-status]').textContent`), 'summarised');
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .gem[data-status]').classList.contains('tone-ok')`), true);
-    assert.equal(requests('GET', '/api/captures').length, listGets, 'the list is not fetched again');
+    await p.waitFor(`!document.querySelector('#server-list .row-state') && ${rowText}.includes('Done by the worker.')`, { what: 'settled row', timeout: 10000 });
+    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list li[data-keep]').length`), 1, 'the row is not replaced');
   } finally {
     mock.state.items.delete('w1');
   }
@@ -569,7 +580,7 @@ test('list: the live socket moves the step bar and a settled message loads the f
   mock.state.live = true;
   mock.seed([{ id: 'l1', url: 'https://example.com/l1', title: 'Live me', capturedAt: '2026-11-30T10:00:00.000Z', status: 'processing' }]);
   try {
-    await p.goto(`${base}/index.html?q=Live`);
+    await openItem('l1');
     await p.waitFor(`${rowText}.includes('Processing…') && document.querySelector('#server-list .step-bar.waiting')`, { what: 'indeterminate bar' });
     await until(() => mock.liveClients() > 0, 'socket open');
     const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width light and dark screenshots as PR proof
@@ -612,7 +623,7 @@ test('list: the live socket moves the step bar and a settled message loads the f
 test('list: with the socket refused, the poll watch still fills the bar and settles the row (#191)', async () => {
   mock.seed([{ id: 'l2', url: 'https://example.com/l2', title: 'Poll me', capturedAt: '2026-11-30T10:00:00.000Z', status: 'processing', progress: { step: 'fetch', index: 1, total: 4 } }]);
   try {
-    await p.goto(`${base}/index.html?q=Poll`);
+    await openItem('l2');
     await p.waitFor(`${rowText}.includes('Step 1 of 4: fetch')`, { what: 'bar from the list answer' });
     Object.assign(mock.state.items.get('l2'), { status: 'summarised', summary: 'Settled by poll.', progress: null });
     await p.waitFor(`${rowText}.includes('Settled by poll.') && !document.querySelector('#server-list .step-bar')`, { what: 'settled by poll', timeout: 10000 });
@@ -624,7 +635,7 @@ test('list: with the socket refused, the poll watch still fills the bar and sett
 test('list: a settled item shows its display title and links without a reload (CQ-4)', async () => {
   mock.seed([{ id: 'w2', url: 'https://www.instagram.com/reel/w2/', title: 'Reel', sourceType: 'instagram', capturedAt: '2026-11-30T10:00:00.000Z' }]);
   try {
-    await p.goto(`${base}/index.html?q=Reel`);
+    await openItem('w2');
     await p.waitFor(`${rowText}.includes('Queued…')`, { what: 'queued label' });
     assert.deepEqual(await p.evaluate(`document.querySelectorAll('#server-list .links li').length`), 0);
     const shot = async (name) => { // optional: SHOT=<prefix> saves phone-width screenshots as PR proof
@@ -715,7 +726,7 @@ test('list: suggested tags show as chips, new ones marked; a tap adds the tag an
     steps: [suggestedStep([{ tag: 'rust', kind: 'existing' }, { tag: 'go', kind: 'existing' }, { tag: 'new-idea', kind: 'new' }])],
   }]);
   try {
-    await p.goto(`${base}/index.html?q=Suggest`);
+    await openItem('g1');
     await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'suggestion chips' });
     assert.deepEqual(await chipTexts(), ['+ rust', '+ new-idea (new)']); // "go" is hidden: the item has it
     assert.deepEqual(mock.state.items.get('g1').tags, ['go'], 'nothing applied without a tap');
@@ -735,7 +746,7 @@ test('list: a tapped suggestion shows "Added <tag> · Undo"; Undo sends a PATCH 
     steps: [suggestedStep([{ tag: 'rust', kind: 'existing' }])],
   }]);
   try {
-    await p.goto(`${base}/index.html?q=Undo`);
+    await openItem('g4');
     await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'suggestion chips' });
     const height = await p.evaluate(`document.querySelector('#server-list .item-suggestions button').getBoundingClientRect().height`);
     assert.ok(height >= 44, `chip height ${height}`);
@@ -762,7 +773,7 @@ test('list: editing tags after a tapped suggestion keeps the tapped tag', async 
     steps: [suggestedStep([{ tag: 'rust', kind: 'existing' }])],
   }]);
   try {
-    await p.goto(`${base}/index.html?q=Tap%20then`);
+    await openItem('g3');
     await p.waitFor(`document.querySelector('#server-list .item-suggestions')`, { what: 'suggestion chips' });
     await clickChip('+ rust', `document.querySelector('#server-list')`);
     await p.waitFor(`document.querySelector('#server-list .item-tags')`, { what: 'tag applied' });
@@ -780,7 +791,7 @@ test('list: editing tags after a tapped suggestion keeps the tapped tag', async 
 test('list: suggested tags appear when the row updates by itself', async () => {
   mock.seed([{ id: 'g2', url: 'https://example.com/g2', title: 'Live suggest', capturedAt: '2026-11-30T10:00:00.000Z' }]);
   try {
-    await p.goto(`${base}/index.html?q=Live%20suggest`);
+    await openItem('g2');
     await p.waitFor(`document.querySelector('#server-list li')`, { what: 'row' });
     assert.deepEqual(await chipTexts(), []);
     Object.assign(mock.state.items.get('g2'), { status: 'summarised', summary: 'Done.', steps: [suggestedStep([{ tag: 'fresh', kind: 'new' }])] });
@@ -795,7 +806,7 @@ test('list: a 401 while polling shows the sign-in state', async () => {
   mock.seed([{ id: 'w2', url: 'https://example.com/w2', title: 'Watch auth', capturedAt: '2026-11-30T10:00:00.000Z' }]);
   try {
     await p.goto(`${base}/index.html?q=Watch`);
-    await p.waitFor(`${rowText}.includes('Queued…')`, { what: 'queued label' });
+    await p.waitFor(`${rowText}.includes('Reading it…')`, { what: 'queued label' });
     mock.state.auth = false;
     await p.waitFor(`!document.getElementById('welcome').hidden`, { what: 'welcome page' });
   } finally {
@@ -807,7 +818,7 @@ test('list: a 401 while polling shows the sign-in state', async () => {
 test('list: a failed row has the danger tone on its status gem', async () => {
   mock.seed([{ id: 'tf1', url: 'https://example.com/tf1', title: 'Tone failed', status: 'failed', capturedAt: '2026-11-30T10:00:00.000Z' }]);
   try {
-    await p.goto(`${base}/index.html?q=Tone`);
+    await openItem('tf1');
     await p.waitFor(`document.querySelector('#server-list .gem')`, { what: 'gem' });
     assert.equal(await p.evaluate(`document.querySelector('#server-list .gem[data-status]').className`), 'gem tone-danger');
   } finally {
@@ -831,7 +842,7 @@ test('list: Details toggles the step history and sets aria-expanded', async () =
   assert.equal(await p.evaluate(`document.querySelector('.step-details').hidden`), true);
 });
 
-test('list: needs-extractor, blocked-auth and blocked-quota show a badge and an explanation; the blocked-quota filter works', async () => {
+test('list: needs-extractor, blocked-auth and blocked-quota say in one line what to do; the blocked-quota filter works', async () => {
   const at = '2026-11-25T10:00:00.000Z';
   mock.seed([
     { id: 'st1', url: 'https://example.com/st1', title: 'Status needs', status: 'needs-extractor', capturedAt: at },
@@ -842,13 +853,10 @@ test('list: needs-extractor, blocked-auth and blocked-quota show a badge and an 
     await p.goto(`${base}/index.html?q=Status`);
     await p.waitFor(`document.querySelectorAll('#server-list li').length === 3`, { what: 'three items' });
     const rows = await p.evaluate(`[...document.querySelectorAll('#server-list li')].map((li) => li.textContent)`);
-    for (const [status, help] of [['needs-extractor', /cannot be read.*extractor/], ['blocked-auth', /cannot log in.*Renew the token/], ['blocked-quota', /usage limit.*No action needed/]]) {
-      const row = rows.find((t) => t.includes(status));
-      assert.ok(row, `a row shows the ${status} badge`);
-      assert.match(row, help);
-    }
+    assert.equal(rows.filter((text) => text.includes('Blocked. Open it to see what Squirrel needs.')).length, 2);
+    assert.equal(rows.filter((text) => text.includes('Could not read it. Open it to try again.')).length, 1);
     await p.evaluate(`(() => { const s = document.querySelector('input[name=status][value=blocked]'); s.checked = true; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await until(() => requests('GET', '/api/captures').some((r) => r.query === '?status=blocked-auth&status=blocked-quota&q=Status'), 'GET with both blocked statuses');
+    await until(() => requests('GET', '/api/captures').some((r) => listQuery(r) === '?status=blocked-auth&status=blocked-quota&q=Status'), 'GET with both blocked statuses');
     await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'two items' });
     assert.deepEqual((await serverTitles()).sort(), ['Status auth', 'Status quota']);
   } finally {
@@ -887,7 +895,7 @@ test('list: a confirmed link is shown as a link and a guess is labeled as a gues
     ],
   }]);
   try {
-    await p.goto(`${base}/index.html?q=Linked`);
+    await openItem('ln1');
     await p.waitFor(`document.querySelectorAll('#server-list .links li').length === 2`, { what: 'two links' });
     const rows = await p.evaluate(`[...document.querySelectorAll('#server-list .links li')].map((li) => [li.textContent, li.querySelector('a').href])`);
     assert.deepEqual(rows, [['Link: shadcn-ui/ui', 'https://github.com/shadcn-ui/ui'], ['Possible link (a guess): shadcn/skills', 'https://github.com/shadcn/skills']]);
@@ -905,6 +913,7 @@ test('list: a confirmed link is shown as a link and a guess is labeled as a gues
 test('list: an edit while offline says so and keeps the input', async () => {
   await p.goto(`${base}/index.html?q=Another`);
   await clickButton('Edit');
+  await p.waitFor(`document.querySelector('.edit-form')`);
   mock.state.offline = true;
   await p.type('.edit-form textarea', 'typed offline');
   await clickButton('Save');
@@ -1035,7 +1044,7 @@ test('CQ-1: a note saved while the sync POST is slow reaches the server and show
   assert.deepEqual(patch.body, { note: 'saved during the POST', tags: ['later'] });
   await p.waitFor(`${idbValue('captures', id)}.then((r) => r === null)`, { what: 'record removed after the PATCH' });
   assert.equal(mock.state.items.get(id).note, 'saved during the POST');
-  await p.goto(`${base}/index.html?q=during`);
+  await openItem(id);
   await p.waitFor(`document.getElementById('server-list').textContent.includes('saved during the POST')`, { what: 'note on the item' });
   if (process.env.SHOT2) {
     await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 900, deviceScaleFactor: 2, mobile: true }, p.sessionId);
@@ -1206,15 +1215,14 @@ test('list: a failed row shows the Stuck squirrel and a loaded settled row shows
     { id: 'f2', url: 'https://example.com/f2', title: 'Stuck one done', capturedAt: '2026-11-30T09:00:00.000Z', status: 'summarised' },
   ]);
   try {
-    await p.goto(`${base}/index.html?q=Stuck`);
-    await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'rows' });
+    await openItem('f1');
     assert.equal(await p.evaluate(`document.querySelectorAll('#server-list picture.squirrel-stuck').length`), 1, 'the problem row has its squirrel');
-    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list picture.squirrel').length`), 1);
     await p.waitFor(`document.querySelector('#server-list picture.squirrel-stuck img').naturalWidth > 0`, { what: 'picture loaded' });
     assert.equal(await p.evaluate(`(() => { const e = document.body.appendChild(Object.assign(document.createElement('p'), { className: 'error' })); const warn = getComputedStyle(e).color; e.remove(); return getComputedStyle(document.querySelector('#server-list .run-art .status-help')).color === warn; })()`), true, 'the problem line uses the warn colour');
     assert.equal(await p.evaluate(`document.querySelector('#server-list .run-art .run-col button').textContent`), 'Retry');
     assert.equal(await p.evaluate(`document.querySelector('#server-list a.url').textContent`), 'example.com/f1', 'the URL shows without the scheme');
-    await shotRows('failed');
+    await openItem('f2');
+    assert.equal(await p.evaluate(`document.querySelectorAll('#server-list picture.squirrel').length`), 0, 'a settled item has no art');
   } finally {
     mock.state.items.delete('f1');
     mock.state.items.delete('f2');
@@ -1232,9 +1240,9 @@ test('list: with reduced motion the page requests only the stills (#697)', async
     await browser.send('Network.enable', {}, page.sessionId);
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, page.sessionId);
     await page.goto(`${base}/index.html?q=Motionless`);
-    await page.waitFor(`document.querySelectorAll('#server-list picture.squirrel img').length === 2 && [...document.querySelectorAll('#server-list picture.squirrel img')].every((i) => i.complete && i.naturalWidth > 0)`, { what: 'both pictures' });
+    await page.waitFor(`document.querySelectorAll('#server-list picture.squirrel img').length === 1 && [...document.querySelectorAll('#server-list picture.squirrel img')].every((i) => i.complete && i.naturalWidth > 0)`, { what: 'the picture of the row that is read' });
     // dapple.webp is the page background (D139), wood and paper are materials (D140) and pan-day is the scene (D142): one frame each, not a squirrel.
-    assert.deepEqual([...new Set(art)].filter((path) => !/\/art\/1\/(dapple|wood|paper|pan-day)\.webp$/.test(path)).sort(), ['/art/1/holding-still.webp', '/art/1/stuck-still.webp']);
+    assert.deepEqual([...new Set(art)].filter((path) => !/\/art\/1\/(dapple|wood|paper|pan-day)\.webp$/.test(path)).sort(), ['/art/1/holding-still.webp']);
   } finally {
     await page.close();
     mock.state.items.delete('m1');
@@ -1245,17 +1253,18 @@ test('list: with reduced motion the page requests only the stills (#697)', async
 test('list: a queued row holds the nut with a waiting bar; reduced motion stops the animations (#214)', async () => {
   mock.seed([{ id: 'q1', url: 'https://example.com/q1', title: 'Queued one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'captured' }, { id: 'q2', url: 'https://example.com/q2', title: 'Queued two', capturedAt: '2026-11-30T09:00:00.000Z', status: 'processing', progress: { step: 'extract', index: 2, total: 4 } }]);
   try {
-    await p.goto(`${base}/index.html?q=Queued`);
-    await p.waitFor(`document.querySelector('#server-list picture.squirrel-holding') && document.querySelector('#server-list .step-bar.waiting') && document.querySelector('#server-list picture.squirrel-burying')`, { what: 'queued row' });
+    await openItem('q1');
+    await p.waitFor(`document.querySelector('#server-list picture.squirrel-holding') && document.querySelector('#server-list .step-bar.waiting')`, { what: 'queued item' });
     assert.equal(await p.evaluate(`document.querySelectorAll('#server-list .run-progress[data-state="holding"] .step-bar.waiting .seg:not(.done):not(.now)').length`), 4);
     assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .voice').textContent`), 'Queued… got it.');
     assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress[data-state="holding"] .step-label').hidden`), true);
     await shotRows('captured');
     const name = (sel, pseudo = '') => p.evaluate(`getComputedStyle(document.querySelector('${sel}'), '${pseudo}').animationName`);
     assert.notEqual(await name('#server-list .step-bar'), 'none');
+    await openItem('q2');
+    await p.waitFor(`document.querySelector('#server-list picture.squirrel-burying') && document.querySelector('#server-list .seg.now')`, { what: 'processing item' });
     assert.equal(await name('#server-list .seg.now', '::before'), 'brew');
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, p.sessionId);
-    assert.equal(await name('#server-list .step-bar'), 'none');
     assert.equal(await name('#server-list .seg.now', '::before'), 'none');
     await p.waitFor(`[...document.querySelectorAll('#server-list picture.squirrel img')].every((i) => i.currentSrc.endsWith('-still.webp'))`, { what: 'stills' });
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, p.sessionId);
@@ -1340,7 +1349,7 @@ test('list: each Tab stop can be seen, and Enter in the search field still searc
 test('list: a failed row shows Retry in the art column; it posts fetch and the row holds the nut (#228)', async () => {
   mock.seed([{ id: 'r1', url: 'https://example.com/r1', title: 'Retry one', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' }]);
   try {
-    await p.goto(`${base}/index.html?q=Retry`);
+    await openItem('r1');
     await p.waitFor(`document.querySelector('#server-list .run-art .run-col button')`, { what: 'Retry' });
     assert.equal(await p.evaluate(`document.querySelector('#server-list .run-art .run-col button').textContent`), 'Retry');
     await p.evaluate(`document.querySelector('#server-list .run-art .run-col button').click()`);
@@ -1356,26 +1365,15 @@ test('list: a failed row shows Retry in the art column; it posts fetch and the r
 test('list: an untitled failed row shows its short link once, without a scheme', async () => {
   mock.seed([{ id: 'u1', url: 'https://example.com/members/article', sourceType: 'web', capturedAt: '2026-11-30T10:00:00.000Z', status: 'failed' }]);
   try {
-    await p.goto(`${base}/index.html?q=`);
-    await p.waitFor(`document.querySelector('#server-list li[data-id=u1] h3 a')`, { what: 'row' });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list li[data-id=u1]').textContent.split('example.com/members/article').length - 1`), 1);
-    assert.equal(await p.evaluate(`document.querySelector('#server-list li[data-id=u1] h3 a').href`), 'https://example.com/members/article');
-    assert.ok(!(await p.evaluate(`document.querySelector('#server-list li[data-id=u1]').textContent`)).includes('https://'));
-    // 390px: the link breaks at / not inside a word
     await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: true }, p.sessionId);
-    assert.equal(await p.evaluate(`(() => { const a = document.querySelector('#server-list li[data-id=u1] h3 a'); return a.scrollWidth <= a.parentElement.clientWidth; })()`), true);
-    if (process.env.SHOT) for (const width of [390, 1280]) { // optional: SHOT=<prefix> saves light and dark screenshots as PR proof
-      await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 420, deviceScaleFactor: 2, mobile: width < 600 }, p.sessionId);
-      await p.evaluate(width < 600 ? `document.querySelector('#server-list').scrollIntoView()` : `scrollTo(0, 0)`);
-      await new Promise((r) => setTimeout(r, 700));
-      for (const scheme of ['light', 'dark']) {
-        await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
-        const data = await browser.send('Page.captureScreenshot', {}, p.sessionId);
-        await (await import('node:fs/promises')).writeFile(`${process.env.SHOT}-untitled-${width}-${scheme}.png`, Buffer.from(data.data, 'base64'));
-      }
-      await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, p.sessionId);
-    }
+    await p.goto(`${base}/index.html?q=`);
+    await p.waitFor(`document.querySelector('#server-list li[data-id=u1] h3')`, { what: 'row' });
+    const text = await p.evaluate(`document.querySelector('#server-list li[data-id=u1]').textContent`);
+    assert.equal(text.split('example.com/members/article').length - 1, 1);
+    assert.ok(!text.includes('https://'));
+    assert.equal(await p.evaluate(`document.querySelector('#server-list li[data-id=u1] a.row-link').getAttribute('href')`), '/link.html?id=u1');
   } finally {
+    await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
     mock.state.items.delete('u1');
   }
 });
@@ -1426,7 +1424,7 @@ test('list: the filters sit behind a Filters button; the list starts under the s
   }
 });
 
-test('list: at 1280 px the filters are a left pane and the cards form a grid; the collapse choice survives a reload (#240)', async () => {
+test('list: at 1280 px the filters are a left pane and the rows form one column; the collapse choice survives a reload (#240)', async () => {
   const at = '2026-11-30T10:00:00.000Z';
   const ids = ['d1', 'd2', 'd3', 'd4'];
   mock.seed(ids.map((id) => ({ id, url: `https://example.com/${id}`, title: `Desktop ${id}`, capturedAt: at, status: 'summarised' })));
@@ -1444,13 +1442,13 @@ test('list: at 1280 px the filters are a left pane and the cards form a grid; th
     await p.evaluate(`localStorage.setItem('squirrel.filterPane', 'collapsed')`);
     await p.goto(`${base}/index.html?q=Desktop`); // 4 narrower cards: the menu stays on the chip row
     await p.waitFor(`document.querySelectorAll('#server-list li').length === 4`, { what: 'rows' });
-    assert.equal(await p.evaluate(`[...document.querySelectorAll('#server-list .row-menu')].every((m) => m.getBoundingClientRect().top < m.closest('li').getBoundingClientRect().top + 40)`), true, 'menu on the chip row');
+    assert.equal(await p.evaluate(`[...document.querySelectorAll('#server-list .row-menu')].every((m) => m.getBoundingClientRect().top < m.closest('.row-card').getBoundingClientRect().top + 20)`), true, 'menu at the top of the row');
     await p.evaluate(`localStorage.removeItem('squirrel.filterPane')`);
     await p.goto(`${base}/index.html?q=Desktop`);
     await p.waitFor(`document.querySelectorAll('#server-list li').length === 4`, { what: 'rows' });
-    const tops = await p.evaluate(`[...document.querySelectorAll('#server-list li')].map((li) => Math.round(li.getBoundingClientRect().top))`);
-    assert.equal(tops.filter((t) => t === tops[0]).length, 3, `3 cards in the first row: ${tops}`);
-
+    const boxes = await p.evaluate(`[...document.querySelectorAll('#server-list li')].map((li) => { const r = li.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; })`);
+    assert.equal(new Set(boxes.map(([left]) => left)).size, 1, `one column: ${boxes}`);
+    assert.ok(boxes.every(([, width]) => width <= 820), `at most 820 px: ${boxes}`);
     const toggle = `document.getElementById('filter-pane-toggle')`;
     await p.evaluate(`${toggle}.focus()`); // Tab reaches it; Enter toggles
     await p.press('Enter');
@@ -1505,16 +1503,16 @@ test('list: desktop proof shots with the pane open and collapsed (#240, SHOT onl
 });
 
 test('list: a summarised row shows the summary before small tag pills (#229)', async (t) => {
-  mock.seed([{ id: 's1', url: 'https://arxiv.org/abs/1706.03762', title: 'Attention Is All You Need', sourceType: 'arxiv', capturedAt: '2026-11-30T09:00:00.000Z', status: 'summarised', summary: 'Introduces the Transformer, a network built only on attention.', tags: ['ml', 'papers'] }]);
+  mock.seed([{ id: 'st9', url: 'https://arxiv.org/abs/1706.03762', title: 'Attention Is All You Need', sourceType: 'arxiv', capturedAt: '2026-11-30T09:00:00.000Z', status: 'summarised', summary: 'Introduces the Transformer, a network built only on attention.', tags: ['ml', 'papers'] }]);
   try {
-    await p.goto(`${base}/index.html?q=Attention`);
+    await openItem('st9');
     await p.waitFor(`document.querySelector('#server-list .item-tags')`, { what: 'tags' });
     assert.equal(await p.evaluate(`document.querySelector('#server-list p.summary').nextElementSibling.classList.contains('item-tags')`), true);
     assert.ok(await p.evaluate(`document.querySelector('#server-list .item-tags button').getBoundingClientRect().height < 32`), 'small pill');
     await hideLocal();
     await shotRows('row-tags', 420);
   } finally {
-    mock.state.items.delete('s1');
+    mock.state.items.delete('st9');
   }
 });
 
@@ -1552,9 +1550,9 @@ test('list: Status and Source are checkbox groups with counts; several values fi
 });
 
 test('list: a tag chip in a row adds a tag filter and the count goes up (#229)', async () => {
-  await p.goto(`${base}/index.html?q=Go+repo`);
+  await openItem('s2');
   await clickChip('go', `document.getElementById('server-list')`);
-  await p.waitFor(`location.search === '?q=Go+repo&tag=go'`, { what: 'tag from item' });
+  await p.waitFor(`location.search === '?tag=go'`, { what: 'tag from item' });
   await p.waitFor(`document.getElementById('filter-summary').textContent === 'Filters (1)'`, { what: 'count' });
 });
 
@@ -1675,8 +1673,8 @@ test('list: search and Filters share one row at 390px (#238)', async () => {
     assert.ok(need + 16 <= room, // 16px: Chromium clips the last letters a little before the text area ends
        `placeholder needs ${need}px, the input has ${room}px`);
     assert.ok(h >= 44, `Filters tap target ${h}px`);
-    await p.waitFor(`document.querySelector('#server-list .run-progress picture img')`, { what: 'a queued row' });
-    assert.equal(await p.evaluate(`document.querySelector('#server-list .run-progress picture img').getAttribute('width')`), '158', 'a row squirrel is 158 px');
+    await p.waitFor(`document.querySelector('#server-list .row-state picture img')`, { what: 'a queued row' });
+    assert.equal(await p.evaluate(`document.querySelector('#server-list .row-state picture img').getAttribute('width')`), '44', 'a small squirrel');
     await pageShots('phone-top', 900);
     await p.evaluate(`document.getElementById('filter-summary').click()`);
     await p.waitFor(`document.querySelector('#tag-filter-options button')`, { what: 'tag chips' });
@@ -1693,16 +1691,15 @@ test('list: a failed card shows the problem line in the warn colour, then Retry;
     { id: 'pl2', url: 'https://example.com/pl2', title: 'Problem line quota', capturedAt: '2026-11-30T09:00:00.000Z', status: 'blocked-quota', problem: null },
   ]);
   try {
-    await p.goto(`${base}/index.html?q=Problem+line`);
-    await p.waitFor(`document.querySelectorAll('#server-list li').length === 2`, { what: 'rows' });
-    const col = (n) => `document.querySelectorAll('#server-list .run-art .run-col')[${n}]`;
-    assert.equal(await p.evaluate(`${col(0)}.querySelector('.problem-line').textContent`), 'fetch: the page answered 403');
-    assert.equal(await p.evaluate(`(() => { const e = document.body.appendChild(Object.assign(document.createElement('p'), { className: 'error' })); const warn = getComputedStyle(e).color; e.remove(); return getComputedStyle(${col(0)}.querySelector('.problem-line')).color === warn; })()`), true, 'warn colour');
-    assert.equal(await p.evaluate(`${col(0)}.lastElementChild.textContent`), 'Retry');
-    assert.equal(await p.evaluate(`${col(1)}.querySelector('.problem-line')`), null);
-    assert.match(await p.evaluate(`${col(1)}.querySelector('.status-help').textContent`), /No action needed/);
-    assert.equal(await p.evaluate(`${col(1)}.querySelector('button')`), null, 'a blocked-quota card has no Retry (#268)');
-    await shotRows('quota-and-failed', 520);
+    await openItem('pl1');
+    const col = () => `document.querySelector('#server-list .run-art .run-col')`;
+    assert.equal(await p.evaluate(`${col()}.querySelector('.problem-line').textContent`), 'fetch: the page answered 403');
+    assert.equal(await p.evaluate(`(() => { const e = document.body.appendChild(Object.assign(document.createElement('p'), { className: 'error' })); const warn = getComputedStyle(e).color; e.remove(); return getComputedStyle(${col()}.querySelector('.problem-line')).color === warn; })()`), true, 'warn colour');
+    assert.equal(await p.evaluate(`${col()}.lastElementChild.textContent`), 'Retry');
+    await openItem('pl2');
+    assert.equal(await p.evaluate(`${col()}.querySelector('.problem-line')`), null);
+    assert.match(await p.evaluate(`${col()}.querySelector('.status-help').textContent`), /No action needed/);
+    assert.equal(await p.evaluate(`${col()}.querySelector('button')`), null, 'a blocked-quota card has no Retry (#268)');
   } finally {
     mock.state.items.delete('pl1');
     mock.state.items.delete('pl2');
@@ -1816,9 +1813,11 @@ test('topics: Build digest shows a busy state, then the topic page shows the dig
     await browser.send('Emulation.clearDeviceMetricsOverride', {}, p.sessionId);
   };
   try {
-    // The list shows the topic as a filter-pane link and as a chip on its items.
+    // The list shows the topic as a filter-pane link; the page of a link shows it as a chip.
+    await p.goto(`${base}/link.html?id=tp1`);
+    await p.waitFor(`document.querySelector('.link-details .item-topics a')?.textContent === 'Rust'`, { what: 'topic chip on the link page' });
     await p.goto(`${base}/index.html`);
-    await p.waitFor(`document.querySelectorAll('#server-list .item-topics a').length === 2`, { what: 'topic chips on tp1 and tp2' });
+    await p.waitFor(`document.querySelector('#topic-filter-options a')`, { what: 'topic in the filters' });
     assert.equal(await p.evaluate(`document.querySelector('#topic-filter-options a').textContent`), 'Rust');
 
     await p.goto(`${base}/topics.html`);

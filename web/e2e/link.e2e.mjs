@@ -278,16 +278,16 @@ test('the keyboard reaches each learning with a visible focus, after the heading
   assert.deepEqual(reached, ['short', 'rules', 'auto'].map((id) => [`/learning.html?id=${id}`, 'solid']));
 });
 
-test('the list says what each link teaches and opens its page; Back returns to the same list', async () => {
+test('a row says what is new and opens the page of its link; Back returns to the same list', async () => {
   mock.seed([{ id: 'unread', url: 'https://example.com/unread', status: 'processing' }, { id: 'none', url: 'https://example.com/none', status: 'summarised', learnings: [] }]);
   await p.goto(`${base}/index.html?sourceType=instagram&sourceType=web`);
-  await p.waitFor(`document.querySelectorAll('#server-list .learn-line').length === 7`, { what: 'the rows' });
-  const line = (id) => text(`#server-list li[data-id="${id}"] .learn-line`);
-  assert.equal(await line('fresh'), '4 things to learn, 1 new');
-  assert.equal(await line('blog'), '8 things to learn, 8 new');
-  assert.equal(await line('none'), 'Nothing to learn');
-  assert.equal(await line('unread'), 'See what it teaches');
-  await p.evaluate(`document.querySelector('#server-list li[data-id="fresh"] .learn-line').click()`);
+  await p.waitFor(`document.querySelectorAll('#server-list .row-link').length === 7`, { what: 'the rows' });
+  const line = (id) => text(`#server-list li[data-id="${id}"] .row-line`);
+  assert.match(await line('fresh'), / · 1 new to learn$/);
+  assert.match(await line('blog'), / · 8 new to learn$/);
+  assert.equal(await line('none'), 'Article');
+  assert.equal(await line('unread'), 'Article');
+  await p.evaluate(`document.querySelector('#server-list li[data-id="fresh"] .row-link').click()`);
   await p.waitFor(`location.search === '?id=fresh' && document.querySelector('#link h1') !== null`, { what: 'the page of the link' });
   await p.evaluate(`document.querySelector('#back').click()`);
   await p.waitFor(`location.pathname === '/index.html' && location.search === '?sourceType=instagram&sourceType=web'`, { what: 'the list' });
