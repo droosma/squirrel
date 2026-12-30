@@ -27,6 +27,6 @@ Before you change a prompt or add a kind of extract, read `docs/extraction.md`.
 
 - No secrets in files. Config values come from environment variables or local, git-ignored settings files.
 - LF line endings.
-- .NET: a test runs each line that a change adds or edits under `src/`, and takes each branch of it; CI stops the change otherwise (`tools/coverage-check.mjs`, D1146). Where no test can, write `// no-test: <reason>` on the line, or on a comment line above the statement or block.
+- .NET: a test runs each line that a change adds or edits under `src/`, and takes each branch of it; CI stops the change otherwise (`tools/coverage-check.mjs`, D1146). Where no test can, write `// no-test: <reason>` on the line or on the line directly above it; for a block, `// no-test-begin: <reason>` and `// no-test-end`.
 - .NET: mutation testing (Stryker) runs by hand (workflow `mutation`), not in the PR flow.
 - A change that adds an error path, or a connection between two parts, has a test that fails when that path or connection is removed.

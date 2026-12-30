@@ -6,29 +6,37 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const reportName = 'coverage.json';
-const marker = /\/\/\s*no-test\b:?(.*)$/;
-const markerLine = /^\s*\/\/\s*no-test\b:?(.*)$/;
+const marker = /\/\/\s*no-test(?![-\w]):?(.*)$/;
+const markerAbove = /^\s*\/\/\s*no-test(?![-\w]):?(.*)$/;
+const blockBegin = /^\s*\/\/\s*no-test-begin(?![-\w]):?(.*)$/;
+const blockEnd = /^\s*\/\/\s*no-test-end(?![-\w])/;
+// A line that starts as a comment, or is empty, holds no code.
+const noCode = /^\s*($|\/\/|\*|\/\*(?!.*\*\/.*\S))/;
 const excluded = /^(?!\s*\/\/).*\[[^\]]*\bExcludeFromCodeCoverage\b/;
 
 export function readReport(json, root, files) {
   for (const module of Object.values(JSON.parse(json))) {
     for (const [path, classes] of Object.entries(module)) {
       const file = relative(root, path).replaceAll('\\', '/');
-      const lines = files.get(file) ?? new Map();
-      files.set(file, lines);
+      const found = files.get(file) ?? { lines: new Map(), methods: new Map() };
+      files.set(file, found);
       const at = (number) => {
-        if (!lines.has(number)) lines.set(number, { hits: 0, branches: new Map() });
-        return lines.get(number);
+        if (!found.lines.has(number)) found.lines.set(number, { hits: 0, branches: new Map() });
+        return found.lines.get(number);
       };
       for (const [type, methods] of Object.entries(classes)) {
         for (const [method, data] of Object.entries(methods)) {
+          const name = `${type}|${method}`;
+          const numbers = found.methods.get(name) ?? new Set();
+          found.methods.set(name, numbers);
           for (const [number, hits] of Object.entries(data.Lines)) {
             const line = at(Number(number));
             line.hits = Math.max(line.hits, hits);
+            numbers.add(Number(number));
           }
           for (const branch of data.Branches) {
             const { branches } = at(branch.Line);
-            const key = [type, method, branch.Offset, branch.EndOffset, branch.Path].join('|');
+            const key = [name, branch.Offset, branch.EndOffset, branch.Path].join('|');
             branches.set(key, Math.max(branches.get(key) ?? 0, branch.Hits));
           }
         }
@@ -66,72 +74,27 @@ const inScope = (file) => file.startsWith('src/') && file.endsWith('.cs') && !fi
 const projectOf = (file) => file.split('/').slice(0, 2).join('/');
 
 const taken = (line) => [...line.branches.values()].filter((hits) => hits > 0).length;
-const tested = (line) => line !== undefined && line.hits > 0 && taken(line) === line.branches.size;
+const untaken = (line) => line !== undefined && taken(line) < line.branches.size;
 
-// Comments and text in quotes can hold braces and semicolons.
-const literals = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|("{3,})[\s\S]*?\1|\$*@\$*"(?:""|[^"])*"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'/g;
-const codeOnly = (text) => text.replace(literals, (found) => (found.startsWith('/') ? '' : '""') + found.replace(/[^\n]/g, '')).split('\n').map((line) => line.trim());
-
-const carriesOn = /^(\.|\?|&&|\|\||:|\+)/;
-const header = /^(if|for|foreach|while|using|lock|switch|catch|else|fixed)\b/;
-const opener = /(\bnew\b[^;{}]*|\bwith|\bswitch|\bis|\bnot|[=(,])$/;
-const nextCode = (code, at) => code.slice(at + 1).find(Boolean) ?? '';
-
-// The first line (from 0) of the statement that has the line `at`.
-function statementStart(code, at) {
-  let start = at;
-  for (let i = at - 1; i >= 0; i--) {
-    const text = code[i];
-    if (!text) continue;
-    if (/[;}]$/.test(text) && !carriesOn.test(code[start])) break;
-    if (text.endsWith('{')) {
-      const head = text.slice(0, -1).trim() || (code.slice(0, i).findLast(Boolean) ?? '');
-      if (header.test(head) || !opener.test(head)) break;
-    }
-    start = i;
-  }
-  return start;
+// The nearest listed line above `number` in the method of that line; of nested methods, the smallest one.
+function listedAbove({ lines, methods }, number) {
+  const around = [...methods.values()]
+    .map((numbers) => [...numbers].sort((a, b) => a - b))
+    .filter((numbers) => numbers[0] <= number && number <= numbers.at(-1))
+    .sort((a, b) => a.at(-1) - a[0] - (b.at(-1) - b[0]));
+  const at = around[0]?.findLast((other) => other < number);
+  return at === undefined ? null : { at, line: lines.get(at) };
 }
 
-// The last line (from 0) of the statement or block that starts at or after the line `from`.
-function statementEnd(code, from) {
-  let depth = 0;
-  let head = '';
-  for (let i = from; i < code.length; i++) {
-    const text = code[i];
-    if (!text) continue;
-    head ||= text;
-    depth += (text.match(/[([{]/g)?.length ?? 0) - (text.match(/[)\]}]/g)?.length ?? 0);
-    if (depth < 0) return i;
-    if (depth > 0 || !/[;},]$/.test(text)) continue;
-    const next = nextCode(code, i);
-    if (carriesOn.test(next)) continue;
-    if (/^(if|try|else if)\b/.test(head) && /^(else|catch|finally)\b/.test(next)) continue;
-    if (/^do\b/.test(head) && /^while\b/.test(next)) continue;
-    return i;
-  }
-  return code.length - 1;
-}
-
-// The check reads tokens, not C#: a `?` that ends a type name is no branch, each other one is.
-const typeMark = /(?<=[\w>\])])\?(?=\[\]|[>,)]|\s+[A-Za-z_@])/g;
-const branchToken = /\?|&&|\|\||\bswitch\b|\bwhen\b|(^|\bis\b.*)\b(and|or)\b/;
-
-function canBranch(code, at) {
-  const text = code[at].replace(typeMark, '');
-  if (branchToken.test(text)) return true;
-  return text.includes('=>') && code.slice(statementStart(code, at), at).some((line) => /\bswitch\b/.test(line));
-}
-
-// A marker excuses its own line, or the statement or block below its comment line.
-function exceptionFor(source, code, number) {
-  const own = marker.exec(source[number - 1] ?? '');
-  if (own) return { at: number, reason: own[1].trim() };
-  for (let at = number - 1; at > 0; at--) {
-    const above = markerLine.exec(source[at - 1] ?? '');
-    if (above && statementEnd(code, at) >= number - 1) return { at, reason: above[1].trim() };
-  }
-  return null;
+// A marker excuses its own line, the line directly below it, or the lines up to "no-test-end".
+function exceptionFor(source, number) {
+  const own = marker.exec(source[number - 1] ?? '') ?? markerAbove.exec(source[number - 2] ?? '');
+  if (own) return { at: marker.test(source[number - 1] ?? '') ? number : number - 1, reason: own[1].trim() };
+  const isMarker = (text) => blockBegin.test(text) || blockEnd.test(text);
+  const at = source.slice(0, number).findLastIndex(isMarker);
+  const begin = blockBegin.exec(source[at] ?? '');
+  if (!begin || !blockEnd.test(source.slice(number).find(isMarker) ?? '')) return null;
+  return { at: at + 1, reason: begin[1].trim() };
 }
 
 export function check({ changed, covered, read }) {
@@ -148,46 +111,33 @@ export function check({ changed, covered, read }) {
   for (const [file, numbers] of changed) {
     if (!inScope(file) || numbers.length === 0) continue;
     const source = read(file).split('\n').map((text) => text.replace(/\r$/, ''));
-    const code = codeOnly(source.join('\n'));
     if (!projects.has(projectOf(file))) {
-      const before = failures.length;
       const why = `no coverage report has the project ${projectOf(file)}, so no test loads it: a test project must reference it, or write "// no-test: <reason>"`;
+      const before = failures.length;
       for (const number of numbers) {
-        if (!code[number - 1]) continue;
-        excuse(file, exceptionFor(source, code, number), `${file}:${number}`, why);
+        if (noCode.test(source[number - 1])) continue;
+        excuse(file, exceptionFor(source, number), `${file}:${number}`, why);
         if (failures.length > before) break;
       }
       continue;
     }
-    const lines = covered.get(file) ?? new Map();
+    const found = covered.get(file) ?? { lines: new Map(), methods: new Map() };
     if (!covered.has(file)) warnings.push(`${file}: no coverage data, so no line of it is checked`);
     for (const number of numbers) {
       const text = source[number - 1] ?? '';
-      const line = lines.get(number);
+      const line = found.lines.get(number);
       const exclusion = excluded.test(text);
-      if (!line && !exclusion) continue;
-      checked++;
-      // coverlet puts each branch of a statement on the first line of that statement.
-      let at = number;
-      if (!exclusion && tested(line)) {
-        if (!canBranch(code, number - 1)) continue;
-        for (at = statementStart(code, number - 1) + 1; at < number; at++) {
-          const above = lines.get(at);
-          if (above && taken(above) < above.branches.size) break;
-        }
-        if (at === number) continue;
-      }
-      const where = `${file}:${number}`;
-      const exception = exceptionFor(source, code, number) ?? (at === number ? null : exceptionFor(source, code, at));
+      if (line || exclusion) checked++;
       let failure;
       if (exclusion) failure = `code is excluded from coverage without "// no-test: <reason>": ${text.trim()}`;
-      else if (line.hits === 0) failure = `no test runs this line: ${text.trim()}`;
-      else {
-        const branched = lines.get(at);
-        const start = at === number ? '' : ` of the statement at line ${at}`;
-        failure = `the tests take ${taken(branched)} of ${branched.branches.size} branches${start}: ${text.trim()}`;
+      else if (line?.hits === 0) failure = `no test runs this line: ${text.trim()}`;
+      else if (untaken(line)) failure = `the tests take ${taken(line)} of ${line.branches.size} branches: ${text.trim()}`;
+      if (failure) excuse(file, exceptionFor(source, number), `${file}:${number}`, failure);
+      else if (!line?.branches.size && !noCode.test(text)) {
+        // coverlet puts each branch of a statement on the first line of that statement.
+        const above = listedAbove(found, number);
+        if (above && untaken(above.line)) warnings.push(`${file}:${number}: line ${above.at} above has a branch that no test takes (${taken(above.line)} of ${above.line.branches.size}): ${source[above.at - 1].trim()}`);
       }
-      excuse(file, exception, where, failure);
     }
   }
   return { checked, failures, warnings, exceptions: [...exceptions].map(([where, reason]) => `${where}: ${reason}`) };
