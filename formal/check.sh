@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks the models in formal/ with TLC. Usage: formal/check.sh [name]
 # <name>.<case>.cfg must pass. <name>.planted-<Rule>[-<what>].cfg must break the invariant or property <Rule>.
+# Each run takes at most 1.5 GB of memory. 1 to 4 runs go at the same time, as the free memory allows. TLA_JOBS=<n> sets the number.
 # A setting that checks a property (liveness) names one property on one line: PROPERTY <Rule>.
 set -euo pipefail
 
@@ -9,7 +10,14 @@ sha=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 url=https://github.com/tlaplus/tlaplus/releases/download/v$version/tla2tools.jar
 image=eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
 
+# The memory of one run in MB: the Java heap, and the limit of the container that adds what Java takes outside the heap.
+heap=1024
+limit=1536
+meminfo=${TLA_MEMINFO:-/proc/meminfo}
+
 die() { echo "formal/check.sh: $*" >&2; exit 1; }
+
+[[ ${TLA_JOBS:-1} =~ ^[1-9][0-9]*$ ]] || die "TLA_JOBS must be a number of 1 or more, not $TLA_JOBS"
 
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cache=${TLA_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/squirrel-tla}
@@ -34,17 +42,15 @@ java_major() { java -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | he
 
 major=
 if command -v java >/dev/null; then major=$(java_major) || major=; fi
+jvm=("-Xmx${heap}m" -XX:+UseParallelGC)
+# $3 is the folder of this run. TLC unpacks its standard modules in java.io.tmpdir, so two runs must not share it.
 if [ "${major:-0}" -ge 17 ]; then
-  # TLC unpacks its standard modules into java.io.tmpdir, so runs that share it read half-written files.
-  tlc() {
-    mkdir -p "$meta/tmp/${1%.cfg}"
-    (cd "$dir" && java -XX:+UseParallelGC -Djava.io.tmpdir="$meta/tmp/${1%.cfg}" -cp "$jar" tlc2.TLC -metadir "$meta/states/${1%.cfg}" -config "$1" "$2")
-  }
+  tlc() { (cd "$dir" && java "${jvm[@]}" "-Djava.io.tmpdir=$3/tmp" -cp "$jar" tlc2.TLC -metadir "$3/states" -config "$1" "$2"); }
 elif command -v docker >/dev/null; then
   tlc() {
-    docker run --rm --network none --user "$(id -u):$(id -g)" -w /formal \
+    docker run --rm --network none --memory "${limit}m" --memory-swap "${limit}m" --user "$(id -u):$(id -g)" -w /formal \
       -v "$dir:/formal:ro" -v "$jar:/tla2tools.jar:ro" "$image" \
-      java -XX:+UseParallelGC -cp /tla2tools.jar tlc2.TLC -metadir /tmp/states -config "$1" "$2"
+      java "${jvm[@]}" -cp /tla2tools.jar tlc2.TLC -metadir /tmp/states -config "$1" "$2"
   }
 else
   die "needs Java 17 or later, or Docker"
@@ -72,13 +78,24 @@ models=("$dir"/*.tla)
 if [ $# -gt 0 ]; then models=("$dir/$1.tla"); fi
 if [ ${#models[@]} -eq 0 ] || [ ! -f "${models[0]}" ]; then die "no model ${1:-in $dir}"; fi
 
-# The settings run side by side, at most 4 at a time for the memory of their JVMs. The report keeps their order.
-slots=$(getconf _NPROCESSORS_ONLN)
-[ "$slots" -le 4 ] || slots=4
+# The settings run side by side. The report keeps their order.
+slots_for_memory() {
+  local free=
+  [ ! -r "$meminfo" ] || free=$(sed -n 's/^MemAvailable: *\([0-9]*\) kB$/\1/p' "$meminfo")
+  local fit=$((${free:-0} / (limit * 1024))) processors
+  processors=$(getconf _NPROCESSORS_ONLN)
+  [ "$fit" -le 4 ] || fit=4
+  [ "$fit" -le "$processors" ] || fit=$processors
+  [ "$fit" -ge 1 ] || fit=1
+  echo "$fit"
+}
+slots=${TLA_JOBS:-$(slots_for_memory)}
 
 run() {
-  local started=$SECONDS status=0
-  tlc "$1" "$2" >"$meta/${1%.cfg}.out" 2>&1 || status=$?
+  local started=$SECONDS status=0 own=$meta/run/${1%.cfg}
+  mkdir -p "$own/tmp"
+  tlc "$1" "$2" "$own" >"$meta/${1%.cfg}.out" 2>&1 || status=$?
+  rm -rf "$own"
   echo "$status $((SECONDS - started))" >"$meta/${1%.cfg}.status"
 }
 
@@ -109,9 +126,17 @@ for model in "${models[@]}"; do
     fi
     passed=false
     if [ "$status" -eq 0 ] && grep -q 'No error has been found' "$out"; then passed=true; fi
+    # Exit 137 is a kill: the limit of the container, or the system when it has no memory left.
+    full=false
+    if ! $passed && { [ "$status" -eq 137 ] || grep -qE 'Java ran out of memory|java\.lang\.OutOfMemoryError|insufficient memory for the Java Runtime' "$out"; }; then
+      full=true
+      broken=
+    fi
 
     fault=
-    if [[ $case_name == planted-* ]]; then
+    if $full; then
+      fault="TLC ran out of memory (exit $status)"
+    elif [[ $case_name == planted-* ]]; then
       rule=${case_name#planted-}
       rule=${rule%%-*}
       if [ "$broken" = "$rule" ]; then
