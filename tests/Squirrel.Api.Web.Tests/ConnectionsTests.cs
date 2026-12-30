@@ -387,6 +387,11 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         Assert.Equal("null", Raw(related[1], "creator"));
         Assert.Equal("null", Raw(related[1], "confirmedFacts"));
         Assert.Equal("null", Raw((await Get(article)).GetProperty("related")[0], "confirmedFacts"));
+
+        var things = JsonSerializer.SerializeToElement(new { things = Array.Empty<object>(), kinds = new[] { "article" } });
+        await Service<IStepStore>().AddAsync(reel, new CaptureStep(PipelineSteps.Things, "Things", "1", StepStatus.Done, null, null, things, null), default);
+
+        Assert.Equal("null", Raw((await Get(reel)).GetProperty("related")[0], "confirmedFacts"));
     }
 
     [Fact]

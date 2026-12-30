@@ -16,6 +16,9 @@ public sealed partial record ThingKind(string Name, string Label, string? Tag, i
     /// <summary>False: the name of a thing of this kind is never a tag.</summary>
     public bool NameTag { get; init; } = true;
 
+    /// <summary>True: the model writes the name anew in each run, so the name alone does not say which earlier thing it is.</summary>
+    public bool FreeName { get; init; }
+
     public const string Tool = "tool";
 
     public const int MaxPerKind = 20;
@@ -101,13 +104,15 @@ public sealed partial record ThingKind(string Name, string Label, string? Tag, i
             throw Fault(file, "the text that says how to recognise the thing is missing");
         }
 
-        var nameTag = header.GetValueOrDefault("nameTag") switch
+        bool Flag(string key, bool absent) => header.GetValueOrDefault(key) switch
         {
-            null or "true" => true,
+            null => absent,
+            "true" => true,
             "false" => false,
-            _ => throw Fault(file, "`nameTag` is not `true` or `false`"),
+            _ => throw Fault(file, $"`{key}` is not `true` or `false`"),
         };
-        return new ThingKind(name, label, tag == "none" ? null : tag, version, max, finder, makesItem, text) { NameTag = nameTag };
+
+        return new ThingKind(name, label, tag == "none" ? null : tag, version, max, finder, makesItem, text) { NameTag = Flag("nameTag", true), FreeName = Flag("freeName", false) };
     }
 
     private static InvalidOperationException Fault(string file, string what) => new($"Kind file Things/{file}: {what}.");

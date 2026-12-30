@@ -415,6 +415,73 @@ public class ThingsStepTests
     private async Task StoreAsync(string step, object result) =>
         await items.AddAsync("a", new CaptureStep(step, step, "1", StepStatus.Done, null, null, JsonSerializer.SerializeToElement(result, SquirrelJson.Options), null), Ct);
 
+    private static ThingKind Article => Kind("article", 2) with { FreeName = true };
+
+    private static PostThing Earlier(string name, string url) => new("article", name, null, null, null, []) { Status = "confirmed", Url = url, Title = name };
+
+    private static StubFinder Refusing() => new(_ => throw new InvalidOperationException("timed out"));
+
+    [Fact]
+    public async Task A_finder_that_fails_on_a_rerun_keeps_the_article_whose_name_is_worded_differently()
+    {
+        var item = await SaveAsync();
+        await StoreAsync(PipelineSteps.Things, new { things = new[] { Earlier("Why setups age", "https://a.dev/one") } });
+        var cli = new QueueClaude(Recognised(Entry("Outdated setups", "article")));
+
+        var outcome = await Step(cli, Refusing(), Article).RunAsync(new PipelineContext(item), Ct);
+
+        var thing = Assert.Single(Things(outcome));
+        Assert.Equal(("Outdated setups", "confirmed", "https://a.dev/one"), (thing.Name, thing.Status, thing.Url));
+    }
+
+    [Fact]
+    public async Task Two_renamed_articles_keep_one_earlier_address_each()
+    {
+        var item = await SaveAsync();
+        await StoreAsync(PipelineSteps.Things, new { things = new[] { Earlier("one", "https://a.dev/one"), Earlier("two", "https://a.dev/two") } });
+        var cli = new QueueClaude(Recognised(Entry("first", "article"), Entry("second", "article")));
+
+        var outcome = await Step(cli, Refusing(), Article).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal(["https://a.dev/one", "https://a.dev/two"], Things(outcome).Select(t => t.Url));
+    }
+
+    [Theory]
+    [InlineData("https://a.dev/one", "https://a.dev/one", "none", new[] { "https://a.dev/one" })]
+    [InlineData("https://a.dev/two", "https://a.dev/two", "none", new[] { "https://a.dev/two" })]
+    [InlineData("https://a.dev/one", "https://a.dev/new", "none", new[] { "https://a.dev/new", "https://a.dev/one" })]
+    public async Task With_a_failed_reader_a_renamed_article_is_not_twice_in_the_result(string old, string found, string other, string[] urls)
+    {
+        var item = await SaveAsync();
+        await items.SaveAsync("a", Artifacts.Comments, "not json", Ct);
+        await StoreAsync(PipelineSteps.Things, new { things = new[] { Earlier("one", old) } });
+        var finder = new StubFinder(things => new FinderResult(things.Select(_ => new FinderAnswer("confirmed", [], found)).ToList(), null));
+        var cli = new QueueClaude(Recognised(Entry("renamed", "article")));
+
+        var outcome = await Step(cli, finder, Article).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal(urls, Things(outcome).Select(t => t.Url));
+        Assert.DoesNotContain(Things(outcome), t => t.Status == other);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_old_articles_result_is_an_earlier_thing_until_a_run_knew_the_kind(bool replaced)
+    {
+        var item = await SaveAsync();
+        await StoreAsync(PipelineSteps.Articles, new { articles = new[] { new { about = "old", status = "confirmed", url = "https://a.dev/old", facts = 3 } } });
+        await StoreAsync(PipelineSteps.Things, replaced ? new { things = Array.Empty<PostThing>(), kinds = new[] { "article" } } : (object)new { things = Array.Empty<PostThing>() });
+        var cli = new QueueClaude(Recognised(Entry("renamed", "article")));
+
+        var outcome = await Step(cli, Refusing(), Article).RunAsync(new PipelineContext(item), Ct);
+
+        var thing = Assert.Single(Things(outcome));
+        Assert.Equal(replaced ? "none" : "confirmed", thing.Status);
+        Assert.Equal(replaced ? 0 : 1, thing.Details.Count);
+        Assert.Equal("article", (string)outcome.Result!["kinds"]![0]!);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

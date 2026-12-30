@@ -24,6 +24,10 @@ public class ThingKindTests
         Assert.Equal((null, 8, GitHubFinder.FinderName, MakesItem.Confirmed), (tool.Tag, tool.Max, tool.Finder, tool.MakesItem));
     }
 
+    [Fact]
+    public void Only_the_article_kind_of_the_program_has_a_free_name() =>
+        Assert.Equal(["article"], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]).Where(k => k.FreeName).Select(k => k.Name));
+
     [Theory]
     [InlineData("name: book\n", "", "`name` is missing")]
     [InlineData("name: book", "name: Book", "lower-case")]

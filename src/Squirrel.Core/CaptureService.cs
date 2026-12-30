@@ -387,12 +387,13 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
 
     /// <summary>
     /// The facts of each confirmed address, from the things of the latest <c>things</c> result and from the <c>articles</c> result of an
-    /// earlier release. Stored data is checked again.
+    /// earlier release that no later run replaced. Stored data is checked again.
     /// </summary>
     private static Dictionary<string, int> ConfirmedFacts(IReadOnlyList<CaptureStep> latest)
     {
         var facts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var thing in StoredThing.Of(latest.FirstOrDefault(s => s.Step == PipelineSteps.Things), null))
+        var things = latest.FirstOrDefault(s => s.Step == PipelineSteps.Things);
+        foreach (var thing in StoredThing.Of(things, null))
         {
             if (thing.Status == ToolStatus.Confirmed && thing.Details.TryGetValue("facts", out var found))
             {
@@ -400,7 +401,8 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             }
         }
 
-        if (latest.FirstOrDefault(s => s.Step == PipelineSteps.Articles) is { Status: StepStatus.Done, Result: { ValueKind: JsonValueKind.Object } root }
+        if (!StoredThing.ReplacesArticles(things)
+            && latest.FirstOrDefault(s => s.Step == PipelineSteps.Articles) is { Status: StepStatus.Done, Result: { ValueKind: JsonValueKind.Object } root }
             && root.TryGetProperty("articles", out var array) && array.ValueKind == JsonValueKind.Array)
         {
             foreach (var article in array.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.Object))
