@@ -113,6 +113,16 @@ function statementEnd(code, from) {
   return code.length - 1;
 }
 
+// The check reads tokens, not C#: a `?` that ends a type name is no branch, each other one is.
+const typeMark = /(?<=[\w>\])])\?(?=\[\]|[>,)]|\s+[A-Za-z_@])/g;
+const branchToken = /\?|&&|\|\||\bswitch\b|\bwhen\b|(^|\bis\b.*)\b(and|or)\b/;
+
+function canBranch(code, at) {
+  const text = code[at].replace(typeMark, '');
+  if (branchToken.test(text)) return true;
+  return text.includes('=>') && code.slice(statementStart(code, at), at).some((line) => /\bswitch\b/.test(line));
+}
+
 // A marker excuses its own line, or the statement or block below its comment line.
 function exceptionFor(source, code, number) {
   const own = marker.exec(source[number - 1] ?? '');
@@ -130,16 +140,27 @@ export function check({ changed, covered, read }) {
   const exceptions = new Map();
   const projects = new Set([...covered.keys()].map(projectOf));
   let checked = 0;
+  const excuse = (file, exception, where, failure) => {
+    if (exception?.reason) exceptions.set(`${file}:${exception.at}`, exception.reason);
+    else if (exception) failures.push(`${where}: the exception at line ${exception.at} has no reason: write "// no-test: <reason>"`);
+    else failures.push(`${where}: ${failure}`);
+  };
   for (const [file, numbers] of changed) {
     if (!inScope(file) || numbers.length === 0) continue;
+    const source = read(file).split('\n').map((text) => text.replace(/\r$/, ''));
+    const code = codeOnly(source.join('\n'));
     if (!projects.has(projectOf(file))) {
-      failures.push(`${file}:${numbers[0]}: no coverage report has the project ${projectOf(file)}, so no test loads it`);
+      const before = failures.length;
+      const why = `no coverage report has the project ${projectOf(file)}, so no test loads it: a test project must reference it, or write "// no-test: <reason>"`;
+      for (const number of numbers) {
+        if (!code[number - 1]) continue;
+        excuse(file, exceptionFor(source, code, number), `${file}:${number}`, why);
+        if (failures.length > before) break;
+      }
       continue;
     }
     const lines = covered.get(file) ?? new Map();
     if (!covered.has(file)) warnings.push(`${file}: no coverage data, so no line of it is checked`);
-    const source = read(file).split('\n').map((text) => text.replace(/\r$/, ''));
-    const code = codeOnly(source.join('\n'));
     for (const number of numbers) {
       const text = source[number - 1] ?? '';
       const line = lines.get(number);
@@ -149,6 +170,7 @@ export function check({ changed, covered, read }) {
       // coverlet puts each branch of a statement on the first line of that statement.
       let at = number;
       if (!exclusion && tested(line)) {
+        if (!canBranch(code, number - 1)) continue;
         for (at = statementStart(code, number - 1) + 1; at < number; at++) {
           const above = lines.get(at);
           if (above && taken(above) < above.branches.size) break;
@@ -157,15 +179,15 @@ export function check({ changed, covered, read }) {
       }
       const where = `${file}:${number}`;
       const exception = exceptionFor(source, code, number) ?? (at === number ? null : exceptionFor(source, code, at));
-      if (exception?.reason) exceptions.set(`${file}:${exception.at}`, exception.reason);
-      else if (exception) failures.push(`${where}: the exception at line ${exception.at} has no reason: write "// no-test: <reason>"`);
-      else if (exclusion) failures.push(`${where}: code is excluded from coverage without "// no-test: <reason>": ${text.trim()}`);
-      else if (line.hits === 0) failures.push(`${where}: no test runs this line: ${text.trim()}`);
+      let failure;
+      if (exclusion) failure = `code is excluded from coverage without "// no-test: <reason>": ${text.trim()}`;
+      else if (line.hits === 0) failure = `no test runs this line: ${text.trim()}`;
       else {
         const branched = lines.get(at);
         const start = at === number ? '' : ` of the statement at line ${at}`;
-        failures.push(`${where}: the tests take ${taken(branched)} of ${branched.branches.size} branches${start}: ${text.trim()}`);
+        failure = `the tests take ${taken(branched)} of ${branched.branches.size} branches${start}: ${text.trim()}`;
       }
+      excuse(file, exception, where, failure);
     }
   }
   return { checked, failures, warnings, exceptions: [...exceptions].map(([where, reason]) => `${where}: ${reason}`) };
