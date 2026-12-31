@@ -238,6 +238,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
         Assert.StartsWith("Thin caption: 0 characters", outcome.Error);
         Assert.False(Result(outcome).GetProperty("screen").GetBoolean());
         Assert.Null(context.Text);
+        Assert.Null(context.Get(Artifacts.Screen));
     }
 
     [Fact]
@@ -260,16 +261,25 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
     public async Task A_login_failure_blocks_the_step_and_marks_nothing() =>
         await CheckBlockedAsync(StepStatus.BlockedAuth, """{"type":"result","is_error":true,"api_error_status":401,"result":"no"}""");
 
-    private async Task CheckBlockedAsync(string status, string answer)
+    [FfmpegFact]
+    public async Task A_usage_limit_blocks_a_post_that_has_text() =>
+        await CheckBlockedAsync(StepStatus.BlockedQuota, """{"type":"result","is_error":true,"result":"You've hit your limit"}""", Captioned);
+
+    [FfmpegFact]
+    public async Task A_login_failure_blocks_a_post_that_has_text() =>
+        await CheckBlockedAsync(StepStatus.BlockedAuth, """{"type":"result","is_error":true,"api_error_status":401,"result":"no"}""", Captioned);
+
+    private async Task CheckBlockedAsync(string status, string answer, string page = NoCaption)
     {
         using var host = Worker(new Download(Photo), new Claude(() => new ClaudeCliResult(1, answer, "")));
-        var context = Context(PostUrl, NoCaption);
+        var context = Context(PostUrl, page);
 
         var outcome = await ExtractAsync(host, context);
 
         Assert.Equal(status, outcome.Status);
         Assert.Null(outcome.Result);
-        Assert.Null(context.Text);
+        Assert.Equal(page == Captioned, context.Text is not null);
+        Assert.Null(context.Get(Artifacts.Screen));
         Assert.Empty(temp.GetFileSystemInfos());
     }
 
@@ -279,7 +289,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
         var media = new MediaOptions { TempRoot = temp.FullName };
         var reader = new ScreenReader(new Claude(Titles), new PictureFrames("ffmpeg"), new ScreenBudget(TimeProvider.System, 0), new ClaudeOptions());
         var caption = new InstagramCaptionExtract(new ExtractOptions());
-        var handler = new InstagramScreenText(caption, caption, reader, new PostMediaFolder(new Download(_ => null), media), new InMemoryCaptureStore());
+        var handler = new ScreenText(caption, caption, reader, new PostMediaFolder(new Download(_ => null), media), new InMemoryCaptureStore());
 
         var outcome = await handler.RunAsync(Context(PostUrl, NoCaption), Ct);
 
@@ -309,6 +319,169 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(StepStatus.NeedsExtractor, outcome.Status);
         Assert.False(Result(outcome).TryGetProperty("screen", out _));
         Assert.Equal((0, 0), (download.Calls, claude.Pictures));
+    }
+
+    private const string Captioned = """<html><head><meta property="og:title" content="ann on Instagram: &quot;Ten books that I loved this year and that I would read again on any holiday.&quot;"></head></html>""";
+
+    private async Task<(IHost Host, PipelineContext Context, StepOutcome Extract)> ReadCaptionedAsync(IClaudeCli claude, IPostMediaDownload download, bool screen = true)
+    {
+        var host = Worker(download, claude, screen: screen);
+        var context = Context(PostUrl, Captioned);
+        return (host, context, await ExtractAsync(host, context));
+    }
+
+    private static async Task<string> SummariseAsync(IHost host, PipelineContext context, Claude claude)
+    {
+        var content = host.Services.GetRequiredService<IContentStore>();
+        foreach (var name in new[] { Artifacts.Text, Artifacts.Screen })
+        {
+            if (context.Get(name) is { } value)
+            {
+                await content.SaveAsync(context.Item.Id, name, value, Ct);
+            }
+        }
+
+        await host.Services.GetServices<IHandler>().Single(h => h.Step == PipelineSteps.Summarise).RunAsync(context, Ct);
+        return claude.Texts[^1];
+    }
+
+    [FfmpegFact]
+    public async Task Names_on_the_screen_of_a_post_with_a_caption_reach_the_summary_without_a_second_picture_call()
+    {
+        var claude = new Claude(Titles);
+        var download = new Download(Photo);
+        var (host, context, extract) = await ReadCaptionedAsync(claude, download);
+        using var _ = host;
+
+        Assert.Equal(StepStatus.Done, extract.Status);
+        Assert.Equal("Instagram post by ann\n\nTen books that I loved this year and that I would read again on any holiday.", context.Text);
+        Assert.Equal("ann: Ten books that I loved this year and that I would read again on any holiday.", context.Title);
+        Assert.True(Result(extract).GetProperty("screen").GetBoolean());
+
+        var page = (await SummariseAsync(host, context, claude)).Split("<<<PAGE-")[1];
+        Assert.Contains("On the screen:\n3 tools\nAlpha", page);
+
+        var (_, things) = await GoOnAsync(host, context, claude);
+        Assert.Equal(["Alpha", "Bravo", "Charlie"], Names(things));
+        Assert.Equal((1, 1), (claude.Pictures, download.Calls));
+        Assert.Empty(temp.GetFileSystemInfos());
+    }
+
+    [FfmpegFact]
+    public async Task A_post_with_nothing_on_the_screen_keeps_its_caption_and_is_not_read_again()
+    {
+        var claude = new Claude(() => PictureClaude.Answer(""));
+        var download = new Download(Photo);
+        var (host, context, extract) = await ReadCaptionedAsync(claude, download);
+        using var _ = host;
+
+        Assert.False(Result(extract).GetProperty("screen").GetBoolean());
+        Assert.DoesNotContain("On the screen", await SummariseAsync(host, context, claude));
+
+        await GoOnAsync(host, context, claude);
+        Assert.Equal((1, 1), (claude.Pictures, download.Calls));
+    }
+
+    [Fact]
+    public async Task A_post_with_a_caption_goes_on_without_the_screen_when_the_download_fails()
+    {
+        var claude = new Claude(Titles);
+        var (host, context, extract) = await ReadCaptionedAsync(claude, new Download(_ => throw new InvalidOperationException("gone")));
+        using var _ = host;
+
+        Assert.Equal(StepStatus.Done, extract.Status);
+        Assert.Equal("gone", Result(extract).GetProperty("screenError").GetString());
+        Assert.Null(context.Get(Artifacts.Screen));
+        Assert.Empty(temp.GetFileSystemInfos());
+    }
+
+    [Fact]
+    public async Task A_post_with_a_caption_and_the_reader_off_is_not_read()
+    {
+        var claude = new Claude(Titles);
+        var download = new Download(Photo);
+        var (host, context, extract) = await ReadCaptionedAsync(claude, download, screen: false);
+        using var _ = host;
+
+        Assert.Equal(StepStatus.Done, extract.Status);
+        Assert.False(Result(extract).TryGetProperty("screen", out var _));
+        Assert.Equal((0, 0), (claude.Pictures, download.Calls));
+    }
+
+    private ScreenText Wrapped(IHandler inner, Func<PostMedia?> files, int perDay = ScreenBudget.PostsPerDay, IContentStore? content = null)
+    {
+        var reader = new ScreenReader(new Claude(Titles), new PictureFrames("ffmpeg"), new ScreenBudget(TimeProvider.System, perDay), new ClaudeOptions());
+        return new ScreenText(inner, new InstagramCaptionExtract(new ExtractOptions()), reader,
+            new PostMediaFolder(new Download(_ => files()), new MediaOptions { TempRoot = temp.FullName }), content ?? new InMemoryCaptureStore());
+    }
+
+    [Fact]
+    public async Task The_day_limit_of_the_reader_does_not_stop_a_post_that_has_text()
+    {
+        var caption = new InstagramCaptionExtract(new ExtractOptions());
+
+        var outcome = await Wrapped(caption, () => null, perDay: 0).RunAsync(Context(PostUrl, Captioned), Ct);
+
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.Contains("limit", Result(outcome).GetProperty("screenError").GetString());
+    }
+
+    [Theory]
+    [InlineData(StepStatus.Done, true)]
+    [InlineData(StepStatus.NeedsExtractor, false)]
+    public async Task A_youtube_video_is_read_only_when_it_has_text(string status, bool read)
+    {
+        var inner = new FakeHandler(PipelineSteps.Extract, "YouTubeTranscript", context =>
+        {
+            context.Text = "A transcript.";
+            return status == StepStatus.Done ? StepOutcome.Done([]) : StepOutcome.Stop(status, "no captions", []);
+        });
+        var context = Context("https://www.youtube.com/shorts/Abcde123456", NoCaption);
+
+        var outcome = await Wrapped(inner, () => new PostMedia(null, [])).RunAsync(context, Ct);
+
+        Assert.Equal(status, outcome.Status);
+        Assert.Equal("A transcript.", context.Text);
+        Assert.Equal(read, outcome.Result!.ContainsKey(ScreenText.Tried));
+        Assert.Equal(read, context.Get(Artifacts.Screen) is not null);
+    }
+
+    [FfmpegFact]
+    public Task A_usage_limit_blocks_a_youtube_video_that_has_text() =>
+        CheckBlockedVideoAsync(StepStatus.BlockedQuota, """{"type":"result","is_error":true,"result":"You've hit your limit"}""");
+
+    [FfmpegFact]
+    public Task A_login_failure_blocks_a_youtube_video_that_has_text() =>
+        CheckBlockedVideoAsync(StepStatus.BlockedAuth, """{"type":"result","is_error":true,"api_error_status":401,"result":"no"}""");
+
+    private async Task CheckBlockedVideoAsync(string status, string answer)
+    {
+        var inner = new FakeHandler(PipelineSteps.Extract, "YouTubeTranscript", context =>
+        {
+            context.Text = "A transcript.";
+            return StepOutcome.Done([]);
+        });
+        using var host = Worker(new Download(_ => null), new Claude(() => new ClaudeCliResult(1, answer, "")));
+        var context = Context("https://www.youtube.com/shorts/Abcde123456", NoCaption);
+        var files = temp.CreateSubdirectory("files").FullName;
+
+        var outcome = await new ScreenText(inner, new InstagramCaptionExtract(new ExtractOptions()), host.Services.GetRequiredService<ScreenReader>(),
+            new PostMediaFolder(new Download(_ => Photo(files)), new MediaOptions { TempRoot = temp.FullName }), new InMemoryCaptureStore()).RunAsync(context, Ct);
+
+        Assert.Equal(status, outcome.Status);
+        Assert.Null(context.Get(Artifacts.Screen));
+    }
+
+    [Theory]
+    [InlineData(true, typeof(ScreenText))]
+    [InlineData(false, typeof(YouTubeTranscript))]
+    public void The_worker_reads_the_screen_of_a_youtube_video_while_the_reader_is_on(bool screen, Type handler)
+    {
+        using var host = Worker(new Download(_ => null), new Claude(Titles), screen: screen);
+
+        var extract = host.Services.GetServices<IHandler>().Single(h => h.Name == "YouTubeTranscript");
+
+        Assert.IsType(handler, extract);
     }
 
     [RealClaudeFact]

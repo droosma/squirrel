@@ -434,7 +434,7 @@ public sealed class BackfillJob(ICaptureStore captures, IStepStore steps, IKnowl
 
     private static bool TriedScreen(CaptureStep latest) =>
         latest.Status == StepStatus.NeedsExtractor && latest.Result is { ValueKind: JsonValueKind.Object } result
-        && result.TryGetProperty(InstagramScreenText.Tried, out _);
+        && result.TryGetProperty(ScreenText.Tried, out _);
 
     private async Task<bool> CanResumeAsync(CaptureItem item, string step, CancellationToken cancellationToken)
     {

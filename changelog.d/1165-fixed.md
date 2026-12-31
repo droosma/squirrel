@@ -1,0 +1,1 @@
+- The summary of a reel or video now knows what its pictures show, such as the titles of the books, and the summary of a book without a catalogue entry names the post as its source and not Goodreads. To give an older post the new summary, reprocess it (#1165).

@@ -43,7 +43,7 @@ public sealed record ClaudeCliResult(int ExitCode, string Stdout, string Stderr)
 /// summary covers the whole text (at most MaxParts parts; design 2.2).
 /// An auth failure gives blocked-auth (D20), a usage limit gives blocked-quota (BUG-3); any other CLI failure throws, so the worker retries.
 /// </summary>
-public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, OwnerPolicy owners, ClaudeOptions options) : IHandler
+public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, OwnerPolicy owners, ClaudeOptions options, IContentStore content) : IHandler
 {
     public const int MaxSummaryLength = 2000;
 
@@ -71,6 +71,8 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Owne
     {
         var text = context.Text ?? throw new InvalidOperationException("The summary step needs extracted text.");
         var tags = await OwnerTagsAsync(context.Item, cancellationToken);
+        var screen = await ScreenOfAsync(context.Item, text, cancellationToken);
+        var source = await SourceOfAsync(context.Item, cancellationToken);
 
         var input = text;
         if (text.Length > options.MaxInputChars)
@@ -78,7 +80,7 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Owne
             var partSummaries = new List<string>();
             foreach (var part in Split(text, options.MaxInputChars).Take(MaxParts))
             {
-                var (partParsed, stop) = await CallAsync(context, part, [], cancellationToken);
+                var (partParsed, stop) = await CallAsync(context, part, [], source, "", cancellationToken);
                 if (stop is not null)
                 {
                     return stop;
@@ -91,7 +93,7 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Owne
                 + string.Join("\n\n", partSummaries.Select((p, i) => $"Part {i + 1}: {p}"));
         }
 
-        var (parsed, failure) = await CallAsync(context, input, tags, cancellationToken);
+        var (parsed, failure) = await CallAsync(context, input, tags, source, screen, cancellationToken);
         if (failure is not null)
         {
             return failure;
@@ -132,11 +134,35 @@ public sealed class ClaudeCodeHeadless(IClaudeCli cli, ICaptureStore store, Owne
         return (await store.ListTagsAsync(scope, cancellationToken)).Select(t => t.Tag).Take(options.MaxTagsInPrompt).ToList();
     }
 
+    private async Task<string> ScreenOfAsync(CaptureItem item, string text, CancellationToken cancellationToken)
+    {
+        if (text.Contains(StoredText.OnScreen, StringComparison.Ordinal)
+            || await ScreenBlocks.ReadAsync(content, item.Id, cancellationToken) is not { } stored
+            || ScreenBlocks.TextOf(stored.Blocks) is not { Length: > 0 } screen)
+        {
+            return "";
+        }
+
+        return StoredText.OnScreen + screen;
+    }
+
+    private async Task<string?> SourceOfAsync(CaptureItem item, CancellationToken cancellationToken)
+    {
+        if (item.Client != CaptureClients.Found || await content.ReadAsync(item.Id, Artifacts.Thing, cancellationToken) is not { } json
+            || JsonSerializer.Deserialize<ThingContent>(json, SquirrelJson.Options) is not { } thing)
+        {
+            return null;
+        }
+
+        return thing.Made ? $"the post that presents this {thing.Kind}" : $"the catalogue entry of this {thing.Kind}";
+    }
+
     /// <summary>One CLI call. A stop outcome for an auth failure or usage limit; any other failure throws, so the worker retries.</summary>
-    private async Task<(ClaudeOutput? Parsed, StepOutcome? Stop)> CallAsync(PipelineContext context, string text, IReadOnlyList<string> tags, CancellationToken cancellationToken)
+    private async Task<(ClaudeOutput? Parsed, StepOutcome? Stop)> CallAsync(PipelineContext context, string text, IReadOnlyList<string> tags, string? source, string screen,
+        CancellationToken cancellationToken)
     {
         var output = await cli.RunAsync(
-            SummaryPrompt.Arguments(options.Model, tags), SummaryPrompt.Input(context.Item.Url, context.Title, text, options.MaxInputChars, note: context.Item.Note), options.Timeout, cancellationToken);
+            SummaryPrompt.Arguments(options.Model, tags), SummaryPrompt.Input(context.Item.Url, context.Title, text, options.MaxInputChars, note: context.Item.Note, source: source, screen: screen), options.Timeout, cancellationToken);
         var parsed = ClaudeOutput.Parse(output);
         return parsed.Kind switch
         {
@@ -217,13 +243,15 @@ public static class SummaryPrompt
     /// <summary>Model output as plain text: control characters except line breaks removed.</summary>
     public static string WithoutControlCharacters(string value) => new(value.Where(c => !char.IsControl(c) || c == '\n').ToArray());
 
-    /// <summary>The standard input: URL, then title and text between per-run random markers, text cut to <paramref name="maxChars"/>. A non-blank note follows in its own NOTE block with the same nonce (D79); no note gives no block. The page cannot guess the nonce, so it cannot close the block.</summary>
-    public static string Input(string url, string? title, string text, int maxChars, string? nonce = null, string? note = null)
+    /// <summary>The standard input: URL (or, with <paramref name="source"/>, a Source line in its place), then title, text and <paramref name="screen"/> between per-run random markers, text cut to <paramref name="maxChars"/>. A non-blank note follows in its own NOTE block with the same nonce (D79); no note gives no block. The page cannot guess the nonce, so it cannot close the block.</summary>
+    public static string Input(string url, string? title, string text, int maxChars, string? nonce = null, string? note = null,
+        string? source = null, string screen = "")
     {
         nonce ??= NewNonce();
         var body = text.Length > maxChars ? text[..maxChars] + "\n[text cut]" : text;
         var noteBlock = string.IsNullOrWhiteSpace(note) ? "" : $"<<<NOTE-{nonce} START>>>\n{note}\n<<<NOTE-{nonce} END>>>\n";
-        return $"URL: {url}\n<<<PAGE-{nonce} START>>>\nTitle: {title}\n{body}\n<<<PAGE-{nonce} END>>>\n{noteBlock}";
+        var origin = source is null ? $"URL: {url}" : $"Source: {source}";
+        return $"{origin}\n<<<PAGE-{nonce} START>>>\nTitle: {title}\n{body}{screen}\n<<<PAGE-{nonce} END>>>\n{noteBlock}";
     }
 
     /// <summary>The title as one line of plain text: control characters, emoji and other symbols removed, trimmed, at most 80 characters, cut at the end of a word, no lone surrogate. Empty means no title.</summary>

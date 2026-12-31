@@ -70,14 +70,16 @@ public static class WorkerSetup
         services.AddSingleton(config.GetSection("YouTube").Get<YouTubeOptions>() ?? new YouTubeOptions());
         services.AddSingleton<IYtDlpRunner>(new YtDlpRunner(media.YtDlpPath));
         services.AddSingleton(new PublicAddressProxy(SafeConnect.For(fetch)));
+        ScreenText WithScreen(IServiceProvider sp, IHandler inner, ScreenReader screen) => new(inner, sp.GetRequiredService<InstagramCaptionExtract>(),
+            screen, sp.GetRequiredService<PostMediaFolder>(), sp.GetRequiredService<IContentStore>());
+
         // Handlers are first-match: the reel comments handler goes in front of the reel extract handlers it wraps (the transcript when Media is on, else the caption).
         services.AddSingleton<IHandler>(sp =>
         {
             var inner = (IHandler?)sp.GetService<InstagramReelTranscript>() ?? sp.GetRequiredService<InstagramCaptionExtract>();
             if (sp.GetService<ScreenReader>() is { } screen)
             {
-                inner = new InstagramScreenText(inner, sp.GetRequiredService<InstagramCaptionExtract>(), screen,
-                    sp.GetRequiredService<PostMediaFolder>(), sp.GetRequiredService<IContentStore>());
+                inner = WithScreen(sp, inner, screen);
             }
 
             return new InstagramComments(inner, sp.GetRequiredService<IYtDlpRunner>(), sp.GetRequiredService<PublicAddressProxy>());
@@ -88,7 +90,10 @@ public static class WorkerSetup
             services.AddSingleton<IAudioConverter>(new FfmpegConverter(media.FfmpegPath));
             services.AddSingleton(CreateTranscriber(media));
             YouTubeTranscript.CleanStale(media.TempRoot);
-            services.AddSingleton<IHandler, YouTubeTranscript>();
+            services.AddSingleton<YouTubeTranscript>();
+            services.AddSingleton<IHandler>(sp => sp.GetService<ScreenReader>() is { } screen
+                ? WithScreen(sp, sp.GetRequiredService<YouTubeTranscript>(), screen)
+                : sp.GetRequiredService<YouTubeTranscript>());
             services.AddSingleton(sp => new PodcastHttp(new HttpClient(GenericHttpFetch.CreateHttpHandler(fetch)) { Timeout = Timeout.InfiniteTimeSpan }, fetch));
             services.AddSingleton<IHandler>(sp => new PodcastFeed(sp.GetRequiredService<PodcastHttp>(), media, fetch, sp.GetRequiredService<TimeProvider>()));
             services.AddSingleton<IHandler, PodcastTranscript>();

@@ -417,7 +417,7 @@ With a knowledge owner set (`Knowledge:Owner`, self-hosted target only), the wor
 
 **Books.** Squirrel checks the title and author of each book at [Open Library](https://openlibrary.org). With the environment variable `GoogleBooks__ApiKey`, it asks Google Books for a book that Open Library does not have. The address of a book is a Goodreads address; the finder makes no request to Goodreads.
 
-**What the video shows.** With media on, Claude also reads what a video of at most 3 minutes, or the photos of a post, show on the screen, such as a list of titles. The server takes at most 36 frames of the video and at most 10 photos, sends them to Claude, and deletes the video, the photos and the frames. It keeps the text that Claude read. `Media:Screen=false` turns this off ([Media](#media-videos-podcasts-reels)).
+**What the video shows.** With media on, Claude also reads what a video of at most 3 minutes, or the photos of a post, show on the screen, such as a list of titles. The server takes at most 36 frames of the video and at most 10 photos, sends them to Claude, and deletes the video, the photos and the frames. It keeps the text that Claude read, and the summary of the post uses it. `Media:Screen=false` turns this off ([Media](#media-videos-podcasts-reels)).
 
 To add a kind of thing, such as movies, see [docs/extraction.md](docs/extraction.md#add-a-kind).
 

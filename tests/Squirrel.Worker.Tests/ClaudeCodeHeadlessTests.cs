@@ -216,10 +216,10 @@ public class SummaryPromptTests
     }
 
     [Fact]
-    public void The_version_is_7_and_the_note_prompt_is_in_the_config_hash_text()
+    public void The_version_is_8_and_the_note_prompt_is_in_the_config_hash_text()
     {
-        var handler = new ClaudeCodeHeadless(null!, null!, null!, new ClaudeOptions());
-        Assert.Equal("7", handler.Version);
+        var handler = new ClaudeCodeHeadless(null!, null!, null!, new ClaudeOptions(), null!);
+        Assert.Equal("8", handler.Version);
         Assert.Contains("broad subject first", handler.Configuration);
         Assert.Contains("NOTE-nonce", handler.Configuration);
     }
@@ -307,12 +307,77 @@ public class ClaudeCodeHeadlessTests
         var cli = new FakeClaudeCli(() => FakeClaudeCli.Success("Summary."));
         var item = Items.New("x") with { Owner = owner switch { "a" => OwnerA, "b" => OwnerB, _ => null } };
 
-        await new ClaudeCodeHeadless(cli, store, Owners, new ClaudeOptions()).RunAsync(new PipelineContext(item) { Text = "Page text", Title = "T" }, CancellationToken.None);
+        await new ClaudeCodeHeadless(cli, store, Owners, new ClaudeOptions(), store).RunAsync(new PipelineContext(item) { Text = "Page text", Title = "T" }, CancellationToken.None);
 
         Assert.Contains($"Existing tags: {offered}", After(Assert.Single(cli.Calls).Arguments, "-p"));
     }
 
     private static string After(IReadOnlyList<string> arguments, string flag) => arguments[arguments.ToList().IndexOf(flag) + 1];
+
+    private async Task<List<string>> InputsOf(CaptureItem item, string text, int maxInputChars = 60_000)
+    {
+        var cli = new FakeClaudeCli(() => FakeClaudeCli.Success("Summary."));
+        await new ClaudeCodeHeadless(cli, store, Owners, new ClaudeOptions { MaxInputChars = maxInputChars }, store)
+            .RunAsync(new PipelineContext(item) { Text = text, Title = "T" }, CancellationToken.None);
+        return cli.Calls.Select(c => c.Stdin).ToList();
+    }
+
+    private async Task<CaptureItem> WithArtifactAsync(string name, object value, string client = "pwa/1")
+    {
+        var item = Items.New("s", url: "https://www.goodreads.com/search?q=dune") with { Client = client };
+        await store.CreateIfAbsentAsync(item, CancellationToken.None);
+        await store.SaveAsync(item.Id, name, System.Text.Json.JsonSerializer.Serialize(value, SquirrelJson.Options), CancellationToken.None);
+        return item;
+    }
+
+    [Theory]
+    [InlineData(true, "Source: the post that presents this book\n")]
+    [InlineData(false, "Source: the catalogue entry of this book\n")]
+    public async Task A_thing_with_its_own_text_names_its_source_and_not_its_address(bool made, string line)
+    {
+        var item = await WithArtifactAsync(Artifacts.Thing, new ThingContent("book", "Dune", made), CaptureClients.Found);
+
+        var input = Assert.Single(await InputsOf(item, "Dune\nby Frank Herbert"));
+
+        Assert.StartsWith(line, input);
+        Assert.DoesNotContain("goodreads", input);
+    }
+
+    [Theory]
+    [InlineData(CaptureClients.Found)]
+    [InlineData("pwa/1")]
+    public async Task A_page_without_a_text_of_its_own_gives_its_address(string client)
+    {
+        var item = Items.New("s", url: "https://www.goodreads.com/search?q=dune") with { Client = client };
+
+        Assert.StartsWith($"URL: {item.Url}\n", Assert.Single(await InputsOf(item, "Text")));
+    }
+
+    [Theory]
+    [InlineData("A caption.", "Dune | Frank Herbert", true)]
+    [InlineData("A caption.", "", false)]
+    [InlineData("Instagram reel\n\n\n\nOn the screen:\nDune | Frank Herbert", "Dune | Frank Herbert", false)]
+    public async Task The_stored_screen_text_is_in_the_page_block_once(string text, string block, bool added)
+    {
+        var item = await WithArtifactAsync(Artifacts.Screen, new ScreenBlocks(1, [new PostBlock(PostSources.Screen, block)]));
+
+        var input = Assert.Single(await InputsOf(item, text));
+
+        Assert.Equal(added, input.Contains($"{text}\n\nOn the screen:\nDune | Frank Herbert\n<<<PAGE-", StringComparison.Ordinal));
+        Assert.Equal(text.Contains("Dune", StringComparison.Ordinal) || added ? 2 : 1, input.Split("Dune").Length);
+    }
+
+    [Fact]
+    public async Task A_long_text_gets_the_screen_text_in_the_last_call_only_and_no_call_more()
+    {
+        var item = await WithArtifactAsync(Artifacts.Screen, new ScreenBlocks(1, [new PostBlock(PostSources.Screen, "Dune")]));
+
+        var inputs = await InputsOf(item, new string('x', 250), maxInputChars: 100);
+
+        Assert.Equal(4, inputs.Count);
+        Assert.All(inputs.Take(3), i => Assert.DoesNotContain("Dune", i));
+        Assert.Contains("Dune", inputs[3]);
+    }
 
     private async Task<(StepOutcome Outcome, PipelineContext Context, FakeClaudeCli Cli)> Run(Func<ClaudeCliResult> result, ClaudeOptions? options = null)
     {
@@ -320,7 +385,7 @@ public class ClaudeCodeHeadlessTests
         await store.CreateIfAbsentAsync(Items.New("t2", tags: ["rust"]), CancellationToken.None);
         var cli = new FakeClaudeCli(result);
         var context = new PipelineContext(Items.New("a", url: "https://example.com/rust")) { Text = "Page text", Title = "Rust" };
-        var outcome = await new ClaudeCodeHeadless(cli, store, Owners, options ?? new ClaudeOptions { Model = "sonnet" }).RunAsync(context, CancellationToken.None);
+        var outcome = await new ClaudeCodeHeadless(cli, store, Owners, options ?? new ClaudeOptions { Model = "sonnet" }, store).RunAsync(context, CancellationToken.None);
         return (outcome, context, cli);
     }
 
@@ -332,7 +397,7 @@ public class ClaudeCodeHeadlessTests
         var context = new PipelineContext(Items.New("a", url: "https://example.com/talk")) { Text = text, Title = "Talk" };
         var cli = new FakeClaudeCli(() => FakeClaudeCli.Success(++calls < 4 ? $"part summary {calls}" : "Final summary."));
 
-        var outcome = await new ClaudeCodeHeadless(cli, store, Owners, new ClaudeOptions { MaxInputChars = 200 }).RunAsync(context, CancellationToken.None);
+        var outcome = await new ClaudeCodeHeadless(cli, store, Owners, new ClaudeOptions { MaxInputChars = 200 }, store).RunAsync(context, CancellationToken.None);
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.Equal("Final summary.", context.Summary);
@@ -352,7 +417,7 @@ public class ClaudeCodeHeadlessTests
         var quota = new ClaudeCliResult(1, """{"is_error":true,"api_error_status":429,"result":"usage limit reached"}""", "");
         var context = new PipelineContext(Items.New("a")) { Text = new string('x', 300), Title = "T" };
 
-        var outcome = await new ClaudeCodeHeadless(new FakeClaudeCli(() => quota), store, Owners, new ClaudeOptions { MaxInputChars = 100 }).RunAsync(context, CancellationToken.None);
+        var outcome = await new ClaudeCodeHeadless(new FakeClaudeCli(() => quota), store, Owners, new ClaudeOptions { MaxInputChars = 100 }, store).RunAsync(context, CancellationToken.None);
 
         Assert.Equal(StepStatus.BlockedQuota, outcome.Status);
     }
