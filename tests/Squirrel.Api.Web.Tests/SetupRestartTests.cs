@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using AspNet.Security.OAuth.GitHub;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Squirrel.Adapters;
 using Squirrel.Adapters.Postgres;
 using Squirrel.Core;
@@ -41,7 +43,9 @@ public sealed class SetupRestartTests : IAsyncLifetime
         await server.DisposeAsync();
     }
 
-    private (IServiceProvider Services, HttpClient Client) Start(params (string Key, string? Value)[] extra)
+    private (IServiceProvider Services, HttpClient Client) Start(params (string Key, string? Value)[] extra) => Start(null, extra);
+
+    private (IServiceProvider Services, HttpClient Client) Start(Action<IServiceCollection>? configure, params (string Key, string? Value)[] extra)
     {
         var factory = new WebHostFactory("Development", false,
         [
@@ -57,6 +61,7 @@ public sealed class SetupRestartTests : IAsyncLifetime
             services.AddSingleton<IStartupFilter, SetupTests.PeerFilter>();
             services.PostConfigure<GitHubAuthenticationOptions>("github",
                 options => options.Backchannel = new HttpClient(new FakeGitHub()));
+            configure?.Invoke(services);
         }));
         var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("http://127.0.0.1"), HandleCookies = false });
         disposables.AddRange([factory, host, client]);
@@ -144,12 +149,79 @@ public sealed class SetupRestartTests : IAsyncLifetime
         await Task.Delay(SettingsWatcher.Interval * 2);
         Assert.False(stopping.Task.IsCompleted);
 
-        Assert.Equal(HttpStatusCode.Accepted, (await Send(client, "POST", "/setup/apply", cookie: session)).Status);
+        var applied = await Send(client, "POST", "/setup/apply", cookie: session);
+        Assert.True(applied.Status == HttpStatusCode.Accepted, $"{applied.Status}: {applied.Body}");
         await stopping.Task.WaitAsync(TestWait.Hang);
 
         var (_, restarted) = Start();
         var state = await Send(restarted, "GET", "/setup/state", cookie: session);
         Assert.Equal(HttpStatusCode.OK, state.Status);
         Assert.Equal("stored-id", JsonDocument.Parse(state.Body).RootElement.GetProperty("settings").GetProperty("github.clientId").GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public async Task Apply_answers_before_the_host_stops_also_when_the_answer_is_slow()
+    {
+        await MigrateAsync();
+        var answer = new SlowAnswer();
+        var (services, client) = Start(answer.Add);
+        var key = await services.GetRequiredService<ISetupStore>().NewKeyAsync(TimeSpan.FromHours(24), default);
+        var session = (await Send(client, "POST", "/setup/unlock", $$"""{"key":"{{key}}"}""")).Cookie;
+        var saved = await Send(client, "PUT", "/setup/settings",
+            """{"settings":{"github.clientId":"stored-id","github.clientSecret":"stored-secret-value"}}""", session);
+        Assert.Equal(HttpStatusCode.OK, saved.Status);
+        // The watcher has seen the new version and waits for apply.
+        await Task.Delay(SettingsWatcher.Interval * 2);
+        var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+
+        var applied = await Send(client, "POST", "/setup/apply", cookie: session);
+
+        Assert.True(applied.Status == HttpStatusCode.Accepted, $"{applied.Status}: {applied.Body}");
+        Assert.True(answer.Held);
+        await TestWait.UntilAsync(() => stopping.IsCancellationRequested);
+    }
+
+    /// <summary>
+    /// Holds the writing of the answer of <c>POST /setup/apply</c>, which asks for the logger factory, until the host is disposed
+    /// or <see cref="Hold"/> is over: the order of a busy server.
+    /// </summary>
+    private sealed class SlowAnswer : IStartupFilter, IDisposable
+    {
+        private static readonly TimeSpan Hold = TimeSpan.FromSeconds(3);
+        private readonly ManualResetEventSlim disposed = new();
+
+        public bool Held { get; private set; }
+
+        public void Add(IServiceCollection services) => services.AddSingleton<IStartupFilter>(_ => this);
+
+        public void Dispose() => disposed.Set();
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, rest) =>
+            {
+                if (context.Request.Path == "/setup/apply")
+                {
+                    context.RequestServices = new Services(this, context.RequestServices);
+                }
+
+                return rest(context);
+            });
+            next(app);
+        };
+
+        private sealed class Services(SlowAnswer answer, IServiceProvider inner) : IServiceProvider
+        {
+            public object? GetService(Type serviceType)
+            {
+                if (serviceType == typeof(ILoggerFactory))
+                {
+                    answer.Held = true;
+                    answer.disposed.Wait(Hold);
+                }
+
+                return inner.GetService(serviceType);
+            }
+        }
     }
 }

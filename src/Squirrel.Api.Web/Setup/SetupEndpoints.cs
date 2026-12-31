@@ -39,8 +39,13 @@ public static class SetupEndpoints
                 return Json(409, new ErrorResponse("no-login", "Save the client id and secret of GitHub or Microsoft first."));
             }
 
-            // Nothing to write: the settings watcher sees the saved version and stops the host (D120).
-            restart.Release();
+            // Nothing to write: the settings watcher sees the saved version and stops the host (D120). Only after the answer: a
+            // host that stops can dispose the services that write it.
+            context.Response.OnCompleted(() =>
+            {
+                restart.Release();
+                return Task.CompletedTask;
+            });
             return Json(202, new { restarting = true });
         });
     }
