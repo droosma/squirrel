@@ -123,6 +123,69 @@ test('no voice on the device: no button; a voice that arrives later brings it', 
   assert.equal(await visible('#read-aloud'), true);
 });
 
+const offered = () => p.evaluate(`document.querySelector('#listen').checkVisibility({ visibilityProperty: true })`);
+const places = () => p.evaluate(`['#title', '#time', '#begin', '#as-text'].map((s) => { const box = document.querySelector(s).getBoundingClientRect(); return [box.x, box.y]; })`);
+const playingSpeed = () => p.evaluate(`document.body.classList.contains('playing') || document.querySelector('#stage').checkVisibility()`);
+
+test('the start screen reads aloud from the first word with one tap, and does not start the speed reader', async () => {
+  await open();
+  assert.equal(await offered(), true);
+  await click('#listen');
+  assert.equal(await saying(), 'Why hooks beat prompts');
+  assert.deepEqual([await visible('#aloud'), await visible('#start'), await playingSpeed()], [true, false, false]);
+});
+
+test('with a kept place Read aloud on the start screen goes on there, and Word by word at the same word', async () => {
+  await open();
+  await pauseScreen();
+  await set('#progress', '6', 'input');
+  await open();
+  assert.match(await text('#begin'), /^Go on reading/);
+  await click('#listen');
+  assert.equal(await saying(), 'An instruction can be forgotten.');
+  await say('forgotten.');
+  await click('#word-by-word');
+  assert.equal(await speedWord(), 'forgotten.');
+});
+
+test('Space and Enter on Read aloud on the start screen start the voice only', async () => {
+  for (const [name, code] of [[' ', 32], ['Enter', 13]]) {
+    await open();
+    await p.evaluate(`localStorage.removeItem('squirrel.read.r-web'); document.querySelector('#listen').focus()`);
+    for (const type of ['keyDown', 'keyUp']) {
+      await browser.send('Input.dispatchKeyEvent', { type, key: name, code: name === ' ' ? 'Space' : name, windowsVirtualKeyCode: code, text: type === 'keyDown' ? (name === ' ' ? ' ' : '\r') : undefined }, p.sessionId);
+    }
+    assert.equal(await saying(), 'Why hooks beat prompts', name);
+    assert.equal(await playingSpeed(), false, name);
+    assert.equal((await spoken()).length, 1, name);
+  }
+});
+
+test('the start screen without a voice has no Read aloud; voices that come late show it and move nothing', async () => {
+  for (const width of [320, 1280]) {
+    await view(width);
+    await open({ voices: [voice('Cloud English', 'en-US', false)] });
+    assert.equal(await offered(), false);
+    await p.evaluate(`document.fonts.ready.then(() => true)`);
+    const still = await places();
+    await p.evaluate(`localStorage.setItem('fake-voices', ${JSON.stringify(JSON.stringify(VOICES))}); speechSynthesis.change()`);
+    assert.equal(await offered(), true);
+    assert.deepEqual(await places(), still, `${width}`);
+  }
+});
+
+test('at 320 px both buttons of the start screen are in view and nothing is cut', async () => {
+  await view(320, 640);
+  await open();
+  await pauseScreen();
+  await set('#progress', '6', 'input');
+  await open();
+  assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
+  for (const id of ['begin', 'listen', 'again']) {
+    assert.equal(await p.evaluate(`(() => { const node = document.getElementById('${id}'); const box = node.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight && node.scrollWidth <= node.clientWidth; })()`), true, id);
+  }
+});
+
 test('a voice with word events: the sentence is bright, the spoken word is marked, sentence by sentence', async () => {
   await aloud();
   assert.equal(await saying(), 'Why hooks beat prompts');
@@ -336,6 +399,25 @@ test('320 px and a phone on its side', async () => {
     assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, `${width}`);
     assert.ok(await p.evaluate(`document.querySelector('.aloud-choices').getBoundingClientRect().bottom <= innerHeight + 1`), `controls on the screen at ${width}x${height}`);
     assert.ok(await p.evaluate(`document.querySelector('#aloud-text').clientHeight >= 60`), `text at ${width}x${height}`);
+  }
+});
+
+test('screens of the start screen for the proof', { skip: !process.env.SHOT }, async () => {
+  for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
+    for (const scheme of ['light', 'dark']) {
+      await p.goto(`${base}/__mock/blank`);
+      await p.evaluate(`localStorage.clear()`);
+      await view(width, height);
+      await emulate(scheme);
+      for (const name of ['start', 'kept']) {
+        await open({ blocks: LONG });
+        await p.evaluate(`document.fonts.ready.then(() => true)`);
+        const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, p.sessionId);
+        await writeFile(`${process.env.SHOT}${name}-${width}-${scheme}.png`, Buffer.from(data, 'base64'));
+        await pauseScreen();
+        await set('#progress', '26', 'input');
+      }
+    }
   }
 });
 

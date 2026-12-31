@@ -1,0 +1,1 @@
+- Read aloud is on the start screen of an article too, beside **Start**. With a kept place it goes on at that place. (#1240)

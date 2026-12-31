@@ -32,6 +32,8 @@ export function setUpAloud({ place, moved, entering, started, paused, spoken, en
 
   function offer() {
     $('read-aloud').hidden = open() || $('stage').hidden || !available();
+    $('listen').hidden = !synth || !reading?.words;
+    $('listen').classList.toggle('unheard', !available());
     if (open()) listVoices();
   }
 
@@ -209,6 +211,7 @@ export function setUpAloud({ place, moved, entering, started, paused, spoken, en
   }
 
   $('read-aloud').addEventListener('click', begin);
+  $('listen').addEventListener('click', begin);
   $('word-by-word').addEventListener('click', () => {
     close();
     wordByWord();
