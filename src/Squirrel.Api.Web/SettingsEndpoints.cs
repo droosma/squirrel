@@ -120,7 +120,7 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
                 return InvalidSetting(SettingsCatalogue.ProxyAddress, "Squirrel cannot read the addresses of this server now. Try again.");
             }
 
-            if (addresses.Any(a => (a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).ToString() == proxy))
+            if (addresses.Any(a => a.ToString() == proxy))
             {
                 return InvalidSetting(SettingsCatalogue.ProxyAddress, "This is the address of this server. Give the address of nginx.");
             }
