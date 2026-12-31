@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the models in formal/ with TLC. Usage: formal/check.sh [name]
 # <name>.<case>.cfg must pass. <name>.planted-<Rule>[-<what>].cfg must break the invariant or property <Rule>.
-# With CI=true, a setting that takes more than 120 s fails.
+# With CI=true, a setting that takes more than 240 s fails.
 # Each run takes at most 1.5 GB of memory. 1 to 4 runs go at the same time, as the free memory allows. TLA_JOBS=<n> sets the number.
 # A setting that checks a property (liveness) names one property on one line: PROPERTY <Rule>.
 set -euo pipefail
@@ -17,7 +17,8 @@ limit=1536
 meminfo=${TLA_MEMINFO:-/proc/meminfo}
 
 # #1190: in CI, a setting that takes more seconds than this fails, before the job reaches its time limit.
-longest=120
+# A slow runner takes 1.6 times as long as a fast one: 79 s and 133 s for the same setting. So the limit is twice the time of the slowest setting (#1190 made it 120 s).
+longest=240
 
 die() { echo "formal/check.sh: $*" >&2; exit 1; }
 

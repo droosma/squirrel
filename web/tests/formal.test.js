@@ -103,8 +103,8 @@ test('in CI, a setting that takes too long fails, also a planted fault that is f
   }
 });
 
-test('the time limit is 120 s, and it holds only in CI', () => {
-  assert.match(script, /^longest=120$/m);
+test('the time limit is 240 s, and it holds only in CI', () => {
+  assert.match(script, /^longest=240$/m);
   assert.equal(check({ today: [passes, 0] }, { longest: 0, seconds: '2' }).status, 0);
   assert.equal(check({ today: [passes, 0] }, { ci: 'true', seconds: '2' }).status, 0);
 });

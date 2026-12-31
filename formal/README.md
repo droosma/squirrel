@@ -37,7 +37,7 @@ TLA_JOBS=2 formal/check.sh
 
 Each run has its own temp folder and its own state folder. TLC unpacks its standard modules to the temp folder, so two runs that share it can fail by chance. A run that does not have enough memory gives `FAULT: TLC ran out of memory`. That says nothing about the rules. When a new setting needs more memory, make its numbers smaller, or change `heap` and `limit` in the script.
 
-In CI (`CI=true`), a setting that takes more than 120 s fails. Then make its numbers smaller, and say what is then no longer checked.
+In CI (`CI=true`), a setting that takes more than 240 s fails. A slow runner takes up to 1.6 times as long as a fast one, so keep a new setting under 120 s on a normal run. When a setting reaches the limit, make its numbers smaller, and say what is then no longer checked.
 
 The script prints one line for each setting:
 
