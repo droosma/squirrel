@@ -244,7 +244,7 @@ Merged(S, from, into) ==
                  \cup {Prov[y] : y \in moving \cap {from}}
         lost == {x \in moving : (x = from /\ \E y \in Acc \ {from} : base[y].u = into /\ ~base[y].rem /\ Prov[y] = Prov[x])
                                 \/ (x # from /\ ~base[x].rem /\ Prov[x] \in taken)}
-    IN [S EXCEPT !.st[from] = "none", !.adm[from] = FALSE, !.adm[into] = @ \/ S.adm[from],
+    IN [S EXCEPT !.st[from] = "none", !.adm[from] = FALSE, !.adm[into] = @ \/ (Fault # "merge-drops-role" /\ S.adm[from]),
           !.row = [x \in Acc |-> IF x \notin moving THEN base[x]
                                   ELSE IF x \in lost THEN [u |-> into, rem |-> TRUE, ended |-> TRUE]
                                   ELSE [u |-> into, rem |-> IF x = from THEN FALSE ELSE base[x].rem, ended |-> base[x].ended]]]

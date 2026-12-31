@@ -303,7 +303,7 @@ Read(r) ==
                   THEN IF f.line /\ PartEq(f.part, Hash)
                        THEN Put(r, Confirmed(row, row.id, Hash, "synced")) /\ Go(r, "next")
                        ELSE Put(r, Pending(row, Hash)) /\ Send(r, replace(Hash, "synced"))
-                  ELSE IF f.mine = 0
+                  ELSE IF f.mine = 0 \/ Fault = "deletesWords"
                   THEN /\ Put(r, [row EXCEPT !.deleting = Fault # "deleteNotPending"])
                        /\ Send(r, [NoReq EXCEPT !.type = "delete", !.id = row.id, !.etag = f.etag])
                   ELSE LET gone == [f.part EXCEPT ![3] = 1]

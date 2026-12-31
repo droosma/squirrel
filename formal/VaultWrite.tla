@@ -2,9 +2,12 @@
 \* About docs/vault-contract.md, "The line": "Each write of an existing note".
 \* The file in OneDrive: etag, the part of Squirrel (part) and the text of the user below the line (mine).
 \* words = what the user wrote last. known = the etag that Squirrel stored after its last write.
+\* Left out: more than one note or run, a delete, a rename, the removal of the line and a disconnect. VaultSync.tla has them.
+\* ReadAlways = FALSE and IfMatch = FALSE are the planted faults: a write without the read, and a write that OneDrive takes
+\* with an old ETag.
 \* A comment "step:" above an action gives the words that formal/check.sh prints for it.
 EXTENDS Naturals
-CONSTANTS ReadAlways, MaxGraph, MaxText
+CONSTANTS ReadAlways, IfMatch, MaxGraph, MaxText
 VARIABLES etag, part, mine, words, graph, known, pc, rEtag, rMine
 vars == <<etag, part, mine, words, graph, known, pc, rEtag, rMine>>
 
@@ -24,7 +27,7 @@ Start == StartWrite \/ StartWithoutRead
 \* step: Squirrel reads the file and its ETag
 Read == /\ pc = "read" /\ rEtag' = etag /\ rMine' = mine /\ pc' = "write" /\ UNCHANGED <<etag, part, mine, words, graph, known>>
 \* step: OneDrive takes the write (its answer can be lost)
-WriteTaken == /\ pc = "write" /\ rEtag = etag
+WriteTaken == /\ pc = "write" /\ (rEtag = etag \/ ~IfMatch)
               /\ part' = graph /\ mine' = rMine /\ etag' = etag + 1 /\ pc' = "idle"
               /\ (known' = etag + 1 \/ known' = known)
               /\ UNCHANGED <<words, graph, rEtag, rMine>>

@@ -9,6 +9,8 @@
 \* bad and late are only for the rules and no action reads them.
 \* A check covers each order of the steps with at most MaxEvents events (Event): a deleted link, a reprocess, a failure, a usage
 \* limit, a lost follow-up, a worker that stops and a lease that ends while its worker works.
+\* Left out: a second link, the job kinds other than the follow-up, the order of the lanes, and that a job of the reason
+\* `backfill` does not change the status. The queue has room for 5 jobs, and Room checks that this hides no follow-up.
 \* Fault is "none", or one planted fault. LinkLane is the lane of the link.
 \* A comment "step:" above an action gives the words that formal/check.sh prints for it.
 EXTENDS Naturals
@@ -18,7 +20,7 @@ vars == <<item, jobs, w, n, bad, late>>
 Event == n < MaxEvents /\ n' = n + 1
 
 Workers == {"a", "b"}
-Slots == 1..4
+Slots == 1..5
 Free == [state |-> "free", kind |-> "first", lane |-> "default", attempts |-> 0, visible |-> FALSE, holder |-> "none"]
 Idle == [pc |-> "idle", slot |-> 1, attempts |-> 0, before |-> "captured", kind |-> "first"]
 Final == {"summarised", "needs-extractor", "failed", "blocked-auth"}
@@ -69,7 +71,8 @@ Claim(x) == /\ w[x].pc = "idle"
             /\ UNCHANGED <<item, n, bad, late>>
 \* step: The worker looks at the link and the attempts
 Check(x) == /\ w[x].pc = "check"
-            /\ IF ~item.exists \/ (w[x].kind = "first" /\ item.status \in Final) THEN To(x, "complete")
+            /\ IF ~item.exists \/ (w[x].kind = "first" /\ item.status \in Final)
+                  \/ (Fault = "skip-processing" /\ w[x].kind = "first" /\ item.status = "processing") THEN To(x, "complete")
                ELSE IF w[x].attempts > MaxAttempts THEN To(x, "giveup")
                ELSE To(x, "start")
             /\ UNCHANGED <<item, jobs, n, bad, late>>
@@ -167,6 +170,8 @@ Spec == /\ Init /\ [][Next]_vars
         /\ WF_vars(Save) /\ WF_vars(Sweep) /\ WF_vars(Backfill) /\ WF_vars(Time)
         /\ \A x \in Workers : WF_vars(Claim(x)) /\ WF_vars(Steps(x))
 
+\* The model has room for the follow-up job: Add drops a job when no slot is free.
+Room == \A x \in Workers : w[x].pc = "follow" => FreeSlots # {}
 LeaseHolderStores == ~bad
 DeletedGetsNothing == ~late
 OneLane == \A s \in Slots : jobs[s].state # "free" => jobs[s].lane = LaneFor(jobs[s].kind)
