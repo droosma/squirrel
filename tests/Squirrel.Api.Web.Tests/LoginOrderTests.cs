@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Reflection;
@@ -35,7 +36,8 @@ public class LoginOrderTests
     [InlineData(OrderStores.Postgres)]
     public async Task The_logins_keep_the_rules_of_the_model(string adapter)
     {
-        var stores = new OrderStores(adapter);
+        // Orders run side by side, so CI does not take longer (#1192). Each one takes stores that no other order has now.
+        var free = new ConcurrentBag<OrderStores>();
         List<OrderEvent<World>> events = [];
 
         // A whole request, and the same request with a stop at each of its steps. The weight is for the whole one.
@@ -117,7 +119,8 @@ public class LoginOrderTests
         events.AddRange(Times(40, "the stopped request goes on", w => w.GoOnAsync()));
         events.AddRange(Times(9, "the web host reads the users and their logins", w => w.ReadUsersAsync()));
 
-        await EventOrders.CheckAsync(() => World.CreateAsync(stores), events, 40, w => w.RulesAsync(), w => w.AtEndAsync());
+        await EventOrders.CheckAsync(() => World.CreateAsync(free.TryTake(out var stores) ? stores : new OrderStores(adapter), free),
+            events, 40, w => w.RulesAsync(), w => w.AtEndAsync(), atOnce: 4);
     }
 
     private static Point Before<T>(string method) => new(typeof(T), method, false);
@@ -240,6 +243,8 @@ public class LoginOrderTests
         private Point? armed;
         private Flight? stopped;
         private Queues queues = null!;
+        private OrderStores stores = null!;
+        private ConcurrentBag<OrderStores> free = null!;
         private TaskCompletionSource stopSignal = Flight.New();
         private HashSet<(ItemOwner Login, ItemOwner User)> gone = [];
         private WebApplicationFactory<Program> host = null!;
@@ -248,9 +253,9 @@ public class LoginOrderTests
 
         private IUserLogins Logins => host.Services.GetRequiredService<IUserLogins>();
 
-        public static async Task<World> CreateAsync(OrderStores stores)
+        public static async Task<World> CreateAsync(OrderStores stores, ConcurrentBag<OrderStores> free)
         {
-            var world = new World();
+            var world = new World { stores = stores, free = free };
             var factory = new WebHostFactory("Development", false,
             [
                 .. await stores.EmptySettingsAsync(),
@@ -341,7 +346,9 @@ public class LoginOrderTests
                 }
 
                 Assert.True(waited.Elapsed < TestWait.Hang, "A request does not end and waits for no other one.");
-                await Task.WhenAny([.. flights.Where(f => f != stopped).Select(f => f.Task), stopSignal.Task, Task.Delay(1)]);
+                // The signal of a stop that is over would end each wait at once.
+                var signal = stopped is null ? stopSignal.Task : Task.Delay(1);
+                await Task.WhenAny([.. flights.Where(f => f != stopped).Select(f => f.Task), signal, Task.Delay(1)]);
             }
         }
 
@@ -580,6 +587,7 @@ public class LoginOrderTests
             }
 
             Dispose();
+            free.Add(stores);
         }
     }
 }
