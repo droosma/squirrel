@@ -1906,7 +1906,7 @@ At its end the run with the lock looks once more for changes.
 **Run.**
 Without a connection, or with `signed-out` or `refused`, complete the job and do no work.
 Else read the graph of the user (only that user's), with the latest `found`, `things` and `repos` results of the posts for the items of books and tools (vault contract, "Books and tools that Squirrel found"), and make the notes (`VaultWriter`).
-A note is due when its part above the line differs from that of its last confirmed write, when it has a pending write, or when it is there and its file has to be renamed, in each state; a note that is not there, whose node is there and that has no present format version, is due too; a note with a delete that waits is due too; a stored note whose node is gone is due too, until a run finds it `gone`, `yours` or not there.
+A note is due when its part above the line differs from that of its last confirmed write, when it has a pending write, when it is there and its file has to be renamed, in each state, or when Squirrel gives it a new name ("A new name that Squirrel gives"); a note that is not there, whose node is there and that has no present format version, is due too; a note with a delete that waits is due too; a stored note whose node is gone is due too, until a run finds it `gone`, `yours` or not there.
 A note that was `yours` before its node went is looked at once more (vault contract, "States"): the run stores with the note that it looked, after that it is not due again, and a run that finds the node back clears the mark.
 A note that is **not there** (the user deleted it, or moved it out of the folder of Squirrel) while its node is there is stored as not there.
 The next run that sees it in the folder again takes it as due once and clears the mark.
@@ -1940,7 +1940,6 @@ Else the run first reads the present names (below), makes the notes again with t
   A run that has a due note first reads the present names.
   Then it stores the new name of each such row, with the old name as its stored file name, before it writes a note.
   Only a row that is `synced`, has a OneDrive id, has no stored file name, is in the folder and has no mark "named by the user" gets one.
-  Such a new name makes its note due, also when no part changes.
   A run that reads a name of a file that is neither the name nor the stored file name of its row stores the mark "named by the user" with the row, and the mark stays.
   When that rename is free only after this run, because a note that had the name left the list in it, the run queues the next one.
   No row gets a new name that a file of the folder of Squirrel or under it holds.
