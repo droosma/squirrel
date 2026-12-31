@@ -53,6 +53,16 @@ public class LoginOrderTests
             events.AddRange(Times(9, $"{account.Person} signs in with account {name}", w => w.SignInAsync(name)));
         }
 
+        // The way to a second user of p1, which a merge and the end of an access request need.
+        events.AddRange(Times(9, "p1 signs in with account b, asks for access and signs in with account a", w => w.SecondUserAsync(false)));
+        events.AddRange(Times(18, "p1 signs in with account b, asks for access, signs in with account a and accepts it",
+            w => w.SecondUserAsync(true)));
+        events.AddRange(Times(18, "p1 gets an offer to merge a second user with account b", async w =>
+        {
+            await w.SecondUserAsync(true);
+            return await w.AddAccountAsync("p1");
+        }));
+
         foreach (var person in Persons)
         {
             Request(3, 3, $"{person} saves a link", w => w.SaveAsync(person), ("before the link is stored", Before<ICaptureStore>("CreateIfAbsentAsync")));
@@ -61,6 +71,12 @@ public class LoginOrderTests
             Request(9, 1, $"{person} starts to add a GitHub account", w => w.TicketAsync(person),
                 ("before it reads the logins", Before<IUserLogins>("ListAsync")));
             Request(9, 2, $"{person} comes back from GitHub", w => w.ReturnAsync(person),
+                ("before it looks up the account", Before<IUserLogins>("FindAsync")),
+                ("before it counts what the other user has", Before<IUserDataStore>("CountAsync")),
+                ("before it deletes the access request", Before<IUserStore>("DeleteRequestedAsync")),
+                ("before it stores the login", Before<IUserLogins>("AddAsync")),
+                ("after it stores the login", After<IUserLogins>("AddAsync")));
+            Request(18, 2, $"{person} adds a GitHub account", w => w.AddAccountAsync(person),
                 ("before it looks up the account", Before<IUserLogins>("FindAsync")),
                 ("before it counts what the other user has", Before<IUserDataStore>("CountAsync")),
                 ("before it deletes the access request", Before<IUserStore>("DeleteRequestedAsync")),
@@ -124,8 +140,8 @@ public class LoginOrderTests
     }
 
     /// <summary>
-    /// The requests that wait for another one: for the turn of a merge or a delete, or for the requests of a user to end. The host
-    /// says nothing about them, so this reads its private fields.
+    /// The requests that wait for another one: for the turn of a merge or a delete, for the requests of a user to end, or for another
+    /// request for access. The host says nothing about them, so this reads its private fields.
     /// </summary>
     private sealed class Queues(IServiceProvider services)
     {
@@ -133,7 +149,9 @@ public class LoginOrderTests
         private readonly SemaphoreSlim turn = Field<SemaphoreSlim>(services.GetRequiredService<UserRequests>(), "one")!;
         private readonly SemaphoreSlim merging = Field<SemaphoreSlim>(services.GetRequiredService<LoginEndpoints>(), "merging")!;
 
-        public int Count => Queued(turn) + Queued(merging)
+        private readonly SemaphoreSlim asking = Field<SemaphoreSlim>(services.GetRequiredService<AccessRequests>(), "gate")!;
+
+        public int Count => Queued(turn) + Queued(merging) + Queued(asking)
             + (Field<TaskCompletionSource>(requests, "drained") is { Task.IsCompleted: false } ? 1 : 0);
 
         private static int Queued(SemaphoreSlim semaphore)
@@ -256,6 +274,9 @@ public class LoginOrderTests
             var unowned = new CaptureItem(Guid.NewGuid().ToString(), 2, "https://example.com/p1/old", "Old", null, null, "web",
                 CaptureStatus.Processed, at, at, "web", null, [], [], null, at);
             await world.host.Services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(unowned, default);
+            // Each order starts with both browsers signed in, so more of its events can happen.
+            await world.SignInAsync("a");
+            await world.SignInAsync("c");
             return world;
         }
 
@@ -368,6 +389,27 @@ public class LoginOrderTests
             }
 
             await RulesAsync();
+        }
+
+        public async Task<bool> SecondUserAsync(bool accepted)
+        {
+            await SignInAsync("b");
+            await SendAsync("p1", HttpMethod.Post, "/api/access-request", "{}");
+            await SignInAsync("a");
+            if (accepted)
+            {
+                var (_, key) = Accounts["b"];
+                await SendAsync("p1", HttpMethod.Patch, $"/api/users/{key.Provider}/{key.UserId}", """{"status":"active"}""");
+            }
+
+            return true;
+        }
+
+        public async Task<bool> AddAccountAsync(string person)
+        {
+            await TicketAsync(person);
+            // A request that stopped before the ticket left the browser with none.
+            return await ReturnAsync(person);
         }
 
         public async Task<bool> SignInAsync(string name)
