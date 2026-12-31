@@ -24,8 +24,8 @@ public class ReadingRuleTests
     [InlineData("<p aria-hidden=\"true\">Not shown</p>")]
     [InlineData("<p style=\"display: none\">Not shown</p>")]
     [InlineData("<p style=\"visibility:hidden\">Not shown</p>")]
-    [InlineData("<div role=\"button\" aria-label=\"Copy\">Press here</div>")]
-    [InlineData("<span role=\"button\" class=\"copy-code\">Press here</span>")]
+    [InlineData("<div role=\"button\" aria-label=\"Copy\">Copy code</div>")]
+    [InlineData("<span role=\"button\" class=\"copy-code\">Kopieer</span>")]
     [InlineData("<div role=\"form\">Your address</div>")]
     [InlineData("<div role=\"navigation\">Home and more</div>")]
     [InlineData("<div role=\"complementary\">A side remark</div>")]
@@ -169,6 +169,34 @@ public class ReadingRuleTests
         var result = Build($"<p>{Filler}</p>{html}");
 
         Assert.Equal(["paragraph: " + Filler, .. blocks.Split("||")], Lines(result));
+    }
+
+    [Theory]
+    [InlineData("<p>Run <code role=\"button\" title=\"Click to copy\">npm install</code> and then start the app.</p>", "paragraph: Run npm install and then start the app.")]
+    [InlineData("<h2 role=\"button\" title=\"Copy link to this section\">Move the shed</h2>", "heading: Move the shed")]
+    [InlineData("<details><summary role=\"button\">How to copy a file</summary></details>", "paragraph: How to copy a file")]
+    [InlineData("<div role=\"button\" aria-label=\"Copy\">Press here</div>", "paragraph: Press here")]
+    [InlineData("<p><span role=\"button\" class=\"copy-code\">Press here</span></p>", "paragraph: Press here")]
+    [InlineData("<ul><li><span role=\"button\" class=\"copy-code\">Copy</span></li></ul>", "item: Copy")]
+    [InlineData("<div role=\"button\" class=\"copy-question\">如何复制我的数据？</div>", "paragraph: 如何复制我的数据？")]
+    [InlineData("<div><p>Beans</p><span role=\"button\" class=\"copy-code\"></span></div>", "paragraph: Beans")]
+    [InlineData("<div><button aria-expanded=\"false\">Copy</button><pre>run</pre></div>", "code: run")]
+    [InlineData("<p>A garden in one file</p><p>1 May 2024 · 5 min read</p>", "paragraph: A garden in one file")]
+    [InlineData("<h1>Planning a garden</h1><p>A garden in one file</p><p>1 May 2024 · 5 min read</p>", "paragraph: A garden in one file")]
+    [InlineData("<p>A garden in one file</p><p>By Sam Field</p>", "paragraph: A garden in one file")]
+    [InlineData("<p>A garden in one file</p><p>1 May 2024</p>", "paragraph: A garden in one file||paragraph: 1 May 2024")]
+    [InlineData("<p>A garden in one file</p><p>All about beans</p><p>5 min read</p>", "paragraph: A garden in one file||paragraph: All about beans||paragraph: 5 min read")]
+    public void Words_of_the_article_near_a_copy_control_or_a_byline_stay(string html, string blocks)
+    {
+        var result = Build($"{html}<p>{Filler}</p>", "Planning a garden", "Sam Field");
+
+        Assert.Equal([.. blocks.Split("||"), "paragraph: " + Filler], Lines(result));
+    }
+
+    [Fact]
+    public void Without_an_author_a_date_after_a_subtitle_stays()
+    {
+        Assert.Equal(3, Build($"<p>A garden in one file</p><p>1 May 2024</p><p>{Filler}</p>").Version.Blocks.Count);
     }
 
     [Theory]
