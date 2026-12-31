@@ -59,6 +59,7 @@ before(async () => {
 
 beforeEach(async () => {
   await p.goto(`${base}/__mock/blank`);
+  await q('sessionStorage.clear(); localStorage.clear()');
   mock.state.items.clear();
   mock.state.queue.clear();
   mock.state.live = false;
@@ -236,6 +237,77 @@ test('the filters hold the number of links and the links with tags to check', as
   assert.equal(await q(`document.querySelector('#tags-to-check a').getAttribute('href')`), '/link.html?id=suggest');
 });
 
+test('open step details follow a link while it is read', async () => {
+  mock.seed([item('live', { status: 'processing', summary: null, steps: [] })]);
+  await open(1);
+  await q(`(() => { ${row('live')}.querySelector('.row-menu').open = true; [...${row('live')}.querySelectorAll('button')].find((b) => b.textContent === 'Details').click(); })()`);
+  await p.waitFor(`${row('live')}.querySelector('.step-details').hidden === false`, { what: 'details' });
+  assert.doesNotMatch(await q(`${row('live')}.querySelector('.step-details').textContent`), /fetch/);
+  Object.assign(mock.state.items.get('live'), { status: 'summarised', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
+  await p.waitFor(`/fetch/.test(${row('live')}.querySelector('.step-details').textContent)`, { what: 'the new step', timeout: 20000 });
+});
+
+test('a row from "More" gets its finds when it is read, and a running "More" is not dropped', async () => {
+  mock.seed(Array.from({ length: 50 }, (_, i) => item(`n${i}`, { capturedAt: minutesAgo(i + 1) })));
+  mock.seed([item('late', { status: 'processing', capturedAt: daysAgo(3) })]);
+  await open(50);
+  await q(`document.getElementById('more').click()`);
+  await p.waitFor(`${row('late')} !== null`, { what: 'the second page' });
+  mock.seed(finds('late', 2));
+  Object.assign(mock.state.items.get('late'), { status: 'summarised' });
+  await p.waitFor(`${row('late')}.querySelector('.finds-box') !== null`, { what: 'the finds', timeout: 20000 });
+});
+
+test('a row that is read keeps its animation when the list is merged', async () => {
+  mock.seed([item('live', { status: 'processing' })]);
+  await open(1);
+  await p.waitFor(`${row('live')}.querySelector('.row-state picture.squirrel-burying') !== null`, { what: 'digging', timeout: 10000 });
+  await q(`window.merged = 0; new MutationObserver(() => { if (${row('live')}.querySelector('.squirrel-holding')) window.merged++; }).observe(${row('live')}, { childList: true, subtree: true })`);
+  const reads = mock.state.requests.length;
+  mock.seed([item('other', { capturedAt: minutesAgo(0) })]);
+  await q(`navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'sync-result', synced: 1 } }))`);
+  await p.waitFor(`${row('other')} !== null`, { what: 'merged' });
+  assert.ok(mock.state.requests.length > reads);
+  assert.equal(await q('window.merged'), 0);
+});
+
+test('the tags to check are not read in a collapsed pane, and once after that', async () => {
+  mock.seed([item('suggest', { steps: [{ step: 'summarise', status: 'done', result: { suggestedTags: [{ tag: 'rust', kind: 'new' }] } }] })]);
+  const checks = () => mock.state.requests.filter((r) => r.query.includes("pageSize=100")).length;
+  await q(`localStorage.setItem('squirrel.filterPane', 'collapsed')`);
+  await view(1280, 800);
+  const start = checks();
+  await open(1);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(checks(), start);
+  await q(`document.getElementById('filter-pane-toggle').click()`);
+  await p.waitFor(`!document.getElementById('tags-to-check').hidden`, { what: 'tags to check' });
+  await open(1);
+  await p.waitFor(`!document.getElementById('tags-to-check').hidden`, { what: 'kept tags' });
+  assert.equal(checks(), start + 1);
+});
+
+test('an added tag is said, has the focus and can be undone', async () => {
+  const suggestedTags = [{ tag: 'rust', kind: 'new' }, { tag: 'go', kind: 'new' }];
+  mock.seed([item('tagged', { steps: [{ step: 'summarise', status: 'done', result: { suggestedTags } }] })]);
+  await p.goto(`${base}/link.html?id=tagged`);
+  await p.waitFor(`document.querySelector('#link .item-suggestions button') !== null`, { what: 'the page' });
+  await q(`document.querySelector('#link .item-suggestions button').click()`);
+  await p.waitFor(`/^Added rust/.test(document.querySelector('#link .link-details [role=status]')?.textContent ?? '')`, { what: 'said' });
+  assert.equal(await q(`document.activeElement.textContent`), '+ go (new)');
+  await q(`document.activeElement.click()`);
+  await p.waitFor(`/^Added go/.test(document.querySelector('#link .link-details [role=status]').textContent)`, { what: 'the second' });
+  assert.equal(await q(`document.activeElement.textContent`), 'go');
+  mock.state.offline = true;
+  await q(`document.querySelector('#link .link-details [role=status] button').click()`);
+  await p.waitFor(`/^(?!Added).+ · Undo$/.test(document.querySelector('#link .link-details [role=status]').textContent)`, { what: 'not undone' });
+  mock.state.offline = false;
+  await q(`document.querySelector('#link .link-details [role=status] button').click()`);
+  await p.waitFor(`document.querySelector('#link .link-details [role=status]').textContent === 'Removed go.'`, { what: 'undone' });
+  assert.deepEqual(mock.state.items.get('tagged').tags, ['secret-tag', 'rust']);
+  assert.equal(await q(`document.activeElement.textContent`), '+ go (new)');
+});
+
 test('two quick taps on suggested tags keep the topics and lose no tag', async () => {
   const suggestedTags = [{ tag: 'rust', kind: 'new' }, { tag: 'go', kind: 'new' }];
   mock.seed([item('tagged', { steps: [{ step: 'summarise', status: 'done', result: { suggestedTags } }] })]);
@@ -276,17 +348,14 @@ test('from 900 px the tags to check show in the open filter pane', async () => {
   await p.waitFor(`!document.getElementById('tags-to-check').hidden`, { what: 'tags to check' });
 });
 
-test('from 900 px one column of at most 820 px next to the filters, with the first sentence of the summary', async () => {
+test('from 900 px one column of at most 820 px next to the filters, without summary', async () => {
   mock.seed([item('a'), item('b', { capturedAt: minutesAgo(2) })]);
   await view(1280, 800);
   await open(2);
-  assert.equal(await q(`${row('a')}.querySelector('.row-summary').textContent`), 'First sentence.');
-  assert.equal(await q(`${row('a')}.querySelector('.row-summary').checkVisibility()`), true);
+  assert.equal(await q(`/First sentence/.test(${row('a')}.textContent)`), false);
   assert.ok(await q(`${row('a')}.getBoundingClientRect().width`) <= 820);
   await view(900, 800);
   assert.equal(await q(`getComputedStyle(document.getElementById('filter-panel')).position`), 'fixed');
-  await view(899, 800);
-  assert.equal(await q(`${row('a')}.querySelector('.row-summary').checkVisibility()`), false);
 });
 
 test('320 px and a large font do not scroll sideways', async () => {

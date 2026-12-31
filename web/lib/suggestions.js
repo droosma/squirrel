@@ -1,4 +1,4 @@
-// Suggested tags of the summary step (D39, contract v3). Pure: no DOM, no storage.
+// Suggested tags of the summary step (D39, contract v3). No DOM.
 import { normalizeTag, TAGS_MAX } from './tags.js';
 
 const MAX_NEW = 3;
@@ -25,4 +25,25 @@ export function suggestionsFor(item) {
     out.push({ tag, kind });
   }
   return out;
+}
+
+// The overview keeps its "Tags to check" for the tab, so that a new filter does not read every link again.
+const CHECK_KEY = 'squirrel.tagsToCheck';
+const CHECK_MS = 5 * 60_000;
+
+export function readTagsToCheck() {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(CHECK_KEY));
+    return kept && Date.now() - kept.at < CHECK_MS ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+export function keepTagsToCheck(found) {
+  try { sessionStorage.setItem(CHECK_KEY, JSON.stringify({ ...found, at: Date.now() })); } catch { /* no storage: the next load reads again */ }
+}
+
+export function forgetTagsToCheck() {
+  try { sessionStorage.removeItem(CHECK_KEY); } catch { /* no storage: nothing is kept */ }
 }

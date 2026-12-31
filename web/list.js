@@ -24,7 +24,7 @@ import { cheer, closeRow, fadeOut, land, settle, shake, tuck } from './lib/motio
 import { helloPicture, mountScene } from './lib/scene.js';
 import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
-import { suggestionsFor } from './lib/suggestions.js';
+import { forgetTagsToCheck, keepTagsToCheck, readTagsToCheck, suggestionsFor } from './lib/suggestions.js';
 import { renderTagChips } from './lib/tag-filter.js';
 import { unreadCount } from './queue.js';
 import { dayHeading, entryOf, untilMidnight } from './lib/overview.js';
@@ -54,6 +54,7 @@ const LOCAL_LABEL = {
 // Signed out: the welcome page replaces the filters and the server list. Signed in without access: the access request
 // replaces them, on a host that has one. The outbox ("On this device") stays.
 async function showAuthProblem(banner) {
+  forgetTagsToCheck();
   const welcome = await showAuth(banner, $('welcome'));
   if (welcome && !$('welcome').querySelector('.pic')) $('welcome').prepend(helloPicture(document));
   const noAccess = !welcome && await showAccessRequest($('access-request'));
@@ -370,7 +371,7 @@ function mergeRows(items) {
     if (known) {
       if (!known.querySelector(':scope > .row-card')) continue;
       const entry = entryOf(item, known.entry);
-      updateRow(known, watched.has(item.id) ? { ...entry, state: 'working' } : entry);
+      updateRow(known, watched.has(item.id) ? { ...entry, state: 'working', status: known.entry.status } : entry);
       if (entry.state === 'working' && !watched.has(item.id)) watchItem(known, entry, { status: entry.status, signature: '[]' });
       continue;
     }
@@ -405,9 +406,21 @@ function setUpDays() {
 // The rows show no suggested tags, so the filters say how many links have some, and where. Read when the filters first show.
 function setUpTagsToCheck() {
   let read = false;
+  const draw = ({ links, more }) => {
+    $('tags-to-check').hidden = links.length === 0;
+    $('tags-to-check-count').textContent = `${links.length}${more ? '+' : ''}`;
+    $('tags-to-check-list').replaceChildren(...links.map(({ id, name }) => {
+      const li = document.createElement('li');
+      li.append(itemLink(linkHref(id), name));
+      return li;
+    }));
+  };
   const show = async () => {
-    if (read || !$('filter-panel').open) return;
+    const rail = document.body.classList.contains('filters-collapsed') && matchMedia('(min-width: 900px)').matches;
+    if (read || rail || !$('filter-panel').open) return;
     read = true;
+    const cached = readTagsToCheck();
+    if (cached) return draw(cached);
     const links = [];
     let token = null;
     try {
@@ -417,7 +430,7 @@ function setUpTagsToCheck() {
         const res = await fetch(`/api/captures?${query}`, { credentials: 'same-origin', redirect: 'manual' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body = await res.json();
-        links.push(...body.items.filter((item) => suggestionsFor(item).length));
+        links.push(...body.items.filter((item) => suggestionsFor(item).length).map((item) => ({ id: item.id, name: item.displayTitle || item.title || displayUrl(item.url) })));
         token = body.continuationToken;
         if (!token) break;
       }
@@ -425,15 +438,12 @@ function setUpTagsToCheck() {
       read = false;
       return;
     }
-    $('tags-to-check').hidden = links.length === 0;
-    $('tags-to-check-count').textContent = `${links.length}${token ? '+' : ''}`;
-    $('tags-to-check-list').replaceChildren(...links.map((item) => {
-      const li = document.createElement('li');
-      li.append(itemLink(linkHref(item.id), item.displayTitle || item.title || displayUrl(item.url)));
-      return li;
-    }));
+    const found = { links, more: Boolean(token) };
+    keepTagsToCheck(found);
+    draw(found);
   };
   $('filter-panel').addEventListener('toggle', show);
+  $('filter-pane-toggle').addEventListener('click', show);
   show();
 }
 
@@ -690,7 +700,7 @@ async function pollOne(id, { li, baseline }) {
   if (isSettled(item, baseline)) {
     if (!watched.delete(id)) return 'ok'; // the socket and the poll read it together: it moves once
     showBar(li, null);
-    if (isRow(li)) loadServer(null, true); // the finds and the minutes come from the overview
+    if (isRow(li)) refreshRow(li); // the finds and the minutes come from the overview
     if (item.status === 'summarised' || item.status === 'processed') {
       if (!isRow(li)) showStashed(li);
       settle(li);
@@ -702,6 +712,30 @@ async function pollOne(id, { li, baseline }) {
     showBar(li, item);
   }
   return 'ok';
+}
+
+// Reads the overview up to the page that holds this row. It leaves loadSeq alone, so a "More" that runs is not dropped.
+async function refreshRow(li) {
+  let token = null;
+  do {
+    const query = buildQuery(filters, token);
+    query.set('view', 'overview');
+    let body;
+    try {
+      const res = await fetch(`/api/captures?${query}`, { credentials: 'same-origin', redirect: 'manual' });
+      if (!res.ok) return;
+      body = await res.json();
+    } catch {
+      return;
+    }
+    const entry = body.items.find((item) => item.id === li.dataset.id);
+    if (entry) {
+      if (li.isConnected) updateRow(li, entry);
+      return;
+    }
+    const passed = body.items.some((item) => `${item.capturedAt}|${item.id}` < li.dataset.sort);
+    token = passed ? null : body.continuationToken;
+  } while (token && li.isConnected);
 }
 
 // Shows a message in the row message, unless the row shows something else (for example a save error).
@@ -833,6 +867,7 @@ function showBar(li, item) {
 function applyItem(li, item) {
   if (isRow(li)) {
     if (li.querySelector(':scope > .row-card')) updateRow(li, entryOf(item, li.entry));
+    showSteps(li, item);
     return;
   }
   const shown = li.querySelector('.meta > .gem');
@@ -855,6 +890,10 @@ function applyItem(li, item) {
   tagsAfterSummary(li);
   showSuggestions(li, item);
   if (isProblem(item.status)) setRowArt(li, 'stuck', item);
+  showSteps(li, item);
+}
+
+function showSteps(li, item) {
   const panel = li.querySelector('.step-details');
   if (panel && !panel.hidden) panel.replaceChildren(...stepLines(item.steps).map((text) => line('', text, 'li')));
 }

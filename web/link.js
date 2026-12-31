@@ -6,7 +6,7 @@ import { learningRow } from './lib/learning-row.js';
 import { anchor, el, renderAuthLink, setUpBack, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { failureMessage, patchCapture, reprocessBody, statusHelp } from './lib/list-api.js';
 import { displayUrl, isProblem, problemLine, showsRetry, suggestionPatch, toneFor } from './lib/row-rules.js';
-import { suggestionsFor } from './lib/suggestions.js';
+import { forgetTagsToCheck, suggestionsFor } from './lib/suggestions.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { mountAir } from './lib/scene.js';
 import { factsOf, siteOf, thingsOf } from './lib/things.js';
@@ -133,10 +133,40 @@ async function addTag(item, tag, box, problem) {
     if (result.status === 401 || result.status === 403) await showAuthProblem($('banner'));
     return;
   }
-  const fresh = detailsPart({ ...item, ...result.body });
+  const fresh = redraw(box, { ...item, ...result.body }, problem);
+  const undo = el('button', 'secondary small', 'Undo');
+  undo.type = 'button';
+  undo.addEventListener('click', () => undoTag(item, tag, fresh, problem, undo));
+  problem.replaceChildren(`Added ${tag} · `, undo);
+  (fresh.querySelector('.suggestion') ?? [...fresh.querySelectorAll('.item-tags a')].find((a) => a.textContent === tag))?.focus();
+}
+
+async function undoTag(before, tag, box, status, undo) {
+  undo.disabled = true;
+  const result = await patchCapture(before.id, { tags: before.tags ?? [] });
+  if (!result.ok) {
+    undo.disabled = false;
+    status.replaceChildren(failureMessage(result), ' · ', undo);
+    if (result.status === 401 || result.status === 403) await showAuthProblem($('banner'));
+    return;
+  }
+  const fresh = redraw(box, { ...before, ...result.body }, status);
+  status.textContent = `Removed ${tag}.`;
+  fresh.querySelector(`.suggestion[aria-label$=" tag ${CSS.escape(tag)}"]`)?.focus();
+}
+
+// The status element moves along, so a screen reader hears what changed in it.
+function redraw(box, item, status) {
+  forgetTagsToCheck();
+  const fresh = detailsPart(item);
+  const next = fresh.querySelector('[role=status]');
+  if (next) next.replaceWith(status);
+  else fresh.append(status);
   const topics = box.querySelector('.item-topics');
   if (topics) fresh.append(topics);
   box.replaceWith(fresh);
+  status.textContent = '';
+  return fresh;
 }
 
 /** Why Squirrel stopped, and Retry. */
