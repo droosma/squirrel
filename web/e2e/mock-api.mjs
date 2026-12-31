@@ -49,6 +49,8 @@ export const LEARNINGS_FIXTURE = [
   },
 ];
 
+const LATE_MS = Number(process.env.MOCK_DELAY_MS ?? 0);
+
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
@@ -977,6 +979,7 @@ export function createMockApi() {
     if (state.setup?.uploadStops && url.pathname === '/setup/import/file') return void req.once('data', () => req.socket.destroy());
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
+    if (LATE_MS) await new Promise((resolve) => { setTimeout(resolve, LATE_MS); });
     const raw = Buffer.concat(chunks).toString('utf8');
     let body = null;
     try { body = raw ? JSON.parse(raw) : null; } catch { body = raw; }

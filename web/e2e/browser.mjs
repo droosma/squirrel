@@ -35,6 +35,18 @@ export function findBrowser() {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const WAIT_MS = 30000;
+
+export async function until(read, what, timeout = WAIT_MS) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = read();
+    if (value) return value;
+    await sleep(100);
+  }
+  throw new Error(`Timed out waiting for: ${what}`);
+}
+
 // Browsers that must not outlive this process. Each profile folder name carries the pid of its owner.
 const live = new Set();
 const PROFILE_PREFIX = 'squirrel-e2e-';
@@ -249,7 +261,7 @@ function page(send, sessionId, targetId) {
       return result.value;
     },
     /** Polls the expression until it returns a truthy value. Navigation errors count as "not yet". */
-    async waitFor(expression, { timeout = 10000, what = expression } = {}) {
+    async waitFor(expression, { timeout = WAIT_MS, what = expression } = {}) {
       const end = Date.now() + timeout;
       let last = null;
       while (Date.now() < end) {

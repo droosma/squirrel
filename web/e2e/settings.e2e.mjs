@@ -132,7 +132,7 @@ test('by keyboard: open the menu, reach Settings, Escape gives the focus back', 
   await p.press('Escape');
   await shows(`!document.querySelector('.account-menu').open`, 'closed');
   assert.equal(await p.evaluate(`document.activeElement.id`), 'account-button');
-  assert.equal(await accountName(), 'Account, 1 open request');
+  await shows(`document.getElementById('account-button').getAttribute('aria-label') === 'Account, 1 open request'`, 'the number of open requests');
 });
 
 test('the place of Settings is kept until the rights of a user are known', async () => {

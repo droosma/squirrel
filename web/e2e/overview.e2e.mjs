@@ -14,10 +14,13 @@ let p;
 const minutesAgo = (n) => new Date(Date.now() - n * 60_000).toISOString();
 const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); d.setHours(12, 0, 0, 0); return d.toISOString(); };
 const item = (id, fields = {}) => ({ id, url: `https://example.com/${id}`, title: `Link ${id}`, status: 'summarised', capturedAt: minutesAgo(1), summary: 'First sentence. Second sentence.', tags: ['secret-tag'], ...fields });
-const finds = (post, count, kind = 'tool') => Array.from({ length: count }, (_, i) => item(`${post}-f${i}`, {
-  title: `Find ${post} ${i}`, client: 'squirrel/found', thingKind: kind, url: `https://github.com/o/${post}-${i}`, sourceType: 'github',
-  foundVia: { id: post, title: `Link ${post}` }, capturedAt: minutesAgo(2),
-}));
+const finds = (post, count, kind = 'tool') => {
+  const capturedAt = minutesAgo(2);
+  return Array.from({ length: count }, (_, i) => item(`${post}-f${i}`, {
+    title: `Find ${post} ${i}`, client: 'squirrel/found', thingKind: kind, url: `https://github.com/o/${post}-${i}`, sourceType: 'github',
+    foundVia: { id: post, title: `Link ${post}` }, capturedAt,
+  }));
+};
 const SOURCES = [
   ['reel', 'instagram', 'https://instagram.com/reel/a/', 'Reel'], ['article', 'web', 'https://example.com/a', 'Article'], ['video', 'youtube', 'https://youtube.com/watch?v=a', 'Video'],
   ['repo', 'github', 'https://github.com/a/b', 'Repository'], ['paper', 'arxiv', 'https://arxiv.org/abs/1', 'Paper'], ['cast', 'podcast', 'https://example.com/e', 'Podcast'], ['book', 'web', 'https://www.goodreads.com/book/show/1', 'Book'],

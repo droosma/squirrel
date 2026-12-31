@@ -372,6 +372,7 @@ test('of two new answers "Show it" shows the last one, with the keyboard only', 
   await offered();
   await p.evaluate(`document.querySelector('.research-new button').focus({ preventScroll: true }); window.show = document.activeElement`);
   change({ status: 'running' });
+  await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Working on it')`, { what: 'the next run' });
   change({ status: 'ready', answer: 'The last answer [1].' });
   await p.waitFor(`document.querySelector('.research-state-line').textContent === 'Answer ready'`, { what: 'the second answer' });
   assert.equal(await p.evaluate(`document.activeElement === window.show`), true);
