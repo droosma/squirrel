@@ -48,7 +48,7 @@ public sealed class PipelineRunner(
 
         var runId = Guid.NewGuid().ToString();
         var plan = await PlanAsync(item, cancellationToken);
-        var context = new PipelineContext(item);
+        var context = new PipelineContext(item) { LeaseCheck = confirmLease };
         var start = await ResumeIndexAsync(item, plan, fromStep, context, cancellationToken);
 
         string? followUp = null;

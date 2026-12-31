@@ -74,6 +74,7 @@ If the worker does nothing (for example, it crashed), the job is visible again w
 | `IsEmpty(lanes)` | True when the queue holds no job in any of the given lanes (null = default lane): none visible, leased or delayed. Jobs in other lanes and poisoned jobs do not count. | — |
 
 The lease is lost when a later claim or an abandon, release or poison has the job, or when the job is gone.
+A worker confirms that it still holds a lease with `Renew`, before it writes ("Worker rules").
 
 **Questions about jobs** (`IJobQueries`).
 The PostgreSQL and in-memory queues answer them; the Storage Queue cannot (D47).
@@ -139,7 +140,12 @@ A transient failure leaves `progress` as it is; the retry sets it again.
   The renewal gives the write a whole lease, and a write takes less than that.
   A shutdown and the last allowed attempt renew the lease before they write the status too.
   The follow-up job needs no renewal: the run queues it after it stored the result, and a second follow-up job is safe.
-  What a handler writes into its own store during the step (knowledge, learnings, extracts, items) is not under this rule; a second run of the step is safe.
+- The handlers of the steps `distil`, `things`, `found`, `learnings` and `extracts` write into their own stores during the step: knowledge, learnings, extracts, items and their jobs, tags, research runs, the `screen` artifact, the old `repos` result and the result of a `found` run that stops half way.
+  Such a handler renews the lease directly before its first write, and again before each next group of writes that takes a call of a model in between.
+  A renewal that finds the lease lost stops the run, so a run that lost its lease before that renewal writes nothing there.
+  The `thing-answer` job does the same for its run of the step `found` and for the result that it stores.
+  A lease that is lost after the renewal does not stop the writes of that group; a second run of the step is safe.
+  The step `confirm` writes into the knowledge store without this renewal; a second run of the step is safe.
 - Shutdown during a run: the worker stops the run, sets the item status back to the status it had before the run and `progress` to null (when it is still `processing`), and releases the job (the attempt does not count).
 - A run that ends `blocked-quota` releases the job with `Worker:QuotaDelay`; any other finished run completes it.
   A `backfill` job is different: its run completes it and does not change the status of the item ("Backfill").
@@ -160,6 +166,7 @@ It checks these rules:
 | Rule in the model | Sentence of this contract |
 |---|---|
 | `LeaseHolderStores` | "Worker rules": a result of a step is stored by the run that holds the lease only. |
+| `LeaseHolderWrites` | "Worker rules": a handler renews the lease before it writes into its own store. |
 | `DeletedGetsNothing` | "Worker rules": later writes to a deleted item do nothing; the worker never creates an item again. |
 | `OneLane` | "Queue message", `lane`: a job has one lane; a knowledge step runs in lane `knowledge`, every other job in the lane of its item (a `backfill` job is in lane `knowledge`, "Backfill"). |
 | `FollowUpHasResult` | "The distil step and lane `knowledge`" 1: the follow-up job is queued after the run stored its result, so it starts at its step and does not call Claude for the summary again. |

@@ -100,6 +100,12 @@ public interface IKindJob
     Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, CancellationToken cancellationToken);
 
     /// <summary>
+    /// What the worker calls. A job that runs a step handler gives it <paramref name="confirmLease"/> (docs/pipeline-contract.md "Worker rules").
+    /// </summary>
+    Task<KindJobResult> RunAsync(ProcessingMessage message, bool finalAttempt, Func<CancellationToken, Task> confirmLease, CancellationToken cancellationToken) =>
+        RunAsync(message, finalAttempt, cancellationToken);
+
+    /// <summary>
     /// Called before <see cref="RunAsync"/> when the claim has more attempts than <see cref="WorkerOptions.MaxAttempts"/> (a killed worker or a lost
     /// lease used the last one). True: the job recorded its failure and the worker poisons it without work. False (the default): the job runs.
     /// </summary>
