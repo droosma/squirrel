@@ -354,7 +354,7 @@ public class ThingsStepTests
         var item = await SaveAsync();
         var cli = new QueueClaude(Recognised(
             Entry("Nap-Timer", said: "heard", rating: "9", seen: ["speech"]),
-            Entry("nap timer", maker: "Ada", said: "written", seen: ["caption"]),
+            Entry("nap timer", maker: "Ada", said: "written", rating: "1.", seen: ["caption"]),
             Entry("NapTimer", maker: "Bob", seen: ["caption"]),
             Entry("C++"), Entry("C#")), Chosen());
 
@@ -363,6 +363,28 @@ public class ThingsStepTests
         Assert.Equal(["nap timer", "NapTimer", "C++", "C#"], things.Select(t => t.Name));
         Assert.Equal(("Ada", "written", "9"), (things[0].Maker, things[0].Said, things[0].Rating));
         Assert.Equal(["caption", "speech"], things[0].Seen);
+    }
+
+    [Theory]
+    [InlineData("1.", null)]
+    [InlineData("#3", null)]
+    [InlineData("# 3.", null)]
+    [InlineData("No. 2", null)]
+    [InlineData("no.2", null)]
+    [InlineData("4.5", "4.5")]
+    [InlineData("5⭐", "5⭐")]
+    [InlineData("9/10", "9/10")]
+    [InlineData("4 out of 5", "4 out of 5")]
+    [InlineData("A-", "A-")]
+    [InlineData("#1 of 5 stars", "#1 of 5 stars")]
+    public async Task A_place_in_a_list_is_not_a_rating(string given, string? kept)
+    {
+        var item = await SaveAsync();
+        var cli = new QueueClaude(Recognised(Entry("Alpha", rating: given)), Chosen());
+
+        var things = Things(await Step(cli, Offering("https://github.com/acme/alpha")).RunAsync(new PipelineContext(item), Ct));
+
+        Assert.Equal(kept, Assert.Single(things).Rating);
     }
 
     [Fact]

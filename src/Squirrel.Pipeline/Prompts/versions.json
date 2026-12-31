@@ -14,6 +14,6 @@
   "things.article-check": { "version": 1, "hash": "d74cd1956177c116" },
   "things.article-choose": { "version": 4, "hash": "b35dafe4a6ddf834" },
   "things.choose": { "version": 1, "hash": "df106f763457ed7e" },
-  "things.recognise": { "version": 2, "hash": "3eb220a5530f9963" },
+  "things.recognise": { "version": 3, "hash": "152da78276df72e0" },
   "things.screen": { "version": 1, "hash": "540f9f0e002d7101" }
 }
