@@ -39,6 +39,34 @@ public class EventOrdersTests
         Assert.Equal(first.Message, again.Message);
     }
 
+    private static Task CheckFixedAsync(string[] order, Func<Counter, Task>? atEnd = null) =>
+        EventOrders.CheckFixedAsync(() => Task.FromResult(new Counter()), Events, order, c =>
+        {
+            RuleBrokenException.Unless(c.Value < 3, "BelowThree");
+            return Task.CompletedTask;
+        }, atEnd);
+
+    [Fact]
+    public async Task A_fixed_order_checks_the_rules_after_each_event_and_at_the_end()
+    {
+        await CheckFixedAsync(["add", "add", "clear", "add"]);
+
+        var after = await Assert.ThrowsAsync<RuleBrokenException>(() => CheckFixedAsync(["add", "add", "add", "clear"]));
+        Assert.Equal("BelowThree", after.Rule);
+        var end = await Assert.ThrowsAsync<RuleBrokenException>(
+            () => CheckFixedAsync(["add"], _ => throw new RuleBrokenException("EndsAtZero")));
+        Assert.Equal("EndsAtZero", end.Rule);
+    }
+
+    [Fact]
+    public async Task A_fixed_order_fails_for_an_event_that_cannot_happen_or_has_no_event()
+    {
+        var never = await Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() => CheckFixedAsync(["never"]));
+        Assert.Contains("'never' cannot happen now", never.Message);
+        var unknown = await Assert.ThrowsAsync<ArgumentException>(() => CheckFixedAsync(["jump"]));
+        Assert.Contains("'jump'", unknown.Message);
+    }
+
     [Fact]
     public async Task A_rule_at_the_end_fails_the_order_too()
     {
