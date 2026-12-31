@@ -13,8 +13,7 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 die() { echo "$*" >&2; exit 1; }
 log() { echo "==> $*"; }
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -q >/dev/null
-apt-get install -y -q --no-install-recommends ca-certificates curl >/dev/null
+sh /src/deploy/retry.sh "the Ubuntu package server (ca-certificates, curl)" sh -c 'dpkg --configure -a && apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates curl' >/dev/null || exit 1
 load() { eval "$(sed -n "/^$1() {/,/^}/p" "$INSTALL/squirrel-install.sh")"; }
 
 # Packages exist: the install_packages list.
@@ -23,7 +22,7 @@ pkgs="$(sed -n 's/^    apt_get install \(.*\) >\/dev\/null$/\1/p' "$INSTALL/squi
 check "packages exist" "apt-get install --simulate $pkgs >/dev/null"
 
 # Units are valid.
-apt-get install -y -q --no-install-recommends systemd postgresql nftables >/dev/null 2>&1
+sh /src/deploy/retry.sh "the Ubuntu package server (systemd, postgresql, nftables)" sh -c 'dpkg --configure -a && apt-get install -y -q --no-install-recommends systemd postgresql nftables >/dev/null 2>&1'
 useradd --system --no-create-home --shell /usr/sbin/nologin --user-group squirrel
 useradd --system --no-create-home --shell /usr/sbin/nologin --user-group squirrel-worker
 cp /bin/true /usr/bin/dotnet

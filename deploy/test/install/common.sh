@@ -132,15 +132,15 @@ docker cp deploy/test/other-artifact.sigstore.json "$LXC:/root/"
 # start_containers: the network, the server that stands in for the LXC (not installed yet), its two neighbours and the terminals.
 start_containers() {
 echo "== Starting the containers"
-docker build -q -t "$IMAGE" -f deploy/test/lxc-emulation.Dockerfile deploy/test >/dev/null
+sh deploy/retry.sh "the Ubuntu package server (test image)" docker build -q -t "$IMAGE" -f deploy/test/lxc-emulation.Dockerfile deploy/test >/dev/null
 create_network
 start_lxc
 # The two stand-ins below are Alpine only because the image is small and has busybox httpd. They are test helpers, not the product OS (D87).
 docker run -d --name "$NGINX" --network "$NET" --ip "$NGINX_IP" alpine:3.25 sleep infinity >/dev/null
 # Another LAN host with a web server: the LXC must not reach it (INST-3).
 docker run -d --name "$OTHER" --network "$NET" --ip "$OTHER_IP" alpine:3.25 sleep infinity >/dev/null
-timeout 120 docker exec $NGINX apk add -q curl
-timeout 120 docker exec $OTHER apk add -q curl busybox-extras
+docker exec -i $NGINX sh -s -- "the Alpine package server (curl)" apk add -q curl < deploy/retry.sh
+docker exec -i $OTHER sh -s -- "the Alpine package server (curl, busybox-extras)" apk add -q curl busybox-extras < deploy/retry.sh
 docker exec -d $OTHER sh -c 'mkdir -p /www && echo lan > /www/index.html && exec httpd -f -p 8081 -h /www'
 prepare_lxc
 # A pty stands in for each terminal of the LXC, as Proxmox binds one to it. /tmp/<name>.in types on it, /tmp/<name>.out

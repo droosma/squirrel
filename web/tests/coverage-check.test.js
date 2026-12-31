@@ -13,7 +13,8 @@ const script = join(root, 'tools/coverage-check.mjs');
 const lines = (count) => Array.from({ length: count }, (_, i) => `var a${i + 1} = ${i + 1};`);
 
 // `before` and `after` map a path to its lines (null deletes). `hits` maps a path to { line: hits | [hits, ...branchHits per report] }.
-function run({ before = {}, after = {}, moves = [], hits, reports = 1 }) {
+// `later` is the `hits` of each report after the first.
+function run({ before = {}, after = {}, moves = [], hits, later = hits, reports = 1 }) {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'coverage-check-')));
   const results = join(repo, '.results');
   const git = (...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'pipe' });
@@ -42,7 +43,7 @@ function run({ before = {}, after = {}, moves = [], hits, reports = 1 }) {
     put(after);
     commit();
     for (let i = 0; i < reports; i++) {
-      const module = Object.fromEntries(Object.entries(hits).map(([path, numbers]) => {
+      const module = Object.fromEntries(Object.entries(i === 0 ? hits : later).map(([path, numbers]) => {
         const data = { Lines: {}, Branches: [] };
         for (const [number, value] of Object.entries(numbers)) {
           const [count, ...perReport] = [value].flat();
@@ -128,6 +129,17 @@ test('a changed line with a branch that no test takes fails', () => {
 
 test('the branches and lines of all reports count together', () => {
   const { status, out } = run({ after: { [file]: ['if (x) Run();'] }, hits: { [file]: { 1: [3, [3, 0], [0, 1]] } }, reports: 2 });
+  assert.equal(status, 0, out);
+});
+
+test('a hit in one report counts when a later report has none', () => {
+  const { status, out } = run({ after: { [file]: ['Run();'] }, hits: { [file]: { 1: 5 } }, reports: 2, later: { [file]: { 1: 0 } } });
+  assert.equal(status, 0, out);
+});
+
+test('an untested line of a migration does not stop a change', () => {
+  const migration = 'src/P/Migrations/M.cs';
+  const { status, out } = run({ after: { [migration]: ['Boom();'] }, hits: { [file]: { 1: 1 }, [migration]: { 1: 0 } } });
   assert.equal(status, 0, out);
 });
 

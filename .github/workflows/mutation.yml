@@ -53,11 +53,11 @@ jobs:
         with:
           global-json-file: global.json
       - name: Restore tools
-        run: dotnet tool restore
+        run: sh deploy/retry.sh "nuget.org (tool restore)" dotnet tool restore
       # Without it the tests of the screen reader are skipped and its mutants survive.
       - name: Install ffmpeg
         if: endsWith(matrix.tests, 'Squirrel.Worker.Tests')
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        run: sudo sh deploy/retry.sh "the Ubuntu package server (ffmpeg)" sh -c 'dpkg --configure -a && apt-get update && apt-get install -y --no-install-recommends ffmpeg'
       - name: Stryker (${{ matrix.name }})
         working-directory: ${{ matrix.tests }}
         run: dotnet stryker --config-file "${{ matrix.config }}" --output "$GITHUB_WORKSPACE/stryker-${{ matrix.name }}"

@@ -3,9 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const offOnPurpose = {
-  mutation: 'Switched on by hand after the merge of #1146; this line then goes.',
-};
+export const offOnPurpose = {};
 
 export function parseWorkflows(text) {
   return text.split('\n').filter(Boolean).map((line) => {

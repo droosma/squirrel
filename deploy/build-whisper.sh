@@ -28,7 +28,7 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 
 docker run --rm -v "$out:/out" -v "$(dirname "$(readlink -f "$0")"):/deploy:ro" -e CHECK_MODEL_SHA256="$CHECK_MODEL_SHA256" -e TAG="$WHISPER_TAG" -e SRC_SHA256="$WHISPER_SRC_SHA256" -e FLAGS="$flags" -e OWNER="$(id -u):$(id -g)" ubuntu:24.04 sh -ec '
-    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends build-essential cmake curl ca-certificates >/dev/null
+    sh /deploy/retry.sh "the Ubuntu package server (build tools)" sh -c "dpkg --configure -a && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends build-essential cmake curl ca-certificates" >/dev/null
     curl -fsSL --retry 3 -o /src.tgz "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/$TAG.tar.gz"
     if [ -n "$SRC_SHA256" ]; then echo "$SRC_SHA256  /src.tgz" | sha256sum -c -; fi
     mkdir /src && tar -xzf /src.tgz -C /src --strip-components=1 && cd /src
@@ -37,7 +37,7 @@ docker run --rm -v "$out:/out" -v "$(dirname "$(readlink -f "$0")"):/deploy:ro" 
     cp build/bin/whisper-cli /out/whisper-cli
     # CI check: the x64 binary must hold no instruction outside the Ivy Bridge set, and must run on that CPU model (qemu raises SIGILL for BMI2 there).
     if [ "$(uname -m)" = x86_64 ]; then
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends binutils qemu-user >/dev/null
+        sh /deploy/retry.sh "the Ubuntu package server (binutils, qemu)" sh -c "dpkg --configure -a && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends binutils qemu-user" >/dev/null
         sh /deploy/check-whisper-isa.sh /out/whisper-cli
         curl -fsSL --retry 3 -o /tiny.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin
         echo "$CHECK_MODEL_SHA256  /tiny.bin" | sha256sum -c -
