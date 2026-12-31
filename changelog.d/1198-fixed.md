@@ -1,1 +1,0 @@
-- The finds of a post stand in the order of the post in the rows below it too, so a top 10 is no longer upside down and agrees with the names in its box (#1198).

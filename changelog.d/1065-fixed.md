@@ -1,1 +1,0 @@
-- On your own server, `squirrel-try` no longer waits for jobs that are planned for later, so a try starts while older links wait for a new version. While it waits it says how many jobs are running, and after 10 minutes how to go on with `--no-wait` (#1065).
