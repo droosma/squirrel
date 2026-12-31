@@ -77,7 +77,7 @@ test('a browser that opens its port at the second start: the start succeeds and 
   const chrome = falseChrome(t, `if (start === 1) {${HANGS}} else {${OPENS_PORT}}`);
   const said = warnings(t);
   const browser = await launch({ exe: chrome.exe, startTimeoutMs: 2000 });
-  t.after(() => browser.close());
+  t.after(() => existsSync(browser.profile) && browser.close()); // only when an assert below failed
   assert.equal(said().length, 1);
   assert.match(said()[0], /^Chrome start 1 of 3 failed: no DevTools port after \d+\.\d s, processes running: (1|unknown)\n/);
   assert.match(said()[0], /stderr \(last 40 lines\):\nline 11 of start 1\n[\s\S]*line 50 of start 1$/);
