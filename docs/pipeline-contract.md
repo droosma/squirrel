@@ -720,7 +720,7 @@ A case has these fields, and no other field:
 | `tools` | The names of the things of kind `tool` of step `things` |
 | `things` | By kind name, the names that the post presents, for example `{ "film": ["Arrival"] }` |
 | `repositories` | The repositories that step `found` gets |
-| `extracts` | An object: for a kind with a file `extracts.<name>.md`, by its name, the texts of its entries. Another name is a wrong case file |
+| `extracts` | An object: for the kind `facts` and for each kind with a file `extracts.<name>.md`, by its name, the texts of its entries. Another name is a wrong case file |
 
 A field that a case does not have is not scored.
 A list is the complete answer: each other result is "not expected".
@@ -742,7 +742,11 @@ A list is the complete answer: each other result is "not expected".
   Each learning counts for one text only.
   A learning that is the same as none of the `learnings` of the case is "not expected", also when it is the same as a text of `apart` or `together`.
 - **Kinds.**
-  A run of a case makes the call of a kind only when a case of the link has `extracts.<name>`.
+  A run of a case makes the call of a kind with a file only when a case of the link has `extracts.<name>`.
+  The entries of `facts` are those that the step `learnings` of this run stored in memory, so they cost no call for the extraction.
+  They have the one compare call of each kind, and their row in the table is `extracts.facts`, with the calls and characters of that compare call only.
+  A case without `extracts.facts` has no row and no compare call for facts.
+  A link for which `learnings` takes no facts ("Step `learnings`") gives none, so each expected fact of it is missing.
   An entry counts as found as a learning does, with the compare call of its own for each case and kind.
   The table has the step `extracts.<name>`.
   For a kind with a file and no case with entries, the command says `extracts.<name>: no expected entries`.

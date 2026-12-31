@@ -273,6 +273,8 @@ case                                  step              found      missing  not 
 
 For a kind with a file and no case with expected entries, it makes no call and says `extracts.caveats: no expected entries`.
 
+The kind `facts` has no file. A case lists its expected facts in the same way, under `facts`. The command scores the facts that the `learnings` run of the case stored, so the only extra call is the compare call. The table has the line `extracts.facts`. The article case has expected facts, so a run of it now has this line also. The outputs in "Score it" are from before.
+
 ## Add a kind
 
 A kind of thing is one more sort of thing that an Instagram post or a YouTube video presents by name, such as tools or books ([pipeline-contract.md](pipeline-contract.md#things)). It is not a kind of extract. It needs no migration, no new page and no change in a client. It is one file, one case, a try and a release.

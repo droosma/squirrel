@@ -2,5 +2,12 @@
   "url": "https://claude.dev/blog/rethinking-claude-code-best-practices/",
   "why": "The article of the third reel (#919)",
   "learnings": ["Enforce hard rules with mechanisms, not with text", "Keep prompts and memory files short"],
-  "apart": [["Set deny rules for actions you cannot undo", "Enforce hard rules with mechanisms, not with text"]]
+  "apart": [["Set deny rules for actions you cannot undo", "Enforce hard rules with mechanisms, not with text"]],
+  "extracts": {
+    "facts": [
+      "In an Anthropic study, people caught about 14% of planted dangerous commands in a permission prompt, and auto mode blocked 89% of them",
+      "Auto mode became the default permission mode of Claude Code in August",
+      "In a Stop hook, exit code 2 sends Claude back to fix the problem, and exit code 1 or another error lets Claude finish"
+    ]
+  }
 }
