@@ -11,6 +11,19 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.33.0] - 2026-12-31
+
+Squirrel writes down the general idea of an article and not only its examples, and it keeps learnings apart that are not the same. Your older links get this step by step.
+
+### Changed
+
+- `squirrel-try --cases` can now make more than 200 calls: it asks once and runs them in batches. After a usage limit, `--resume <file>` runs only what is left, a case file can name other names that count as the same, and the command says when there is no GitHub token (#1187)
+- Learnings name the general advice of an article more often, next to its cases. After the update, older links get their learnings again, within the daily limit; that uses calls of your Claude plan. (#1245)
+
+### Fixed
+
+- Squirrel joins a general advice and one case of it less often, so a tick on the one does not mark the other as known. After the update, older links get their learnings again, within the daily limit; that uses calls of your Claude plan. (#1246)
+
 ## [0.32.0] - 2026-12-31
 
 Listen to a saved article: tap Read aloud beside Start, and the text follows the voice. You choose the voice and the speed.

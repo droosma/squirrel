@@ -1,1 +1,0 @@
-- Squirrel joins a general advice and one case of it less often, so a tick on the one does not mark the other as known. After the update, older links get their learnings again, within the daily limit; that uses calls of your Claude plan. (#1246)
