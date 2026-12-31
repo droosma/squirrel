@@ -291,4 +291,31 @@ public partial class VaultSyncJobTests
         Assert.NotNull(w.File("Ada"));
         Assert.Contains("aliases: []", w.Text("A tool page"));
     }
+
+    [Fact]
+    public async Task An_item_gets_both_names_of_a_tool_and_keeps_them_when_the_post_no_longer_lists_the_thing()
+    {
+        var w = await WorldAsync();
+        await PostAsync(w, "reel", "Reel");
+        await w.ItemAsync("tool", "A tool page", minute: 1);
+        await w.ItemAsync("book", "A book page", minute: 2);
+        await EntityAsync(w, "project", "Lazygit", [], ["reel"]);
+        await EntityAsync(w, "project", "jesseduffield/lazygit", [], ["tool"]);
+        await EntityAsync(w, "book", "Victorious", [], ["reel"]);
+        await FoundAsync(w, "reel", new Thing("tool", "tool", "Lazygit", EntityName: "jesseduffield/lazygit"), new Thing("book", "book", "Victorious"));
+        // A later run of `things` words the names anew: the `found` result still names the items.
+        await w.Captures.AddAsync("reel", new CaptureStep(PipelineSteps.Things, "Things", "1", StepStatus.Done, null, null,
+            JsonSerializer.SerializeToElement(new { things = Array.Empty<object>() }), null), Ct);
+
+        await w.RunAllAsync();
+
+        Assert.Contains("aliases: [\"Lazygit\"]", w.Text("A tool page"));
+        Assert.Contains("aliases: [\"Victorious\"]", w.Text("A book page"));
+
+        await FoundAsync(w, "reel", new Thing("tool", "tool", "Lazygit", EntityName: "jesseduffield/lazygit"), new Thing("book", "book", "Victorious"));
+        await w.RunAllAsync();
+
+        Assert.Contains("aliases: [\"Lazygit\", \"jesseduffield/lazygit\"]", w.Text("A tool page"));
+        NoBrokenLink(w);
+    }
 }
