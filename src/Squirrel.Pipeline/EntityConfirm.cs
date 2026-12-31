@@ -58,6 +58,7 @@ public sealed class EntityConfirm(IKnowledgeStore knowledge, IGitHubClient githu
                 await using (var hold = await knowledge.HoldItemAsync(item.Id, cancellationToken))
                 {
                     var current = hold is null ? owner : await options.InstanceOwner.HeldAsync(hold.Owner, cancellationToken);
+                    await context.ConfirmLeaseAsync(cancellationToken);
                     var written = await knowledge.SetEntityCheckAsync(current, entity.Id, url, status, cancellationToken);
                     if (!written && current != owner)
                     {

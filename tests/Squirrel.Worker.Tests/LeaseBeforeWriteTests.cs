@@ -172,6 +172,56 @@ public sealed class LeaseBeforeWriteTests : IDisposable
             NullLogger<ItemExtracts>.Instance));
     }
 
+    [Fact]
+    public async Task Confirm_writes_no_check_for_the_entity_whose_request_lost_the_lease()
+    {
+        ItemLink Link(string name) => new($"https://github.com/acme/{name}", LinkStatus.Confirmed, $"acme/{name}");
+        await items.CreateIfAbsentAsync(Items.New("a") with { Owner = new ItemOwner("github", "1"), Links = [Link("alpha"), Link("beta")] }, Ct);
+        var ids = new List<string>();
+        foreach (var name in new[] { "alpha", "beta" })
+        {
+            var entity = await knowledge.UpsertEntityAsync(Me, "project", name, [], Ct);
+            Assert.True(await knowledge.AddLinkAsync(Me, new KnowledgeLink("item-entity", "a", entity.Id, "model", "a"), Ct));
+            ids.Add(entity.Id);
+        }
+
+        async Task<(string?, string?)> UrlsAsync() => ((await knowledge.GetEntityAsync(Me, ids[0], Ct))!.Url, (await knowledge.GetEntityAsync(Me, ids[1], Ct))!.Url);
+
+        var github = new Repositories(name =>
+        {
+            if (name == "beta")
+            {
+                Steal();
+            }
+        });
+        var processor = Processor(new EntityConfirm(Tap<IKnowledgeStore>(), github, new ConfirmOptions(Me)));
+        await EnqueueAsync();
+
+        Assert.True(await processor.ProcessNextAsync(Ct));
+
+        Assert.True(stolen);
+        Assert.Empty(writes);
+        Assert.Equal(("https://github.com/acme/alpha", null), await UrlsAsync());
+        time.Now += options.Lease + TimeSpan.FromSeconds(1);
+        Assert.True(await processor.ProcessNextAsync(Ct));
+        Assert.Equal(("https://github.com/acme/alpha", "https://github.com/acme/beta"), await UrlsAsync());
+        Assert.Equal(CaptureStatus.Processed, (await items.GetAsync("a", Ct))!.Status);
+        Assert.True(await queue.IsEmptyAsync([QueueLanes.Knowledge], Ct));
+    }
+
+    private sealed class Repositories(Action<string> asked) : IGitHubClient
+    {
+        public Task<GitHubRepo?> GetRepoAsync(string owner, string name, CancellationToken cancellationToken)
+        {
+            asked(name);
+            return Task.FromResult<GitHubRepo?>(new GitHubRepo($"{owner}/{name}", $"https://github.com/{owner}/{name}"));
+        }
+
+        public Task<string?> GetReadmeAsync(string owner, string repo, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<GitHubRepo>> SearchReposAsync(string query, int max, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
     private static readonly IReadOnlyList<ThingKind> Tools =
         [ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]).Single(k => k.Name == ThingKind.Tool)];
 
@@ -303,10 +353,7 @@ public sealed class LeaseBeforeWriteTests : IDisposable
         Assert.Single(await steps.ListAsync("a", Ct), s => s.Step == PipelineSteps.Found);
     }
 
-    /// <summary>
-    /// Every handler that writes into a store of its own calls <see cref="PipelineContext.ConfirmLeaseAsync"/>. The one exception is in
-    /// the contract: <c>confirm</c>.
-    /// </summary>
+    /// <summary>Every handler that writes into a store of its own calls <see cref="PipelineContext.ConfirmLeaseAsync"/>.</summary>
     [Fact]
     public void Each_handler_with_writes_of_its_own_calls_the_check()
     {
@@ -319,7 +366,7 @@ public sealed class LeaseBeforeWriteTests : IDisposable
         var writers = handlers.Where(h => h.Calls.Any(IsStoreWrite)).ToList();
         var unchecked_ = writers.Where(h => h.Calls.All(m => m.Name != nameof(PipelineContext.ConfirmLeaseAsync))).Select(h => h.Name);
 
-        Assert.Equal(["EntityConfirm"], unchecked_);
+        Assert.Empty(unchecked_);
         Assert.Equal(["EntityConfirm", "FoundItems", "ItemExtracts", "ItemLearnings", "KnowledgeDistil", "ThingsStep"], writers.Select(w => w.Name).Order(StringComparer.Ordinal));
     }
 
