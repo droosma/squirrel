@@ -22,6 +22,22 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         return Task.FromResult(true);
     }
 
+    /// <summary>Runs once before the next compare of AddIfCountAsync, as a second writer would.</summary>
+    public Action? BeforeAddIfCount { get; set; }
+
+    public Task<bool> AddIfCountAsync(string itemId, CaptureStep step, int count, CancellationToken cancellationToken)
+    {
+        var other = BeforeAddIfCount;
+        BeforeAddIfCount = null;
+        other?.Invoke();
+        return History.Count(h => h.ItemId == itemId && h.Step.Step == step.Step) == count
+            ? AddAsync(itemId, step, cancellationToken)
+            : Task.FromResult(false);
+    }
+
+    public Task<IReadOnlyList<string>> ListItemIdsAsync(string step, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<string>>(History.Where(h => h.Step.Step == step).Select(h => h.ItemId).Distinct().ToList());
+
     Task<IReadOnlyList<CaptureStep>> IStepStore.ListAsync(string itemId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<CaptureStep>>(History.Where(h => h.ItemId == itemId).Select(h => h.Step).ToList());
 

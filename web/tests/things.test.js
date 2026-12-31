@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { factsOf, groupsOf, siteOf, thingsOf } from '../lib/things.js';
+import { factsOf, groupsOf, siteOf, thingsOf, isMaking, pendingWords } from '../lib/things.js';
 import { sightingsOf, subjectsOf } from '../lib/learnings.js';
 
 const thing = (over) => ({ kind: 'book', label: 'Books', name: 'Dune', maker: null, said: null, rating: null, status: 'confirmed', url: 'https://www.goodreads.com/book/isbn/1', title: 'Dune', details: {}, itemId: null, ...over });
@@ -49,4 +49,17 @@ test('sightingsOf: the posts that name a thing, with their words; a thing of a p
   assert.deepEqual(sightingsOf({ related }).map((p) => [p.href, p.about, p.said, p.rating]), [['/link.html?id=reel', 'reel · Ada', 'Read it', '10/10']]);
   assert.equal(subjectsOf({ related, things: [thing({ itemId: 'book' })] }), null);
   assert.equal(subjectsOf({ related, things: null }).cards.length, 1);
+});
+
+test('a thing waits for its link: now, or tomorrow at the limit of the day', () => {
+  const thing = (over) => thingsOf({ things: [{ kind: 'book', name: 'A', status: 'confirmed', ...over }] })[0];
+  const now = thing({ pending: true });
+  const tomorrow = thing({ pending: true, waits: 'daily-limit' });
+  const made = thing({ pending: true, itemId: 'x' });
+
+  assert.equal(pendingWords(now), 'Making a link of it…');
+  assert.equal(pendingWords(tomorrow), "Tomorrow: today's limit is reached");
+  assert.equal(pendingWords(made), null);
+  assert.equal(isMaking([made, tomorrow]), false);
+  assert.equal(isMaking([tomorrow, now]), true);
 });

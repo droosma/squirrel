@@ -4,7 +4,7 @@ namespace Squirrel.Core;
 
 /// <summary>A thing of a post as the client reads it (capture contract "`things` (v32)").</summary>
 public sealed record ThingInfo(string Kind, string Label, string Name, string? Maker, string? Said, string? Rating, IReadOnlyList<string> Seen,
-    string Status, string? Url, string? Title, IReadOnlyDictionary<string, JsonElement> Details, string? ItemId);
+    string Status, string? Url, string? Title, IReadOnlyDictionary<string, JsonElement> Details, string? ItemId, bool Pending = false, string? Waits = null);
 
 /// <summary>The thing that an item is of (capture contract "`thing` (v32)").</summary>
 public sealed record ItemThing(string Kind, string Label, string Name, string? Maker, IReadOnlyDictionary<string, JsonElement> Details);
@@ -15,7 +15,11 @@ public sealed record ThingLabels(IReadOnlyDictionary<string, string> ByKind);
 /// <summary>The artifact <c>thing</c>: the text of a thing that stands for the page of its item. <c>Made</c> says that Squirrel made the text.</summary>
 public sealed record ThingContent(string Kind, string Text, bool Made);
 
-public sealed record ThingAnswer(string Kind, string Name, string? Maker, string Url, string? Title, string Answer)
+/// <summary>
+/// One answer on a guess. <paramref name="Seq"/> goes up with each answer of the post; <paramref name="At"/> is its time.
+/// An answer of an earlier release has neither: <see cref="Of"/> gives it 0 and the time of its result.
+/// </summary>
+public sealed record ThingAnswer(string Kind, string Name, string? Maker, string Url, string? Title, string Answer, long Seq = 0, string? At = null)
 {
     public const string Yes = "yes";
     public const string No = "no";
@@ -33,7 +37,9 @@ public sealed record ThingAnswer(string Kind, string Name, string? Maker, string
 
         return array.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object)
             .Select(e => Text(e, "kind") is { } kind && Text(e, "name") is { } name && Text(e, "url") is { } url && Text(e, "answer") is Yes or No
-                ? new ThingAnswer(kind, name, Text(e, "maker"), url, Text(e, "title"), Text(e, "answer")!)
+                ? new ThingAnswer(kind, name, Text(e, "maker"), url, Text(e, "title"), Text(e, "answer")!,
+                    e.TryGetProperty("seq", out var seq) && seq.ValueKind == JsonValueKind.Number && seq.TryGetInt64(out var number) ? number : 0,
+                    Text(e, "at") ?? answers.FinishedAt)
                 : null)
             .OfType<ThingAnswer>().ToList();
     }
@@ -63,10 +69,47 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
     public bool Is(string kind, string name, string? maker) =>
         Kind == kind && Key(Name) == Key(name) && (Maker is null || maker is null || Key(Maker) == Key(maker));
 
+    // The name of an article is written anew in each run: its answer is also found by its address.
+    private IReadOnlyList<ThingAnswer> Mine(IReadOnlyList<ThingAnswer> answers) =>
+        answers.Where(a => Is(a.Kind, a.Name, a.Maker) || (Kind == ArticleKind && a.Kind == Kind && a.Url == Url)).ToList();
+
+    /// <summary>
+    /// What a yes still waits for (pipeline contract "Answers on a guess"): null when the thing has no yes, or its item is made, or no run will make it.
+    /// <paramref name="found"/> is the latest <c>found</c> result of the post. The thing is one of <see cref="Of"/>, with its answers applied.
+    /// </summary>
+    public ThingWait? Waiting(IReadOnlyList<ThingAnswer> answers, CaptureStep? found, DateTimeOffset now)
+    {
+        if (Status != ToolStatus.Confirmed || Mine(answers).LastOrDefault(a => a.Answer == ThingAnswer.Yes) is not { } yes)
+        {
+            return null;
+        }
+
+        var root = found?.Result is { ValueKind: JsonValueKind.Object } result ? result : (JsonElement?)null;
+        var entries = root is { } r && r.TryGetProperty("found", out var array) && array.ValueKind == JsonValueKind.Array
+            ? array.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object && String(e, "kind") is { } kind && String(e, "name") is { } name
+                && Is(kind, name, String(e, "maker"))).ToList()
+            : [];
+        var skipped = entries.Select(e => String(e, "skipped")).ToList();
+        if (entries.Any(e => String(e, "itemId") is not null))
+        {
+            return null;
+        }
+
+        if (skipped.Contains(FoundSkips.DailyLimit))
+        {
+            // The limit is over at midnight: then the thing waits for the job again.
+            var today = found!.FinishedAt is { } at && CaptureValidator.ParseTimestamp(at)?.UtcDateTime.Date == now.UtcDateTime.Date;
+            return new ThingWait(yes, today);
+        }
+
+        var seen = found?.Status == StepStatus.Done && root is { } done && done.TryGetProperty(FoundSkips.AnswersSeen, out var last)
+            && last.ValueKind == JsonValueKind.Number ? last.GetInt64() : -1;
+        return seen >= yes.Seq ? null : new ThingWait(yes, false);
+    }
+
     private StoredThing With(IReadOnlyList<ThingAnswer> answers)
     {
-        // The name of an article is written anew in each run: its answer is also found by its address.
-        var mine = answers.Where(a => Is(a.Kind, a.Name, a.Maker) || (Kind == ArticleKind && a.Kind == Kind && a.Url == Url)).ToList();
+        var mine = Mine(answers);
         if (Status != ToolStatus.Confirmed && mine.LastOrDefault(a => a.Answer == ThingAnswer.Yes) is { } yes)
         {
             var confirmed = this with { Status = ToolStatus.Confirmed, Url = yes.Url, Title = yes.Title };
@@ -129,6 +172,18 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
 
     private static string? String(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+}
+
+/// <summary>A yes that has no item yet. <paramref name="DailyLimit"/>: the limit of this day stopped the item.</summary>
+public sealed record ThingWait(ThingAnswer Answer, bool DailyLimit);
+
+/// <summary>Words of a <c>found</c> result that more than the step reads.</summary>
+public static class FoundSkips
+{
+    public const string DailyLimit = "daily-limit";
+
+    /// <summary>The highest <see cref="ThingAnswer.Seq"/> that the run read.</summary>
+    public const string AnswersSeen = "answersSeen";
 }
 
 /// <summary>One entry of a <c>found</c> result that names an item of a thing. An earlier release names a tool in <c>tool</c>, with no kind.</summary>

@@ -34,6 +34,9 @@ public static class JobKinds
     /// <summary><c>ItemId</c> is <see cref="VaultSyncItemId"/>. It runs in lane <c>knowledge</c> (docs/pipeline-contract.md "Vault sync").</summary>
     public const string VaultSync = "vault-sync";
 
+    /// <summary>A job of these kinds can wait for hours, so it does not count where an empty queue starts work (the sweep, the backfill).</summary>
+    public static readonly IReadOnlyCollection<string> MayWaitLong = [VaultSync, ThingAnswer];
+
     public static string VaultSyncItemId(ItemOwner owner) => $"{owner.Provider}:{owner.UserId}";
 
     public static ProcessingMessage VaultSyncMessage(ItemOwner owner) =>

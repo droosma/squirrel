@@ -277,7 +277,7 @@ public class FoundThingsTests
 
         public Task<bool> HasWaitingAsync(string kind, string itemId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, string exceptKind, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, IReadOnlyCollection<string> exceptKinds, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class FailingContent : IContentStore

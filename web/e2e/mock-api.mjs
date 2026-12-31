@@ -794,6 +794,7 @@ export function createMockApi() {
         if (--made.reads > 0) continue;
         state.making.splice(state.making.indexOf(made), 1);
         made.thing.itemId = `made-${made.thing.name.toLowerCase().replaceAll(' ', '-')}`;
+        Object.assign(made.thing, { pending: false, waits: null });
         seed([{ id: made.thing.itemId, url: made.thing.url, title: made.thing.name, status: 'summarised' }]);
       }
       return item ? send(res, 200, fullItem(item)) : send(res, 404, { error: 'not-found', message: 'No such item.' });
@@ -804,7 +805,7 @@ export function createMockApi() {
       if (!item) return send(res, 404, { error: 'not-found', message: 'No such item.' });
       if (!thing) return send(res, 409, { error: 'no-guess', message: 'The item has no such guess.' });
       if (body.answer === 'yes') {
-        thing.status = 'confirmed';
+        Object.assign(thing, { status: 'confirmed', pending: true, waits: null });
         state.making.push({ thing, reads: 2 });
       } else {
         Object.assign(thing, { status: 'none', url: null, title: null });

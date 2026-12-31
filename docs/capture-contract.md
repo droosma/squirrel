@@ -1,4 +1,4 @@
-# Capture contract v40
+# Capture contract v41
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file.
@@ -8,6 +8,13 @@ Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/p
 
 Targets: the self-hosted host implements every endpoint.
 Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v41
+
+v41 shows that the item of a `yes` on a guess is not there yet: each entry of `things` has the fields `pending` and `waits` ("`things` (v32)"), and the server makes the item also when the first try fails ([#1196](https://github.com/droosma/squirrel/issues/1196)).
+It is additive: no field or route of v40 goes away, and the `schemaVersion` of capture bodies stays 2.
+A client of an earlier release ignores them.
+Self-hosted host only (D47).
 
 ## What is new in v40
 
@@ -127,7 +134,7 @@ Self-hosted host only: the Azure host has no such route (D47).
 
 | Answer | What the item shows from then on |
 |---|---|
-| `yes` | The thing is `confirmed` at that address, also after a new run that is less sure or guesses another address; it then has no `details`. A new run that is `confirmed` at another address wins. The worker makes the item of the thing, as for each confirmed thing, without a call to Claude. `itemId` is there when that job has run |
+| `yes` | The thing is `confirmed` at that address, also after a new run that is less sure or guesses another address; it then has no `details`. A new run that is `confirmed` at another address wins. The worker makes the item of the thing, as for each confirmed thing, without a call to Claude. The thing has `pending` `true` until `itemId` is there. When the worker cannot make the item, it tries again, also after it gave up; at the limit of items of a day it tries the next day |
 | `no` | The thing is `none`, with the search address of its kind or no address. A new run that gives the same address does not bring it back. Another address is a new guess. An item that the thing had before the answer stays. `links` leaves out the address |
 
 | Status | When |
@@ -232,6 +239,8 @@ A client shows them in groups under their `label`, so it needs no list of kinds.
 | `title` | string or null | The title at `url`. |
 | `details` | object | Strings and numbers about the thing, for example `author` and `year`. `{}` when there are none, and when `status` is `guess`. With `status` `none` it holds only what the post says, for example the `author` of a book that no catalogue has. A client shows the keys that it knows and ignores the others. |
 | `itemId` | string or null | The item of this thing. `null` when it has none, also after the user deleted it. |
+| `pending` | boolean | `true`: the user said yes to this thing and its item is still to be made. `false` when `itemId` is there, and when no item is to come, for example after the user deleted it or when the post has its most items. |
+| `waits` | string or null | Why a `pending` item waits: `daily-limit` when the limit of items of this UTC day is used up, so the item comes on a later day. Else `null`. A client ignores a value that it does not know. |
 
 `name`, `maker`, `said`, `rating`, `title` and the strings of `details` are model output or text of web pages: render them as text, never as HTML.
 The server checks the stored data again: it drops an entry with a blank name or an unknown status, and a `confirmed` or `guess` entry without an `https` URL.

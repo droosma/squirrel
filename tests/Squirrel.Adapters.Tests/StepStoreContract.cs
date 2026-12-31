@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Squirrel.Adapters;
 using Squirrel.Core;
 
 namespace Squirrel.Tests;
@@ -120,5 +122,103 @@ public abstract class StepStoreContract
         await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);
 
         Assert.Empty(await steps.ListAsync("a", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Add_if_count_adds_only_when_the_item_has_that_many_results_of_the_step()
+    {
+        var (items, steps) = await EmptyStoresAsync();
+        await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);
+        await items.CreateIfAbsentAsync(Item("b"), CancellationToken.None);
+        await steps.AddAsync("a", Step("fetch", "done"), CancellationToken.None);
+
+        Assert.False(await steps.AddIfCountAsync("a", Step("answers", "done"), 1, CancellationToken.None));
+        Assert.True(await steps.AddIfCountAsync("a", Step("answers", "done", "first"), 0, CancellationToken.None));
+        Assert.False(await steps.AddIfCountAsync("a", Step("answers", "done", "late"), 0, CancellationToken.None));
+        Assert.True(await steps.AddIfCountAsync("a", Step("answers", "done", "second"), 1, CancellationToken.None));
+        Assert.False(await steps.AddIfCountAsync("missing", Step("answers", "done"), 0, CancellationToken.None));
+
+        Assert.Equal(["run-1", "first", "second"], (await steps.ListAsync("a", CancellationToken.None)).Select(s => s.RunId));
+        Assert.Equal(["a"], await steps.ListItemIdsAsync("answers", CancellationToken.None));
+        Assert.Empty(await steps.ListItemIdsAsync("found", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Two_answers_on_two_things_of_one_post_at_the_same_moment_both_stay()
+    {
+        var answers = await AnswerTogetherAsync(("Dune", ThingAnswer.Yes), ("Emma", ThingAnswer.No));
+
+        Assert.Equal([("Dune", "yes"), ("Emma", "no")], answers.Select(a => (a.Name, a.Answer)).Order());
+        Assert.Equal([1L, 2L], answers.Select(a => a.Seq).Order());
+    }
+
+    [Fact]
+    public async Task Of_two_answers_on_one_thing_at_the_same_moment_the_one_stored_last_counts()
+    {
+        var answers = await AnswerTogetherAsync(("Dune", ThingAnswer.Yes), ("Dune", ThingAnswer.No));
+
+        Assert.Equal(2, Assert.Single(answers).Seq);
+    }
+
+    /// <summary>Two processes answer at once: each reads the history before one of them has written.</summary>
+    private async Task<IReadOnlyList<ThingAnswer>> AnswerTogetherAsync(params (string Name, string Answer)[] given)
+    {
+        var (items, steps) = await EmptyStoresAsync();
+        await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);
+        var things = JsonSerializer.Serialize(new
+        {
+            things = new[] { "Dune", "Emma" }.Select(name => new { kind = "book", name, status = ToolStatus.Guess, url = "https://example.com/" + name }),
+        }, SquirrelJson.Options);
+        await steps.AddAsync("a", Step(PipelineSteps.Things, "done", result: things), CancellationToken.None);
+        var meet = new Meeting(given.Length);
+        var labels = new ThingLabels(new Dictionary<string, string> { ["book"] = "Books" });
+
+        var outcomes = await Task.WhenAll(given.Select(g => Task.Run(() =>
+            new CaptureService(items, new InMemoryProcessingQueue(), TimeProvider.System, NullLogger<CaptureService>.Instance, new MeetingSteps(steps, meet), thingLabels: labels)
+                .AnswerThingAsync(UnownedScope, "a", new ThingAnswerRequest("book", g.Name, null, "https://example.com/" + g.Name, g.Answer), CancellationToken.None))));
+
+        Assert.All(outcomes, o => Assert.Equal(ThingAnswerOutcome.Answered, o));
+        var latest = (await steps.LatestStepsAsync(["a"], PipelineSteps.Answers, CancellationToken.None))["a"];
+        return ThingAnswer.Of(latest);
+    }
+
+    /// <summary>Holds the first <paramref name="count"/> readers until all of them have read.</summary>
+    private sealed class Meeting(int count)
+    {
+        private readonly TaskCompletionSource all = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int waiting;
+
+        public Task ArriveAsync()
+        {
+            if (Interlocked.Increment(ref waiting) == count)
+            {
+                all.SetResult();
+            }
+
+            return all.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+    }
+
+    private sealed class MeetingSteps(IStepStore inner, Meeting meeting) : IStepStore
+    {
+        public async Task<IReadOnlyList<CaptureStep>> ListAsync(string itemId, CancellationToken cancellationToken)
+        {
+            var list = await inner.ListAsync(itemId, cancellationToken);
+            await meeting.ArriveAsync();
+            return list;
+        }
+
+        public Task<bool> AddAsync(string itemId, CaptureStep step, CancellationToken cancellationToken) => inner.AddAsync(itemId, step, cancellationToken);
+
+        public Task<bool> AddIfCountAsync(string itemId, CaptureStep step, int count, CancellationToken cancellationToken) =>
+            inner.AddIfCountAsync(itemId, step, count, cancellationToken);
+
+        public Task<IReadOnlyList<string>> ListItemIdsAsync(string step, CancellationToken cancellationToken) => inner.ListItemIdsAsync(step, cancellationToken);
+
+        public Task<IReadOnlyDictionary<string, CaptureStep>> LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken cancellationToken) =>
+            inner.LatestStepsAsync(itemIds, step, cancellationToken);
+
+        public Task<IReadOnlyDictionary<string, CaptureStep>> LatestProblemStepsAsync(IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken) =>
+            inner.LatestProblemStepsAsync(itemIds, cancellationToken);
     }
 }

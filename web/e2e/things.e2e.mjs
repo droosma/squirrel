@@ -127,8 +127,29 @@ test('the reel with five tools opens each repository; a guess says Maybe, and Ye
   await p.waitFor(`document.querySelector('.maybe-badge') === null`, { what: 'the answered guess' });
   assert.deepEqual(answers()[0].body, { kind: 'tool', name: 'AI Studio', maker: null, url: 'https://github.com/example/ai-studio', answer: 'yes' });
   assert.equal(await text('#link-status'), 'Saved. Squirrel makes a link of AI Studio.');
+  assert.deepEqual(await texts('.thing-pending'), ['Making a link of it…']);
+  assert.equal(await noSideways(), true);
+  if (process.env.PROOF_DIR) {
+    const { data } = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, p.sessionId);
+    await writeFile(`${process.env.PROOF_DIR}/pending-390.png`, Buffer.from(data, 'base64'));
+  }
   await p.waitFor(`[...document.querySelectorAll('a.thing-name')].some((a) => a.textContent === 'AI Studio')`, { what: 'the new item', timeout: 15000 });
   assert.equal(await focused(), 'AI Studio');
+  assert.deepEqual(await texts('.thing-pending'), []);
+});
+
+test('a page opened while the link is made shows it when it is there, and at the limit of the day says tomorrow', async () => {
+  const tools = mock.state.items.get('tools').things;
+  Object.assign(tools[3], { status: 'confirmed', pending: true, waits: null });
+  mock.state.making.push({ thing: tools[3], reads: 3 });
+  await open('tools');
+  assert.deepEqual(await texts('.thing-pending'), ['Making a link of it…']);
+  await p.waitFor(`document.querySelector('.thing-pending') === null`, { what: 'the new item', timeout: 15000 });
+  assert.equal(await p.evaluate(`document.querySelectorAll('.things a.thing-name').length`), 4);
+
+  Object.assign(tools[3], { itemId: null, pending: true, waits: 'daily-limit' });
+  await open('tools');
+  assert.deepEqual(await texts('.thing-pending'), ["Tomorrow: today's limit is reached"]);
 });
 
 test('No takes the address of a guess away, also after a reload', async () => {

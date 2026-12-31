@@ -13,6 +13,7 @@ A model is not the code. It describes the design that the contract describes. Re
 | `VaultWrite.tla` | The text of the user in one note, while Squirrel writes that note. It is the smallest model: read it first. | [vault contract](../docs/vault-contract.md) |
 | `VaultSync.tla` | One link and its note: writes, renames, deletes, two accounts, two runs, a merge of two users. | [pipeline contract](../docs/pipeline-contract.md) "Vault sync", [vault contract](../docs/vault-contract.md) |
 | `Jobs.tla` | One saved link, the queue, the lease, two workers and the sweep. | [pipeline contract](../docs/pipeline-contract.md) |
+| `Answers.tla` | The yes of a user on a guess until the item is there: two answers at once, the answer job, the limit of the day and the sweep. | [pipeline contract](../docs/pipeline-contract.md) "Answers on a guess", [capture contract](../docs/capture-contract.md) |
 | `Logins.tla` | Users, logins and roles of two persons with three accounts. | [capture contract](../docs/capture-contract.md), [pipeline contract](../docs/pipeline-contract.md) |
 
 The comment at the top of each model names the sections of the contract and says what the model leaves out.

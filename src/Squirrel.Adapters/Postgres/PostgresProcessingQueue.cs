@@ -63,10 +63,11 @@ public sealed class PostgresProcessingQueue(IDbContextFactory<SquirrelDbContext>
         return await db.QueueJobs.AnyAsync(j => j.PoisonedAt == null && (j.LeaseToken == null || j.VisibleAt <= DateTimeOffset.UtcNow) && j.Kind == kind && j.ItemId == itemId, cancellationToken);
     }
 
-    public async Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, string exceptKind, CancellationToken cancellationToken)
+    public async Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, IReadOnlyCollection<string> exceptKinds, CancellationToken cancellationToken)
     {
+        var excluded = exceptKinds.ToArray();
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        return !await db.QueueJobs.AnyAsync(j => j.PoisonedAt == null && lanes.Contains(j.Lane) && j.Kind != exceptKind, cancellationToken);
+        return !await db.QueueJobs.AnyAsync(j => j.PoisonedAt == null && lanes.Contains(j.Lane) && (j.Kind == null || !excluded.Contains(j.Kind)), cancellationToken);
     }
 
     public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) =>

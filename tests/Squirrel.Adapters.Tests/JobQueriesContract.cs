@@ -47,7 +47,7 @@ public abstract class JobQueriesContract
         Assert.True(await queue.PoisonAsync((await queue.ClaimAsync(Lease, "knowledge", Ct))!, Ct));
 
         Assert.False(await jobs.HasWaitingAsync("vault-sync", "a", Ct));
-        Assert.True(await jobs.IsEmptyExceptAsync(Lanes, "other", Ct));
+        Assert.True(await jobs.IsEmptyExceptAsync(Lanes, ["other"], Ct));
     }
 
     [Fact]
@@ -56,12 +56,12 @@ public abstract class JobQueriesContract
         var (queue, jobs) = await EmptyAsync();
         await queue.EnqueueAsync(Sync("a"), Ct);
 
-        Assert.True(await jobs.IsEmptyExceptAsync(Lanes, "vault-sync", Ct));
-        Assert.False(await jobs.IsEmptyExceptAsync(Lanes, "other", Ct));
+        Assert.True(await jobs.IsEmptyExceptAsync(Lanes, ["vault-sync"], Ct));
+        Assert.False(await jobs.IsEmptyExceptAsync(Lanes, ["other"], Ct));
 
         await queue.EnqueueAsync(new ProcessingMessage("item", ProcessingReason.Captured, Lane: "knowledge"), Ct);
 
-        Assert.False(await jobs.IsEmptyExceptAsync(Lanes, "vault-sync", Ct));
-        Assert.True(await jobs.IsEmptyExceptAsync([null], "vault-sync", Ct));
+        Assert.False(await jobs.IsEmptyExceptAsync(Lanes, ["vault-sync"], Ct));
+        Assert.True(await jobs.IsEmptyExceptAsync([null], ["vault-sync"], Ct));
     }
 }

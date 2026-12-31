@@ -63,7 +63,7 @@ public sealed class BackfillStarter(BackfillJob job, IProcessingQueue queue, Wor
         var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
         if (today == done
             || (!await queue.IsEmptyAsync([QueueLanes.Knowledge], cancellationToken)
-                && (jobs is null || !await jobs.IsEmptyExceptAsync([QueueLanes.Knowledge], JobKinds.VaultSync, cancellationToken))))
+                && (jobs is null || !await jobs.IsEmptyExceptAsync([QueueLanes.Knowledge], JobKinds.MayWaitLong, cancellationToken))))
         {
             return;
         }
