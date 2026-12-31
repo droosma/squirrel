@@ -416,13 +416,60 @@ public class ReadingRuleTests
     }
 
     [Fact]
-    public void A_block_that_is_there_twice_is_read_once_and_code_can_repeat()
+    public void A_block_directly_after_the_same_block_is_read_once()
     {
-        const string Quote = "People bring back more seeds than they borrow.";
+        const string Twice = "People bring back more seeds than they borrow.";
 
-        var result = Build($"<p>{Filler}</p><blockquote>{Quote}</blockquote><pre>run it now please twice</pre><blockquote>{Quote}</blockquote><pre>run it now please twice</pre><p>Example</p><p>Example</p>");
+        var result = Build($"<p>{Filler}</p><p>{Twice}</p><p>{Twice}</p><pre>run it now please twice</pre><pre>run it now please twice</pre><p>Example</p><p>Example</p>");
 
-        Assert.Equal(["paragraph: " + Filler, "quote: " + Quote, "code: run it now please twice", "code: run it now please twice", "paragraph: Example", "paragraph: Example"], Lines(result));
+        Assert.Equal(["paragraph: " + Filler, "paragraph: " + Twice, "code: run it now please twice", "code: run it now please twice", "paragraph: Example", "paragraph: Example"], Lines(result));
+        Assert.Equal(1, result.Rules[ReadingVersion.HeaderAndRepeats]);
+    }
+
+    [Fact]
+    public void A_sentence_that_comes_back_later_stays()
+    {
+        const string Lead = "Then run the following command:";
+
+        var result = Build($"<p>{Filler}</p><p>{Lead}</p><pre>a</pre><p>{Lead}</p><pre>b</pre><p>{Lead}</p><pre>c</pre>");
+
+        Assert.Equal(3, Lines(result).Count(l => l == "paragraph: " + Lead));
+        Assert.Equal(0, result.Rules[ReadingVersion.HeaderAndRepeats]);
+    }
+
+    [Fact]
+    public void The_same_step_in_two_lists_stays()
+    {
+        const string Step = "Click Save to store the settings.";
+
+        var result = Build($"<p>{Filler}</p><ol><li>Open the first of the two pages.</li><li>{Step}</li></ol><p>{Filler}</p><ol><li>Open the second of the two pages.</li><li>{Step}</li></ol>");
+
+        Assert.Equal(2, Lines(result).Count(l => l == "item: " + Step));
+        Assert.Equal(0, result.Rules[ReadingVersion.HeaderAndRepeats]);
+    }
+
+    [Theory]
+    [InlineData("td")]
+    [InlineData("th")]
+    public void Equal_cells_beside_each_other_stay(string cell)
+    {
+        const string Value = "Water it twice a week.";
+
+        var result = Build($"<p>{Filler}</p><table><tr><{cell}><p>{Value}</p></{cell}><{cell}><p>{Value}</p></{cell}></tr></table>");
+
+        Assert.Equal(["paragraph: " + Filler, "paragraph: " + Value, "paragraph: " + Value], Lines(result));
+        Assert.Equal(0, result.Rules[ReadingVersion.HeaderAndRepeats]);
+    }
+
+    [Fact]
+    public void A_pull_quote_is_out_and_a_quote_of_its_own_stays()
+    {
+        const string Pulled = "people bring back more seeds than they borrow";
+        const string Own = "A garden is never finished, it only changes.";
+
+        var result = Build($"<blockquote>{Pulled}</blockquote><p>{Filler}</p><p>Every year {Pulled}, she says.</p><blockquote>{Own}</blockquote>");
+
+        Assert.Equal(["paragraph: " + Filler, "paragraph: Every year " + Pulled + ", she says.", "quote: " + Own], Lines(result));
         Assert.Equal(1, result.Rules[ReadingVersion.HeaderAndRepeats]);
     }
 

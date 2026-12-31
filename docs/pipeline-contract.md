@@ -648,7 +648,7 @@ The step result has `reading`: `{ "words", "blocks" (count), "rough", "removedSe
 | `controls` | Removes `button`, `form`, `nav`, `aside`, `svg`, `script`, hidden elements (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`) and elements with the role of one of these. |
 | `codeLabels` | Removes the label of a code block. "Labels" below gives the only conditions. |
 | `promotions` | Removes one block to subscribe, share, sign in, follow, accept cookies or read more, and a list of related articles. "Promotions" below gives the only conditions. |
-| `headerAndRepeats` | Removes the title and the lines with author, date and reading time (a line of its own, or with a word such as `read`) at the start, and a block of more than 4 words that is there twice with the same `kind`. A heading is never removed as such a repeat, so a table of contents takes no heading away. A line with a date, `by` or a reading time goes only when few words are left besides these: at most 6 in a paragraph, at most 2 in a list item. `heading`, `code` and `table` blocks can repeat. |
+| `headerAndRepeats` | Removes the title and the lines with author, date and reading time (a line of its own, or with a word such as `read`) at the start, and a repeat. "Repeats" below gives the only conditions. A line with a date, `by` or a reading time goes only when few words are left besides these: at most 6 in a paragraph, at most 2 in a list item. |
 | `setApart` | Counts the `code`, `table` and `caption` blocks, which are kept as their own kind. Inline code stays in its sentence. |
 | `footnoteMarks` | Removes a footnote mark such as `[1]` from a sentence, also in a table cell. A text in `code`, `kbd`, `samp` or `pre` does not change. |
 
@@ -657,6 +657,13 @@ The step result has `reading`: `{ "words", "blocks" (count), "rough", "removedSe
 **Labels.** A label is a text that is made completely of words of this list, without spaces, dots and case, and that has at most 24 characters: `code`, `copy`, `copied`, `copycode`, `prompt`, `output`, `input`, `result`, `terminal`, `console`, `shell`, `bash`, `sh`, `zsh`, `powershell`, `cmd`, `json`, `jsonc`, `yaml`, `yml`, `toml`, `xml`, `html`, `css`, `scss`, `sql`, `js`, `javascript`, `jsx`, `ts`, `typescript`, `tsx`, `python`, `py`, `ruby`, `go`, `golang`, `rust`, `java`, `kotlin`, `swift`, `c`, `cpp`, `csharp`, `cs`, `php`, `dockerfile`, `docker`, `diff`, `text`, `plaintext`, `txt`, `markdown`, `md`, `kopieer`, `kopieren`, `kopiëren`, `gekopieerd`, `uitvoer`, `invoer`. So `CODEJSON`, `PROMPT`, `CODEShell`, `Copy code` and `bash` are labels. `Install`, `API key name`, `npm start`, a file name and a sentence are not.
 
 A label goes only in one of two places: in the same small box as a copy button, or directly before a `pre`. The text is that of the whole block that holds it, not of one part of its markup. A text in `h1` to `h6`, `li`, `td`, `th`, `dt`, `dd`, `pre` or `code` is never a label.
+
+**Repeats.** A block of at least 5 words goes out as a repeat only when one of these is true:
+
+- It stands directly after a block of the same `kind` with the same text: the page has it twice. This does not apply to `heading`, `code` and `table` blocks, or to a block from a table cell.
+- It is a `quote` whose text is also in a `paragraph` of the article, as the whole paragraph or as a part of it: a pull quote.
+
+All other repeats stay, such as a sentence that comes back later, the same step in two lists and equal cells.
 
 **Promotions.** A container never goes. A block is an element that holds only text and inline markup. A block goes out only when one of these is true. Words alone never remove a block. The phrases are a small list in English and Dutch (such as `log in to`, `sign up for`, `read more`, `share this`, `we use cookies`, `lees ook`). Words in code do not count. In a list item, a term (`dt`, `dd`), a heading or a table cell, also in an element inside one of these, only the first and the last of these conditions apply.
 
