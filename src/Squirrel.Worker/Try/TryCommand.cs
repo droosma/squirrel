@@ -37,10 +37,10 @@ public static class TryCommand
         usage: squirrel-try <step> (--item <id or address> | --items newest:<n> | --items topic:<name>)
                [--runs <n>] [--prompt <file>] [--against stored] [--owner <provider:userId>] [--json <file>] [--yes] [--no-wait]
         steps: summarise, distil, things, learnings, and extracts.<name> for a kind with a prompt file
-           or: squirrel-try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes] [--no-wait]
+           or: squirrel-try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--resume <file>] [--yes] [--no-wait]
         """;
 
-    private sealed record Arguments(string Step, string? Item, string? Items, int Runs, string? Prompt, bool AgainstStored, string? Owner, string? Json, bool Yes, bool Cases, bool Fetch, bool NoWait);
+    private sealed record Arguments(string Step, string? Item, string? Items, int Runs, string? Prompt, bool AgainstStored, string? Owner, string? Json, bool Yes, bool Cases, bool Fetch, bool NoWait, string? Resume);
 
     internal sealed class Refused(string message) : Exception(message);
 
@@ -102,7 +102,7 @@ public static class TryCommand
             if (arguments.Cases)
             {
                 return await new CaseRunner(environment.Cases ?? throw new Refused("The cases are not set up."), environment, kinds,
-                    storage.GetRequiredService<IJobQueries>()).RunAsync(arguments.Runs, arguments.Fetch, arguments.Json, arguments.Yes, arguments.Prompt is not null, ct);
+                    storage.GetRequiredService<IJobQueries>()).RunAsync(arguments.Runs, arguments.Fetch, arguments.Json, arguments.Yes, arguments.Prompt, arguments.Resume, ct);
             }
 
             var sources = new TrySources(storage.GetRequiredService<ICaptureStore>(), storage.GetRequiredService<IContentStore>(),
@@ -331,7 +331,7 @@ public static class TryCommand
             {
                 noWait = true;
             }
-            else if (arg is "--item" or "--items" or "--runs" or "--prompt" or "--against" or "--owner" or "--json")
+            else if (arg is "--item" or "--items" or "--runs" or "--prompt" or "--against" or "--owner" or "--json" or "--resume")
             {
                 if (++i == args.Length || !values.TryAdd(arg, args[i]))
                 {
@@ -356,6 +356,11 @@ public static class TryCommand
         if (fetch && !cases)
         {
             throw new Refused($"--fetch goes with --cases.\n{Usage}");
+        }
+
+        if (values.ContainsKey("--resume") && !cases)
+        {
+            throw new Refused($"--resume goes with --cases.\n{Usage}");
         }
 
         if (step is null && !cases)
@@ -385,7 +390,8 @@ public static class TryCommand
         }
 
         return new Arguments(step ?? "", values.GetValueOrDefault("--item"), values.GetValueOrDefault("--items"), runs, values.GetValueOrDefault("--prompt"),
-            against is not null, values.GetValueOrDefault("--owner"), values.GetValueOrDefault("--json"), yes, cases, fetch, noWait);
+            against is not null, values.GetValueOrDefault("--owner"), values.GetValueOrDefault("--json"), yes, cases, fetch, noWait,
+            values.GetValueOrDefault("--resume"));
     }
 
     private static void RequireKindStep(string step, ExtractKinds kinds, IReadOnlyDictionary<string, PromptFile> prompts)

@@ -853,7 +853,7 @@ It changes nothing:
 
 ### Score the extraction (`squirrel-try --cases`)
 
-`Squirrel.Worker try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes] [--no-wait]` scores the extraction on links with known answers.
+`Squirrel.Worker try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--resume <file>] [--yes] [--no-wait]` scores the extraction on links with known answers.
 The cases are the files of `tests/extraction/cases/`.
 A release has them in `worker/cases/`.
 A case has these fields, and no other field:
@@ -869,6 +869,7 @@ A case has these fields, and no other field:
 | `tools` | The names of the things of kind `tool` of step `things` |
 | `things` | By kind name, the names that the post presents, for example `{ "film": ["Arrival"] }` |
 | `repositories` | The repositories that step `found` gets |
+| `same` | For a name of `tools` or of a list of `things`, the other names that count as that name, for example `{ "Google Workspace CLI": ["gws"] }`. Another key is a wrong case file |
 | `extracts` | An object: for the kind `facts` and for each kind with a file `extracts.<name>.md`, by its name, the texts of its entries. Another name is a wrong case file |
 
 A field that a case does not have is not scored.
@@ -907,10 +908,30 @@ A list is the complete answer: each other result is "not expected".
   Then the total, the comparison with the last row of `docs/extraction-scores.md`, and the row of this run.
   The command does not write that file.
   A run with an error or a stop gives no comparison and no row.
+  An error of an earlier command does not count, because its case runs again.
   A run with `--prompt` gives the comparison but no row, because its score is not the score of the version.
-- **Limits.**
-  At most 200 calls to Claude Code in one command, as for one step.
-  A usage limit or a login failure stops the command.
+- **Names.**
+  Names of things are compared by their letters and digits, without case.
+  A name of `same` counts as its key.
+- **GitHub.**
+  Without `GitHub:Token` (`GitHub__Token`) the command says so before its question, and runs.
+- **Batches.**
+  The command says the most calls of the whole run and asks one time.
+  It has no limit of calls for the whole run.
+  It runs the cases in batches of at most 200 calls, in the order of the runs and the cases, and names each batch when there is more than one.
+  A case that alone can make more than 200 calls is one batch.
+- **Stop and go on.**
+  A usage limit, a login failure or Ctrl-C stops the command.
+  The command keeps its progress in a file (0600): the scores of each finished case, the result of each link that was run, and the calls and characters of the command.
+  The file is that of `--resume`, else a new file `unfinished-*.json` in the folder of the texts.
+  A command with `--resume <file>` of an existing file runs only what the file does not have, and its table and row are of all of it.
+  A case or a link with an error is not kept, so it runs again.
+  The file is refused (exit code 2) when it is not a progress file, or when it is of another version, another number of runs, other case files or another `--prompt`.
+  `--fetch` does not go with an existing file.
+  A complete run removes the file.
+  A command that ends before it kept anything leaves no file.
+  Two commands must not use one file at the same time: the last write wins.
+- **Exit code.**
   The exit code is 0, 1 (an error), 2 (a wrong argument or case file) or 130 (SIGINT).
 
 ## Step results and history (D51)

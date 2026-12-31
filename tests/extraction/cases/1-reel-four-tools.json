@@ -2,6 +2,10 @@
   "url": "https://www.instagram.com/p/DhQYMHcvjAz/",
   "why": "Names four tools; each has its own repository (#734, #924)",
   "tools": ["Elephant Goldfish Model", "Stitch Skills", "Google Workspace CLI", "Agent Skills"],
+  "same": {
+    "Elephant Goldfish Model": ["EGM (Elephant-Goldfish Model)"],
+    "Google Workspace CLI": ["Workspace CLI", "gws"]
+  },
   "repositories": [
     "https://github.com/google/elephant-goldfish-model",
     "https://github.com/google-labs-code/stitch-skills",

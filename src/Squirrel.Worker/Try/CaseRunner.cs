@@ -21,8 +21,9 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
     private readonly TextWriter output = environment.Output;
     private CaseCost judged = new(0, 0);
 
-    public async Task<int> RunAsync(int runs, bool fetch, string? json, bool yes, bool replaced, CancellationToken ct)
+    public async Task<int> RunAsync(int runs, bool fetch, string? json, bool yes, string? prompt, string? resume, CancellationToken ct)
     {
+        var replaced = prompt is not null;
         var cases = ExtractionCase.Load(settings.Folder);
         var own = ItemExtracts.OwnKinds(kinds, environment.Prompts).Select(k => k.Kind).ToList();
         foreach (var one in cases)
@@ -41,6 +42,14 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             }
         }
 
+        var resumed = resume is not null && File.Exists(resume);
+        if (resumed && fetch)
+        {
+            throw new TryCommand.Refused($"--fetch does not go with the progress of an earlier command in {resume}.");
+        }
+
+        var progress = CaseProgress.Open(resume, settings.Cache, environment.Time, CaseProgress.Mark(Version(), runs, cases, prompt));
+
         var claude = new TryClaude(environment, jobs);
         var texts = new Dictionary<string, CaseText>(StringComparer.Ordinal);
         var errors = new List<string>();
@@ -56,16 +65,22 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             }
         }
 
-        var most = runs * (texts.Values.Sum(MaxCalls) + cases.Sum(c => 1 + 3 * (c.Together?.Count ?? 0) + 2 * (c.Apart?.Count ?? 0) + (c.Extracts?.Keys.Sum(n => n == ExtractKinds.Facts ? 1 : 2) ?? 0)));
-        await output.WriteLineAsync($"cases: {cases.Count} case(s) x {runs} run(s), at most {most} calls to Claude.");
+        var batches = Batches(cases, runs, texts, progress);
+        var most = batches.Sum(b => b.Calls);
+        if (resumed)
+        {
+            await output.WriteLineAsync($"Going on: {progress.Done.Count} of {runs * cases.Count} case run(s) are done.");
+        }
+
+        await output.WriteLineAsync($"cases: {cases.Count} case(s) x {runs} run(s), at most {most} calls to Claude{(batches.Count > 1 ? $", in {batches.Count} batches" : "")}.");
         foreach (var kind in own.Where(k => cases.All(c => c.Extracts?.ContainsKey(k.Name) != true)))
         {
             await output.WriteLineAsync($"{TrySteps.KindPrefix}{kind.Name}: no expected entries");
         }
 
-        if (most > TryCommand.MaxCalls)
+        if (string.IsNullOrEmpty(environment.GitHub.Token))
         {
-            throw new TryCommand.Refused($"That is above the limit of {TryCommand.MaxCalls} calls. Take fewer runs.");
+            await output.WriteLineAsync("There is no GitHub token (GitHub__Token): GitHub allows few requests without one, so repositories can be missing.");
         }
 
         if (!yes && !await TryCommand.GoOnAsync(environment, ct))
@@ -73,18 +88,41 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             return 1;
         }
 
-        var scores = new List<CaseScore>();
+        var scores = progress.Done.SelectMany(d => d.Scores).ToList();
         var failed = errors.Count > 0;
         string? stopped = null;
+        var named = 0;
         for (var run = 1; run <= runs && stopped is null; run++)
         {
-            var outcomes = new Dictionary<string, CaseOutcome>(StringComparer.Ordinal);
-            var matches = new Dictionary<string, IReadOnlyDictionary<string, int>>(StringComparer.Ordinal);
+            var outcomes = progress.Outcomes(run);
+            var matches = progress.Matches(run);
+            var ran = new HashSet<string>(outcomes.Keys, StringComparer.Ordinal);
             try
             {
-                foreach (var one in cases)
+                for (var index = 0; index < cases.Count; index++)
                 {
-                    scores.AddRange(await ScoreAsync(one, run, cases, own, texts, outcomes, matches, claude, ct));
+                    var one = cases[index];
+                    if (progress.Has(run, one.Name))
+                    {
+                        continue;
+                    }
+
+                    var batch = batches.FindIndex(b => b.Units.Contains((run, index))) + 1;
+                    if (batches.Count > 1 && batch != named)
+                    {
+                        named = batch;
+                        await output.WriteLineAsync($"batch {batch} of {batches.Count}: at most {batches[batch - 1].Calls} calls.");
+                    }
+
+                    var scored = await ScoreAsync(one, run, cases, own, texts, outcomes, matches, claude, ct);
+                    scores.AddRange(scored);
+                    var urls = (one.Together ?? []).Select(t => t[0]).Prepend(one.Url).ToList();
+                    if (urls.All(u => outcomes.TryGetValue(u, out var o) && o.Errors.Count == 0))
+                    {
+                        progress.Add(run, one.Name, scored);
+                    }
+
+                    await progress.SaveAsync(run, outcomes, matches, claude);
                 }
             }
             catch (Exception stop) when (stop is CaseStopped or InvalidOperationException && !ct.IsCancellationRequested)
@@ -96,7 +134,12 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
                 stopped = $"Stopped by Ctrl-C at run {run}.";
             }
 
-            foreach (var (url, outcome) in outcomes)
+            if (stopped is not null)
+            {
+                await progress.SaveAsync(run, outcomes, matches, claude);
+            }
+
+            foreach (var (url, outcome) in outcomes.Where(o => !ran.Contains(o.Key)))
             {
                 foreach (var error in outcome.Errors)
                 {
@@ -106,10 +149,22 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             }
         }
 
-        await PrintAsync(scores, runs, claude, !failed && stopped is null, replaced);
+        var complete = !failed && stopped is null;
+        await PrintAsync(scores, runs, progress.Calls(claude), progress.Characters(claude), complete, replaced);
         if (stopped is not null)
         {
             await output.WriteLineAsync(TryCommand.Plain(stopped));
+        }
+
+        if (complete)
+        {
+            progress.Remove();
+        }
+        else if (progress.Kept)
+        {
+            await output.WriteLineAsync(resume is null
+                ? $"The progress is kept. To go on with what is left, add --resume {progress.File} to the same command."
+                : "The progress is kept. To go on with what is left, run the same command again.");
         }
 
         if (json is not null)
@@ -122,6 +177,37 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
 
     private int MaxCalls(CaseText text) =>
         (text.Artifacts[Artifacts.Text].Length > environment.Claude.MaxInputChars ? ClaudeCodeHeadless.MaxParts + 1 : 1) + 2 + 2 + 4 + 3;
+
+    private List<(int Calls, HashSet<(int, int)> Units)> Batches(IReadOnlyList<ExtractionCase> cases, int runs,
+        IReadOnlyDictionary<string, CaseText> texts, CaseProgress progress)
+    {
+        var batches = new List<(int Calls, HashSet<(int, int)> Units)>();
+        for (var run = 1; run <= runs; run++)
+        {
+            var seen = progress.Outcomes(run).Keys.ToHashSet(StringComparer.Ordinal);
+            for (var index = 0; index < cases.Count; index++)
+            {
+                var one = cases[index];
+                if (progress.Has(run, one.Name))
+                {
+                    continue;
+                }
+
+                var calls = 1 + 3 * (one.Together?.Count ?? 0) + 2 * (one.Apart?.Count ?? 0)
+                    + (one.Extracts?.Keys.Sum(n => n == ExtractKinds.Facts ? 1 : 2) ?? 0)
+                    + (one.Together ?? []).Select(t => t[0]).Prepend(one.Url).Where(u => texts.ContainsKey(u) && seen.Add(u)).Sum(u => MaxCalls(texts[u]));
+                if (batches.Count == 0 || batches[^1].Calls + calls > TryCommand.MaxCalls)
+                {
+                    batches.Add((0, []));
+                }
+
+                batches[^1].Units.Add((run, index));
+                batches[^1] = (batches[^1].Calls + calls, batches[^1].Units);
+            }
+        }
+
+        return batches;
+    }
 
     private async Task<CaseText?> TextAsync(string url, bool fetch, IClaudeCli claude, CancellationToken ct)
     {
@@ -179,12 +265,12 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
 
         if (one.Tools is not null)
         {
-            Add(Tools, Compare(one.Tools, outcome.Tools, NameKey), Cost(PipelineSteps.Things));
+            Add(Tools, Compare(one.Tools, outcome.Tools, Named(one)), Cost(PipelineSteps.Things));
         }
 
         foreach (var (name, expected) in one.Things ?? new Dictionary<string, IReadOnlyList<string>>())
         {
-            Add(Things + name, Compare(expected, outcome.Things.GetValueOrDefault(name) ?? [], NameKey), Cost(PipelineSteps.Things));
+            Add(Things + name, Compare(expected, outcome.Things.GetValueOrDefault(name) ?? [], Named(one)), Cost(PipelineSteps.Things));
         }
 
         if (one.Repositories is not null)
@@ -306,6 +392,20 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
 
     private static string NameKey(string name) => new(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
+    private static Func<string, string> Named(ExtractionCase one)
+    {
+        var same = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, others) in one.Same ?? new Dictionary<string, IReadOnlyList<string>>())
+        {
+            foreach (var other in others)
+            {
+                same[NameKey(other)] = NameKey(name);
+            }
+        }
+
+        return name => same.GetValueOrDefault(NameKey(name)) ?? NameKey(name);
+    }
+
     private static (int, int, IReadOnlyList<string>, IReadOnlyList<string>) Compare(IReadOnlyList<string> expected, IReadOnlyList<string> found,
         Func<string, string> key)
     {
@@ -360,7 +460,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
         return envelope.Kind == ClaudeOutputKind.Success ? result.Stdout : throw new CaseStopped(envelope.Error!);
     }
 
-    private async Task PrintAsync(IReadOnlyList<CaseScore> scores, int runs, TryClaude claude, bool complete, bool replaced)
+    private async Task PrintAsync(IReadOnlyList<CaseScore> scores, int runs, int calls, int characters, bool complete, bool replaced)
     {
         await output.WriteLineAsync();
         var width = scores.Select(s => s.Case.Length).Append(4).Max();
@@ -381,7 +481,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
         }
 
         var now = new ScoreRow(Version(), runs, scores.Sum(s => s.Found), scores.Sum(s => s.Expected), scores.Sum(s => s.Unexpected.Count),
-            claude.Calls, claude.CharsIn + claude.CharsOut);
+            calls, characters);
         await output.WriteLineAsync();
         await output.WriteLineAsync($"total: {now.Text}, {now.Calls} calls, {now.Characters} characters.");
         if (!complete || now.Expected == 0)
