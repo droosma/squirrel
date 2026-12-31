@@ -31,6 +31,9 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+      # #1174: a nuget.org that does not answer stops the job here, not after the 60 minutes of the job.
+      - name: Restore
+        run: sh deploy/retry.sh "nuget.org (restore)" sh -c 'dotnet tool restore && dotnet restore Squirrel.slnx'
       - run: bash deploy/test/test-health-gate.sh
         if: matrix.part == 'install'
       - run: bash deploy/test/test-build-release.sh

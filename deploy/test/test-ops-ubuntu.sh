@@ -18,7 +18,7 @@ hashes() { sha256sum /etc/squirrel/worker.env /etc/squirrel/claude.env /etc/doas
 
 # Runtime
 ls /etc/apt/sources.list.d > /tmp/sources.before
-bash "$SH" runtime > /tmp/runtime.log 2>&1; rc=$?
+sh /repo/retry.sh "the Ubuntu package server (runtime, ffmpeg)" sh -c "dpkg --configure -a && bash $SH runtime > /tmp/runtime.log 2>&1"; rc=$?
 check "runtime: exit 0" '[ $rc = 0 ] || { tail -n 20 /tmp/runtime.log; false; }'
 check "runtime: .NET 10 ASP.NET Core runtime" 'dotnet --list-runtimes | grep -q "^Microsoft.AspNetCore.App 10\."'
 check "runtime: no new apt source" '[ "$(ls /etc/apt/sources.list.d)" = "$(cat /tmp/sources.before)" ]'
@@ -207,7 +207,7 @@ check "model: the nightly retry does nothing without a failed download" '[ -z "$
 # squirrel-setup (D126). The namespace "ct" is the LXC (eth0 10.77.0.2/24) and this one is the network around it: 10.77.0.1 is in
 # the subnet of the container, 10.88.0.1 is not. ct runs the ruleset of the installer. A stub stands in for the key command of
 # the web host (tests/Squirrel.Api.Web.Tests has its tests); systemctl records its calls.
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q nftables iproute2 netcat-openbsd strace > /tmp/net.log 2>&1 || { tail -n 20 /tmp/net.log; fail=1; }
+sh /repo/retry.sh "the Ubuntu package server (nftables, strace)" sh -c 'dpkg --configure -a && DEBIAN_FRONTEND=noninteractive apt-get install -y -q nftables iproute2 netcat-openbsd strace > /tmp/net.log 2>&1' || { tail -n 20 /tmp/net.log; fail=1; }
 { ip netns add ct && ip link add host0 type veth peer name eth0 netns ct; } || { echo "FAIL the network namespace"; fail=1; }
 ip addr add 10.77.0.1/24 dev host0 && ip link set host0 up && ip addr add 10.88.0.1/32 dev lo && ip link set lo up
 ip -n ct addr add 10.77.0.2/24 dev eth0 && ip -n ct link set eth0 up && ip -n ct link set lo up && ip -n ct route add 10.88.0.0/24 via 10.77.0.1
@@ -311,7 +311,7 @@ check "yt-dlp tamper: refused" '[ $rc = 1 ] && grep -q "SHA-256 of $asset" <<< "
 check "yt-dlp tamper: old binary stays" '[ "$(sha256sum /usr/local/lib/squirrel/ytdlp/yt-dlp)" = "$before" ]'
 
 # wait-quiet: a queue_jobs table with the columns that the command reads
-{ DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql && pg_ctlcluster 16 main start; } > /tmp/pg.log 2>&1 || { tail -n 20 /tmp/pg.log; fail=1; }
+{ sh /repo/retry.sh "the Ubuntu package server (postgresql)" sh -c 'dpkg --configure -a && DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql' && pg_ctlcluster 16 main start; } > /tmp/pg.log 2>&1 || { tail -n 20 /tmp/pg.log; fail=1; }
 sql() { su -s /bin/sh postgres -c "psql -q -v ON_ERROR_STOP=1 -d ${2:-squirrel} -c \"$1\"" || { echo "FAIL sql: $1"; fail=1; }; }
 quiet() { start=$SECONDS; out="$(bash "$SH" wait-quiet "$1" 2>&1)"; rc=$?; took=$((SECONDS - start)); echo "     wait-quiet $1: exit $rc after $took s: $out"; }
 sql "CREATE DATABASE squirrel" postgres
