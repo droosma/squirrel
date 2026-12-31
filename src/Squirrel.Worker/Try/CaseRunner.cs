@@ -480,7 +480,8 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             }
         }
 
-        var now = new ScoreRow(Version(), runs, scores.Sum(s => s.Found), scores.Sum(s => s.Expected), scores.Sum(s => s.Unexpected.Count),
+        var version = string.Create(CultureInfo.InvariantCulture, $"{Version()} ({environment.Time.GetUtcNow():yyyy-MM-dd})");
+        var now = new ScoreRow(version, runs, scores.Sum(s => s.Found), scores.Sum(s => s.Expected), scores.Sum(s => s.Unexpected.Count),
             calls, characters);
         await output.WriteLineAsync();
         await output.WriteLineAsync($"total: {now.Text}, {now.Calls} calls, {now.Characters} characters.");

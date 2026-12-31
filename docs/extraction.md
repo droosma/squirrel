@@ -112,7 +112,7 @@ case                                  step          found      missing  not expe
 
 total: 33% found (1 of 3), 12 not expected per run, 8 calls, 212537 characters.
 There is no earlier score in docs/extraction-scores.md.
-row for docs/extraction-scores.md: | dev | 1 | 1 | 3 | 12 | 8 | 212537 |
+row for docs/extraction-scores.md: | dev (2026-12-31) | 1 | 1 | 3 | 12 | 8 | 212537 |
 ```
 
 One run of one case is not proof. The model does not give the same answer each time. Use `--runs 3` and all cases before you decide.
