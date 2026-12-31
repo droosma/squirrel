@@ -94,7 +94,7 @@ public sealed class OverviewGroups
 public sealed record OverviewResponse(IReadOnlyList<OverviewEntry> Items, string? ContinuationToken);
 
 public sealed record OverviewEntry(string Id, string Url, string SourceType, string CapturedAt, string? Title, string? State, int? Minutes,
-    int NewLearnings, bool Queued, OverviewMade? Made, FoundVia? Via, string? Summary);
+    int NewLearnings, bool Queued, OverviewMade? Made, FoundVia? Via);
 
 public sealed record OverviewMade(int Count, string Kind, IReadOnlyList<string> Names)
 {

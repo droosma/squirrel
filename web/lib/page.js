@@ -2,6 +2,7 @@
 // All text from the API, the share or /.auth/me is set with textContent (D21).
 import { keepLoadedArt } from './art-cache.js';
 import { flushDrafts } from './draft.js';
+import { forgetTagsToCheck } from './suggestions.js';
 import { SYNC_TAG } from './sync.js';
 import { openTokenDialog } from './token-dialog.js';
 import { renderSettingsLink } from './users.js';
@@ -220,6 +221,7 @@ export function logoutForm(label) {
   form.method = 'post';
   form.action = LOGOUT_URL;
   form.className = 'logout';
+  form.addEventListener('submit', forgetTagsToCheck);
   const button = document.createElement('button');
   button.type = 'submit';
   button.className = 'link';

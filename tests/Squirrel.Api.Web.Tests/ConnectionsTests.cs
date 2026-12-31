@@ -100,7 +100,7 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         var post = Assert.Single(overview.GetProperty("items").EnumerateArray());
         var captured = post.GetProperty("capturedAt").GetString();
         var url = post.GetProperty("url").GetString();
-        Assert.Equal($$"""{"id":"{{reel}}","url":"{{url}}","sourceType":"instagram","capturedAt":"{{captured}}","title":"Books to read","state":null,"minutes":3,"newLearnings":1,"queued":true,"made":{"count":6,"kind":"book","names":["Book 1","Book 2","Book 3","Book 4","Book 5"]},"via":null,"summary":"s"}""",
+        Assert.Equal($$"""{"id":"{{reel}}","url":"{{url}}","sourceType":"instagram","capturedAt":"{{captured}}","title":"Books to read","state":null,"minutes":3,"newLearnings":1,"queued":true,"made":{"count":6,"kind":"book","names":["Book 1","Book 2","Book 3","Book 4","Book 5"]},"via":null}""",
             post.GetRawText());
         Assert.Equal(ids.Order(StringComparer.Ordinal), finds.GetProperty("items").EnumerateArray().Select(f => f.GetProperty("id").GetString()!).Order(StringComparer.Ordinal));
         var find = finds.GetProperty("items")[0];
