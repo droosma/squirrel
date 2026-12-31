@@ -87,8 +87,9 @@ function fakePage({ throwsUntilReload = false, ready = () => true, reloadMs = 0 
     return { result: { value } };
   };
   const p = page(send, 'session', 'target', (fn) => { listener = fn; });
-  const fail = (errorText, type = 'Script', sessionId = 'session') => listener({ method: 'Network.loadingFailed', sessionId, params: { errorText, type } });
-  return { p, fail, reloads: () => sent.filter((method) => method === 'Page.reload').length };
+  const emit = (method, params, sessionId = 'session') => listener({ method, sessionId, params });
+  const fail = (errorText, type = 'Script', sessionId = 'session', requestId = 'lost') => emit('Network.loadingFailed', { errorText, type, requestId }, sessionId);
+  return { p, emit, fail, reloads: () => sent.filter((method) => method === 'Page.reload').length };
 }
 
 test('a page that lost a part to a network change loads again before a wait takes its answer', async () => {
@@ -130,6 +131,56 @@ test('a lost fetch loads the page again when the data does not come', async (t) 
   fail('net::ERR_NETWORK_CHANGED', 'Fetch');
   await p.waitFor('ready', { timeout: 1000 });
   assert.equal(reloads(), 1);
+});
+
+function loseFetch({ emit, fail }, url) {
+  emit('Network.requestWillBeSent', { requestId: 'first', request: { url } });
+  fail('net::ERR_NETWORK_CHANGED', 'Fetch', 'session', 'first');
+}
+
+function finishFetch({ emit }, url) {
+  emit('Network.requestWillBeSent', { requestId: 'later', request: { url } });
+  emit('Network.loadingFinished', { requestId: 'later' });
+}
+
+function slowPage() {
+  const ready = Date.now() + 700;
+  return fakePage({ ready: () => Date.now() >= ready });
+}
+
+test('a later good fetch of the same address repairs a lost fetch', async () => {
+  const fake = slowPage();
+  loseFetch(fake, '/api/items');
+  finishFetch(fake, '/api/items');
+  await fake.p.waitFor('ready', { timeout: 1000 });
+  assert.equal(fake.reloads(), 0);
+});
+
+test('a good fetch of another address does not repair a lost fetch', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const fake = slowPage();
+  loseFetch(fake, '/api/items');
+  finishFetch(fake, '/api/things');
+  await fake.p.waitFor('ready', { timeout: 1000 });
+  assert.equal(fake.reloads(), 1);
+});
+
+test('a new document repairs the losses of the page before it', async () => {
+  const fake = slowPage();
+  loseFetch(fake, '/api/items');
+  fake.fail('net::ERR_NETWORK_CHANGED', 'Script');
+  fake.emit('Network.responseReceived', { requestId: 'page', type: 'Document', frameId: 'target' });
+  await fake.p.waitFor('ready', { timeout: 1000 });
+  assert.equal(fake.reloads(), 0);
+});
+
+test('the document of a frame in the page does not repair a lost fetch', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const fake = slowPage();
+  loseFetch(fake, '/api/items');
+  fake.emit('Network.responseReceived', { requestId: 'frame', type: 'Document', frameId: 'frame' });
+  await fake.p.waitFor('ready', { timeout: 1000 });
+  assert.equal(fake.reloads(), 1);
 });
 
 test('a wait reads the page once after a reload that took the rest of its time', async (t) => {
