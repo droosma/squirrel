@@ -49,7 +49,7 @@ test('a place in the spoken text is a token; the sentences pass over code', () =
   assert.equal(nextSpoken(tokens, 7), 7);
 });
 
-function setup() {
+function setup({ voice: chosen = () => VOICES[0] } = {}) {
   const said = [];
   const events = [];
   const timers = [];
@@ -58,7 +58,7 @@ function setup() {
     tokens,
     synth,
     Utterance: class { constructor(text) { this.text = text; } },
-    voice: () => VOICES[0],
+    voice: chosen,
     rate: () => 2,
     sentence: (from) => events.push(['sentence', from]),
     word: (at) => events.push(['word', at]),
@@ -109,6 +109,25 @@ test('a voice that errs or goes silent stops with a message; an old utterance ch
   tick(500);
   tick(500);
   assert.equal(events.filter(([name]) => name === 'fail').length, 2);
+});
+
+test('a word event reports the words of the utterance before it, so an interrupted sentence keeps them', () => {
+  const { said, events, speaker } = setup();
+  speaker.play(2);
+  said[0].onboundary({ name: 'word', charIndex: 4 });
+  speaker.pause();
+  assert.deepEqual(events, [['sentence', 2], ['spoken', 2, 3], ['word', 3]]);
+});
+
+test('no fitting voice for the next sentence stops with a message', () => {
+  let chosen = VOICES[0];
+  const { said, events, speaker } = setup({ voice: () => chosen });
+  speaker.play(2);
+  chosen = null;
+  said[0].onend();
+  assert.equal(said.length, 1);
+  assert.equal(speaker.playing, false);
+  assert.deepEqual(events.at(-1), ['fail']);
 });
 
 test('nothing left to say is the end', () => {
