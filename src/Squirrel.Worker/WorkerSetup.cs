@@ -227,7 +227,7 @@ public static class WorkerSetup
         services.AddHostedService<HeartbeatWriter>();
     }
 
-    internal static IReadOnlyList<ThingKind> LoadThingKinds() => ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]);
+    internal static IReadOnlyList<ThingKind> LoadThingKinds() => ThingKind.LoadAll(ThingKind.FinderNames);
 
     internal static BookFinder CreateBookFinder(HttpMessageHandler? web, string? googleBooksApiKey)
     {

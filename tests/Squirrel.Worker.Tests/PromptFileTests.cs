@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Squirrel.Core;
@@ -67,11 +69,11 @@ public class PromptFileTests
         var recorded = JsonSerializer.Deserialize<Dictionary<string, Recorded>>(
             File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "prompts", "versions.json")), JsonSerializerOptions.Web)!;
         var files = PromptFile.LoadAll().Values.Select(f => (f.Name, f.Version, Hash: Hash(f)))
-            .Concat(ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]).Select(k => (Name: $"things.{k.Name}", k.Version, Hash: Hash(k))))
             .ToList();
 
         var problems = files.Select(f => Problem(f.Name, f.Version, f.Hash, recorded.GetValueOrDefault(f.Name))).OfType<string>()
             .Concat(recorded.Keys.Except(files.Select(f => f.Name)).Select(n => $"Remove {n} from Prompts/versions.json."))
+            .Concat(ThingKind.LoadAll(ThingKind.FinderNames).Select(KindProblem).OfType<string>())
             .Order()
             .ToList();
 
@@ -94,18 +96,28 @@ public class PromptFileTests
         Assert.Contains("\"a.b\": { \"version\": 1, \"hash\": \"x\" }", Problem("a.b", 1, "x", null));
     }
 
-    private static string? Problem(string name, int version, string hash, Recorded? recorded)
+    private static string? Problem(string name, int version, string hash, Recorded? recorded) =>
+        Problem($"Prompts/{name}.md", version, hash, recorded,
+            $"Set in Prompts/versions.json: \"{name}\": {{ \"version\": {version}, \"hash\": \"{hash}\" }}");
+
+    private static string? KindProblem(ThingKind kind)
     {
-        var entry = $"Set in Prompts/versions.json: \"{name}\": {{ \"version\": {version}, \"hash\": \"{hash}\" }}";
-        return recorded switch
+        using var reader = new StreamReader(typeof(ThingKind).Assembly.GetManifestResourceStream($"Things.{kind.Name}.md")!);
+        var line = Regex.Match(reader.ReadToEnd().Split("\n---", 2)[0], @"^recorded: (\d+) ([0-9a-f]+)\r?$", RegexOptions.Multiline);
+        var recorded = line.Success ? new Recorded(int.Parse(line.Groups[1].Value, CultureInfo.InvariantCulture), line.Groups[2].Value) : null;
+        var hash = Hash(kind);
+        return Problem($"Things/{kind.Name}.md", kind.Version, hash, recorded, $"Set in the header of Things/{kind.Name}.md: recorded: {kind.Version} {hash}");
+    }
+
+    private static string? Problem(string path, int version, string hash, Recorded? recorded, string entry) =>
+        recorded switch
         {
             null => entry,
-            _ when recorded.Hash != hash && version <= recorded.Version => $"Prompts/{name}.md changed without a new version: raise `version` in the file, then run this test again.",
-            _ when version < recorded.Version => $"Prompts/{name}.md: the version went down from {recorded.Version} to {version}.",
+            _ when recorded.Hash != hash && version <= recorded.Version => $"{path} changed without a new version: raise `version` in the file, then run this test again.",
+            _ when version < recorded.Version => $"{path}: the version went down from {recorded.Version} to {version}.",
             _ when recorded.Hash != hash || version != recorded.Version => entry,
             _ => null,
         };
-    }
 
     /// <summary>Everything of a file that reaches the model, with the values that are known at start.</summary>
     private static string Hash(PromptFile file)

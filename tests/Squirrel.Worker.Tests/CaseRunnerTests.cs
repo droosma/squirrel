@@ -244,8 +244,12 @@ public sealed class CaseRunnerTests : IDisposable
         captions["https://www.instagram.com/p/DhJdxBWBgH4/"] = "The code is at https://github.com/RinDig/icm-architect";
         captions["https://www.instagram.com/reels/Dhcq5cjBxFq/"] = "FIVE new tools: https://github.com/mankidev/antialgorithm https://github.com/scrolltide/ai-studio-skill https://github.com/Aaryan1524/Visualize https://github.com/fahniazz/shorts-studio-skills https://github.com/danielwh2/ply2d";
         claude.LearningsOf["github.com"] = ["Try new tools"];
+        foreach (var name in new[] { "1-reel-four-tools", "2-reel-video-and-repository", "3-reel-heard-site", "4-article-claude-code-best-practices", "5-reel-five-tools" })
+        {
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "cases", name + ".json"), Path.Combine(folder, name + ".json"));
+        }
 
-        var (exit, output) = await RunAsync(cases: Path.Combine(AppContext.BaseDirectory, "cases"));
+        var (exit, output) = await RunAsync();
 
         Assert.True(exit == 0, output);
         Assert.Equal("4 of 4 0 0", Row(output, "1-reel-four-tools", "tools")[..10]);
@@ -260,6 +264,16 @@ public sealed class CaseRunnerTests : IDisposable
         Assert.StartsWith("2 of 2 0 0", Row(output, "4-article-claude-code-best-practices", "learnings"), StringComparison.Ordinal);
         Assert.Contains("There is no earlier score", output, StringComparison.Ordinal);
         Assert.Contains($"row for docs/extraction-scores.md: | dev | 1 | 27 | 27 | 0 | {claude.Calls} |", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Each_shipped_case_names_only_kinds_of_thing_that_exist()
+    {
+        var kinds = ThingKind.LoadAll(ThingKind.FinderNames).Select(k => k.Name).ToList();
+        var cases = ExtractionCase.Load(Path.Combine(AppContext.BaseDirectory, "cases"));
+
+        Assert.NotEmpty(cases);
+        Assert.All(cases.SelectMany(c => c.Things?.Keys ?? Enumerable.Empty<string>()), kind => Assert.Contains(kind, kinds));
     }
 
     [Fact]
@@ -278,12 +292,12 @@ public sealed class CaseRunnerTests : IDisposable
     [Fact]
     public async Task A_case_with_an_unknown_kind_of_thing_is_refused_before_any_call()
     {
-        Case("a", new { url = Article, things = new { film = new[] { "Arrival" } } });
+        Case("a", new { url = Article, things = new { nosuchkind = new[] { "Arrival" } } });
 
         var (exit, output) = await RunAsync();
 
         Assert.Equal(2, exit);
-        Assert.Contains("there is no kind of thing 'film'", output, StringComparison.Ordinal);
+        Assert.Contains("there is no kind of thing 'nosuchkind'", output, StringComparison.Ordinal);
         Assert.Equal(0, claude.Calls);
     }
 

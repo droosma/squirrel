@@ -297,17 +297,19 @@ A movie that the post presents by its title: a recommendation, a list or a revie
 `maker` is the director. Leave out a movie that is only mentioned in passing.
 ```
 
-With `finder: none` the movies show on the post and make no item. Do not use the name `film`: some tests use it as a kind that does not exist.
+With `finder: none` the movies show on the post and make no item.
 
-Then run the test of the prompt files. It fails and prints the line that `Prompts/versions.json` needs:
+Then run the test of the prompt files. It fails and prints the `recorded` line that the header of the file needs:
 
 ```sh
 dotnet test tests/Squirrel.Worker.Tests --filter FullyQualifiedName~PromptFileTests
 ```
 
 ```text
-Set in Prompts/versions.json: "things.movie": { "version": 1, "hash": "c0ddd4d08f309835" }
+Set in the header of Things/movie.md: recorded: 1 c0ddd4d08f309835
 ```
+
+Add that line to the header, below `version`. The test fails again when the file changes and `version` does not go up.
 
 ### One case
 
@@ -321,7 +323,7 @@ Set in Prompts/versions.json: "things.movie": { "version": 1, "hash": "c0ddd4d08
 }
 ```
 
-The test `The_shipped_cases_give_a_score_for_each_step` in `tests/Squirrel.Worker.Tests/CaseRunnerTests.cs` runs every case against a made-up web, so it fails with a new case. Give it what it needs for the new address: a made-up caption or page, and for a page also the learnings that the fake Claude gives (`claude.LearningsOf`). Then add the numbers of the case to the expected totals. No other test needed a change for this kind.
+No test needs a change for a new kind or a new case. The test `Each_shipped_case_names_only_kinds_of_thing_that_exist` in `tests/Squirrel.Worker.Tests/CaseRunnerTests.cs` reads each case, so it fails when a case names a kind that has no file.
 
 ### Try it
 
@@ -508,7 +510,7 @@ public sealed class WikipediaFinder(CatalogueHttp http) : IThingFinder
 
 Then register the name. Without one of these the worker or the web host does not start, or the finder does not run:
 
-- `src/Squirrel.Worker/WorkerSetup.cs`: add `WikipediaFinder.FinderName` to the list in `LoadThingKinds`, and the finder to the list in `CreateThings`:
+- `src/Squirrel.Worker/WorkerSetup.cs`: add the finder to the list in `CreateThings`:
 
   ```csharp
   return new(cli, readers, kinds, [new GitHubFinder(github), books, articles, CreateMovieFinder()], knowledge, steps, content, owner, claude, time, media);
@@ -518,9 +520,9 @@ Then register the name. Without one of these the worker or the web host does not
       new BookOptions { UserAgent = "Squirrel/1 (self-hosted knowledge map; movie lookup)" }));
   ```
 
-- `src/Squirrel.Pipeline/Things/ThingKind.cs`: add the name to the list in `Labels`.
+- `src/Squirrel.Pipeline/Things/ThingKind.cs`: add `WikipediaFinder.FinderName` to `FinderNames`.
 - The tests have their own lists of finder names. `grep -rn 'ArticleFind.FinderName' tests` finds them. Add the new name to each, or more than a hundred tests fail.
-- `movie.md`: set `finder: wikipedia` and `version: 2`, and set the new line in `Prompts/versions.json`.
+- `movie.md`: set `finder: wikipedia` and `version: 2`, and set the new `recorded` line that the test prints.
 
 A real finder also needs tests with a fake web, also for a failure of its source. A test must fail when the registration is removed. A finder that sends data to a new site changes the [privacy statement](../site/privacystatement.html).
 

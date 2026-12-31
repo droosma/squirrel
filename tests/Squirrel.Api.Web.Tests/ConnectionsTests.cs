@@ -122,7 +122,7 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
     {
         var reel = await Reel("Ten books");
         var books = Enumerable.Range(1, 10).Select(i => Book(i, "Said " + i)).ToArray();
-        await Step(reel, PipelineSteps.Things, new { things = books.Append(new PostThing("film", "Arrival", null, null, null, [])) });
+        await Step(reel, PipelineSteps.Things, new { things = books.Append(new PostThing("nosuchkind", "Arrival", null, null, null, [])) });
 
         var ids = await MakeItems(reel);
         foreach (var id in ids)

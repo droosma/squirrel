@@ -3,6 +3,7 @@ name: book
 label: Books
 tag: Book
 version: 1
+recorded: 1 7dbceffd7b76d54e
 max: 20
 finder: books
 makesItem: named

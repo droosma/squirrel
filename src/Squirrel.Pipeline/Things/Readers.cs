@@ -39,6 +39,9 @@ internal static class StoredText
 
     public const string OnScreen = "\n\nOn the screen:\n";
 
+    public static Task<(string Caption, string Speech)> OfAsync(IContentStore content, CaptureItem item, CancellationToken ct) =>
+        item.SourceType == SourceTypes.YouTube ? YouTubeAsync(content, item.Id, ct) : InstagramAsync(content, item.Id, ct);
+
     public static async Task<(string Caption, string Speech)> InstagramAsync(IContentStore content, string itemId, CancellationToken ct)
     {
         var text = await content.ReadAsync(itemId, Artifacts.Text, ct) ?? "";
@@ -92,9 +95,7 @@ public sealed class CaptionReader(IContentStore content) : IPostReader
 
     public async Task<IReadOnlyList<PostBlock>> ReadAsync(PostSource source, CancellationToken ct)
     {
-        var (caption, _) = source.Item.SourceType == SourceTypes.YouTube
-            ? await StoredText.YouTubeAsync(content, source.Item.Id, ct)
-            : await StoredText.InstagramAsync(content, source.Item.Id, ct);
+        var (caption, _) = await StoredText.OfAsync(content, source.Item, ct);
         return [new PostBlock(Source, caption)];
     }
 }
@@ -107,9 +108,7 @@ public sealed class SpeechReader(IContentStore content) : IPostReader
 
     public async Task<IReadOnlyList<PostBlock>> ReadAsync(PostSource source, CancellationToken ct)
     {
-        var (_, speech) = source.Item.SourceType == SourceTypes.YouTube
-            ? await StoredText.YouTubeAsync(content, source.Item.Id, ct)
-            : await StoredText.InstagramAsync(content, source.Item.Id, ct);
+        var (_, speech) = await StoredText.OfAsync(content, source.Item, ct);
         return [new PostBlock(Source, speech)];
     }
 }
