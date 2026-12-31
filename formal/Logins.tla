@@ -11,6 +11,9 @@
 \* setting. Items with no owner exist in each check, and they are of p1: without them the instance owner is an ordinary
 \* user. "Owner backfill" is not an event.
 \* POST /api/users (an admin adds a GitHub user) is not an event either.
+\* Left out by the bounds of the settings: a case that needs more than 4 started changes. Each planted fault breaks its
+\* rule with 4, some only with TwoAdmins and some only with one admin. With 3, delete-during-merge,
+\* owner-check-before-turn, merge-without-status-check and request-for-a-login do not break.
 \* Fault is "none", or one planted fault. A check covers each order of the steps with at most MaxChanges started changes (Change).
 \* A comment "step:" above an action gives the words that formal/check.sh prints for it.
 EXTENDS Naturals

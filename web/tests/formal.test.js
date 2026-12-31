@@ -37,10 +37,10 @@ State 3: <Overwrite line 10, col 1 to line 10, col 20 of module M>
 `;
 
 // `settings` maps a case to what the fake TLC prints and its exit code.
-function check(settings, { jar = 'jar', args = [], java = '21.0.1', docker = true, path = process.env.PATH, free = 16, jobs } = {}) {
+function check(settings, { jar = 'jar', args = [], java = '21.0.1', docker = true, path = process.env.PATH, free = 16, jobs, ci = '', longest, seconds } = {}) {
   const dir = temp();
   const sha = createHash('sha256').update('jar').digest('hex');
-  write(join(dir, 'formal/check.sh'), script.replace(/^sha=.*$/m, `sha=${sha}`), 0o755);
+  write(join(dir, 'formal/check.sh'), script.replace(/^sha=.*$/m, `sha=${sha}`).replace(/^longest=.*$/m, (line) => (longest === undefined ? line : `longest=${longest}`)), 0o755);
   write(join(dir, 'formal/M.tla'), '---- MODULE M ----\n\\* step: The user writes\nUserWrites == TRUE\nOverwrite == TRUE\n====\n');
   for (const [name, [output, status]] of Object.entries(settings)) {
     write(join(dir, `formal/M.${name}.cfg`), '');
@@ -76,7 +76,7 @@ ${tlc}`, 0o755);
     encoding: 'utf8',
     env: {
       ...process.env, PATH: `${join(dir, 'bin')}:${path}`, TLA_CACHE: join(dir, 'cache'), TLA_MEMINFO: join(dir, 'meminfo'),
-      TLA_JOBS: jobs ?? '', FAKE_SECONDS: jobs !== undefined || free !== 16 ? '1' : '0',
+      TLA_JOBS: jobs ?? '', FAKE_SECONDS: seconds ?? (jobs !== undefined || free !== 16 ? '1' : '0'), CI: ci,
     },
   });
   const recorded = join(dir, 'docker-args');
@@ -93,6 +93,20 @@ test('a rule that holds and a planted fault that is found pass, with the steps i
   assert.match(run.out, /^M\.today: 7 situations, \d+ s, ok$/m);
   assert.match(run.out, /^M\.planted-Kept-blind: 3 situations, \d+ s, found as expected\n    1\. The user writes\n    2\. Overwrite$/m);
   assert.doesNotMatch(run.out, /words =/);
+});
+
+test('in CI, a setting that takes too long fails, also a planted fault that is found', () => {
+  for (const [setting, output] of [['today', [passes, 0]], ['planted-Kept', [breaks('Kept'), 12]]]) {
+    const run = check({ [setting]: output }, { ci: 'true', longest: 0, seconds: '2' });
+    assert.equal(run.status, 1, run.out);
+    assert.match(run.out, /, [1-9]\d* s, FAULT: the setting took more than 0 s, the limit in CI$/m);
+  }
+});
+
+test('the time limit is 120 s, and it holds only in CI', () => {
+  assert.match(script, /^longest=120$/m);
+  assert.equal(check({ today: [passes, 0] }, { longest: 0, seconds: '2' }).status, 0);
+  assert.equal(check({ today: [passes, 0] }, { ci: 'true', seconds: '2' }).status, 0);
 });
 
 test('a broken rule fails the check with its steps', () => {
