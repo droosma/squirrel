@@ -30,7 +30,8 @@ public sealed record VaultHashes(string Part, string Content);
 /// One note in the list of a user and an account. <paramref name="ItemId"/> is the OneDrive id, null until a write is confirmed.
 /// <paramref name="Sending"/> is the pending write. <paramref name="FileName"/> is the name of the file while it differs from
 /// <paramref name="Name"/>, because a merge of two users gave the note another one. <paramref name="Searched"/> names the files
-/// that runs read while they looked for a pending new note.
+/// that runs read while they looked for a pending new note. <paramref name="NamedByUser"/>: a run read a name of the file that
+/// Squirrel did not give, so the note never gets a new name from Squirrel.
 /// </summary>
 public sealed record WrittenVaultNote(
     VaultNode Node,
@@ -46,7 +47,8 @@ public sealed record WrittenVaultNote(
     bool LookedSinceGone,
     bool NotThere,
     string? FileName = null,
-    string? Searched = null);
+    string? Searched = null,
+    bool NamedByUser = false);
 
 /// <summary>
 /// The connection of a user to OneDrive. <paramref name="Token"/> is null when the stored token cannot be read; the trouble is

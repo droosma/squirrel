@@ -46,7 +46,7 @@ NoFile == [live |-> "none", name |-> 1, part |-> None, line |-> FALSE, mine |-> 
            took |-> 0, touched |-> FALSE, excused |-> FALSE,
            dir |-> 1, userNamed |-> FALSE, other |-> FALSE]
 NoRow == [row |-> FALSE, id |-> NoId, name |-> 1, written |-> None, sending |-> None, state |-> "synced",
-          notThere |-> FALSE, looked |-> FALSE, deleting |-> FALSE, unseen |-> FALSE, format |-> 1, fileName |-> 0]
+          notThere |-> FALSE, looked |-> FALSE, deleting |-> FALSE, unseen |-> FALSE, format |-> 1, fileName |-> 0, chosen |-> FALSE]
 NoReq == [type |-> "none", id |-> NoId, etag |-> 0, part |-> None, mine |-> 0, name |-> 1, state |-> "synced", was |-> 0]
 Idle == [pc |-> "idle", acc |-> Off, at |-> 0, req |-> NoReq, more |-> FALSE, n |-> 1, stale |-> FALSE]
 
@@ -101,11 +101,13 @@ RenameWaits(row) == row.fileName # 0 /\ ~row.notThere /\ Fault # "renameNotDue"
 \* note is `synced` and in the folder, its name is the one that Squirrel made [...] and no other note and no file of the
 \* user has the title." (vault contract, "The name"). A file of the user with the title keeps the real run due without a
 \* write; the model leaves that out.
+\* rule: "A run that reads a name of a file that is neither the name nor the stored file name of its row stores the mark
+\* 'named by the user' with the row" (`chosen`).
 RetitleWaits(row) == /\ node.titled /\ node.there /\ row.row /\ row.state = "synced" /\ row.id # NoId /\ ~row.notThere
                      /\ row.fileName = 0 /\ row.name # Title
                      /\ \A m \in Notes : rows[L(row.id[1])][m].row => rows[L(row.id[1])][m].name # Title
                      /\ \A k \in Slots : files[row.id[1]][k].live = "in" => files[row.id[1]][k].name # Title
-                     /\ files[row.id[1]][row.id[2]].userNamed => Fault = "retitlesUsersName"
+                     /\ row.chosen => Fault = "retitlesUsersName"
 Differs(row) == IF Fault = "formatNotDue"
                 THEN <<row.written[1], row.written[2], row.written[3]>> # <<node.content, node.ext, 0>>
                 ELSE ~PartEq(row.written, Hash)
@@ -185,8 +187,9 @@ Named(r, a, row) ==
              mate == rows[L(a)][3 - run[r].n]
              keep == \/ name = row.fileName /\ Fault # "takesFileName"
                      \/ mate.row /\ mate.name = name /\ Fault # "storesClash"
-             seen == IF keep THEN row
-                     ELSE [row EXCEPT !.name = name, !.fileName = 0]
+             chose == [row EXCEPT !.chosen = @ \/ (name # row.name /\ name # row.fileName)]
+             seen == IF keep THEN chose
+                     ELSE [chose EXCEPT !.name = name, !.fileName = 0]
          IN IF ~row.notThere THEN seen
             ELSE [seen EXCEPT !.notThere = FALSE, !.sending = IF row.sending # None THEN row.sending ELSE row.written]
 
@@ -195,8 +198,9 @@ Named(r, a, row) ==
 \* part hash is the pending one, the write is confirmed [...] Else the write stays pending"
 Adopt(a, row, k) ==
     LET mate(name) == \E m \in Notes : rows[L(a)][m].row /\ rows[L(a)][m].id # row.id /\ rows[L(a)][m].name = name
-        named == IF files[a][k].name = row.fileName \/ files[a][k].name = row.name \/ mate(files[a][k].name) THEN row
-                 ELSE [row EXCEPT !.name = files[a][k].name, !.fileName = 0]
+        chose == [row EXCEPT !.chosen = @ \/ (files[a][k].name # row.name /\ files[a][k].name # row.fileName)]
+        named == IF files[a][k].name = row.fileName \/ files[a][k].name = row.name \/ mate(files[a][k].name) THEN chose
+                 ELSE [chose EXCEPT !.name = files[a][k].name, !.fileName = 0]
     IN IF files[a][k].line /\ files[a][k].part = row.sending
        THEN Confirmed(named, <<a, k>>, row.sending, "synced")
        ELSE [named EXCEPT !.id = <<a, k>>, !.unseen = FALSE]
@@ -235,7 +239,9 @@ ReadNames(r) == /\ run[r].pc = "names"
                                     ELSE IF drop THEN [new EXCEPT !.name = new.fileName, !.fileName = 0]
                                     ELSE new
                         IN /\ Put(r, next)
+                           \* A user who gives a file the name that the row holds already leaves nothing that a run can see.
                            /\ IF retitle /\ files[a][new.id[2]].userNamed
+                                 /\ (new.chosen \/ files[a][new.id[2]].name # Row(r).name)
                               THEN wrong' = wrong \cup {"renamedUsersName"}
                               ELSE Taking(a, Row(r), new)
                            /\ Go(r, "note") /\ UNCHANGED lock

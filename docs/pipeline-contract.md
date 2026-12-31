@@ -1939,7 +1939,9 @@ Else the run first reads the present names (below), makes the notes again with t
 - **A new name that Squirrel gives** (vault contract, "Books and tools that Squirrel found", "The name").
   A run that has a due note first reads the present names.
   Then it stores the new name of each such row, with the old name as its stored file name, before it writes a note.
-  Only a row that is `synced`, has a OneDrive id, has no stored file name and is in the folder gets one.
+  Only a row that is `synced`, has a OneDrive id, has no stored file name, is in the folder and has no mark "named by the user" gets one.
+  Such a new name makes its note due, also when no part changes.
+  A run that reads a name of a file that is neither the name nor the stored file name of its row stores the mark "named by the user" with the row, and the mark stays.
   When that rename is free only after this run, because a note that had the name left the list in it, the run queues the next one.
   No row gets a new name that a file of the folder of Squirrel or under it holds.
   Such a file is seen only when the folder is read, so while it is there, each run finds the note due, reads the folder and renames nothing.
@@ -1953,7 +1955,7 @@ Else the run first reads the present names (below), makes the notes again with t
 - Each write has two hashes.
   The **part hash** is of the part above the line.
   The **content hash** is of the same part as `VaultWriter` makes it with the node id in place of the name of each note, its own too, so a new name does not change it.
-- For each note Squirrel stores its user, Microsoft account id (vault contract, "Accounts"), node, folder, name, the name of the file while it differs from the name (else nothing), OneDrive id, format version and state, the ETag and time of the last confirmed write (no stored value lets a run skip the read), both hashes of the last confirmed write and both of a pending write, the two marks "looked at since its node went" and "not there", and for a pending new note the files that a run read without a fit.
+- For each note Squirrel stores its user, Microsoft account id (vault contract, "Accounts"), node, folder, name, the name of the file while it differs from the name (else nothing), OneDrive id, format version and state, the ETag and time of the last confirmed write (no stored value lets a run skip the read), both hashes of the last confirmed write and both of a pending write, the three marks "looked at since its node went", "not there" and "named by the user", and for a pending new note the files that a run read without a fit.
   (user, account, node) is unique, and so is (user, account, name), with names compared as "Names of notes" says.
   A run reads and writes only the list of the account that it signed in to.
   A pending new note is looked for in its stored folder, and a note that is written again goes there.

@@ -203,11 +203,11 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
             {
                 await db.Database.ExecuteSqlAsync($"""
                     INSERT INTO vault_notes (owner_provider, owner_user_id, account_id, node_type, node_id, folder, name, name_key, item_id, etag,
-                        format, state, own_hash, content_hash, written_at, sending_hash, sending_content_hash, looked_since_gone, not_there, file_name, searched)
+                        format, state, own_hash, content_hash, written_at, sending_hash, sending_content_hash, looked_since_gone, not_there, file_name, searched, named_by_user)
                     VALUES ({provider}, {userId}, {accountId}, {note.Node.Type}, {note.Node.Id}, {note.Folder}, {note.Name},
                         {note.Name.ToUpperInvariant()}, {note.ItemId}, {note.ETag}, {note.Format}, {note.State}, {note.Written?.Part},
                         {note.Written?.Content}, {note.WrittenAt?.ToUniversalTime()}, {note.Sending?.Part}, {note.Sending?.Content},
-                        {note.LookedSinceGone}, {note.NotThere}, {note.FileName}, {note.Searched})
+                        {note.LookedSinceGone}, {note.NotThere}, {note.FileName}, {note.Searched}, {note.NamedByUser})
                     """, ct);
             }
         }
@@ -248,11 +248,12 @@ public sealed class PostgresVaultStore(IDbContextFactory<SquirrelDbContext> fact
         NotThere = note.NotThere,
         FileName = note.FileName,
         Searched = note.Searched,
+        NamedByUser = note.NamedByUser,
     };
 
     internal static WrittenVaultNote Note(VaultNoteRow row) => new(new VaultNode(row.NodeType, row.NodeId), row.Folder, row.Name, row.ItemId,
         row.Etag, row.Format, row.State, Hashes(row.OwnHash, row.ContentHash), row.WrittenAt,
-        Hashes(row.SendingHash, row.SendingContentHash), row.LookedSinceGone, row.NotThere, row.FileName, row.Searched);
+        Hashes(row.SendingHash, row.SendingContentHash), row.LookedSinceGone, row.NotThere, row.FileName, row.Searched, row.NamedByUser);
 
     private static VaultHashes? Hashes(string? part, string? content) => part is null || content is null ? null : new VaultHashes(part, content);
 }
