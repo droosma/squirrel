@@ -1,20 +1,31 @@
 # Vault contract
 
-This is the contract for the notes that Squirrel writes to the OneDrive of a user, to open in Obsidian. Change it first, then the code. Self-hosted targets only (DESIGN.md D47). The routes are in `docs/capture-contract.md` ("What is new in v28"), the job is in `docs/pipeline-contract.md` ("Vault sync").
+This is the contract for the notes that Squirrel writes to the OneDrive of a user, to open in Obsidian.
+Change it first, then the code.
+Self-hosted targets only (DESIGN.md D47).
+The routes are in `docs/capture-contract.md` ("What is new in v28"), the job is in `docs/pipeline-contract.md` ("Vault sync").
 
-The database is the source. Squirrel reads a note only to keep the text of the user. It never reads a note to change its own data: a change in Obsidian above the line is replaced at the next write.
+The database is the source.
+Squirrel reads a note only to keep the text of the user.
+It never reads a note to change its own data: a change in Obsidian above the line is replaced at the next write.
 
-The format version is `1`. A change of the bytes that the same graph gives raises it, and each note is then written again.
+The format version is `1`.
+A change of the bytes that the same graph gives raises it, and each note is then written again.
 
 ## Accounts
 
-The list of written notes belongs to the pair of a user and a Microsoft account. The account is known by the immutable id that Microsoft gives, `<tid>:<oid>` from the ID token of the sign-in, never by the email address or the name. So a user has one list for each account that they signed in to, and each rule about the notes of a user is about the list of the connected account.
+The list of written notes belongs to the pair of a user and a Microsoft account.
+The account is known by the immutable id that Microsoft gives, `<tid>:<oid>` from the ID token of the sign-in, never by the email address or the name.
+So a user has one list for each account that they signed in to, and each rule about the notes of a user is about the list of the connected account.
 
-A sign-in to another account hides the list of the first one and does not delete it. A sign-in to the first account again goes on with its list, as after `DELETE /api/settings/onedrive` and a new sign-in. Only deleting the user deletes the lists.
+A sign-in to another account hides the list of the first one and does not delete it.
+A sign-in to the first account again goes on with its list, as after `DELETE /api/settings/onedrive` and a new sign-in.
+Only deleting the user deletes the lists.
 
 ## Folder and notes
 
-The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squirrel`). Each user gets only their own graph.
+The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squirrel`).
+Each user gets only their own graph.
 
 | Folder | One note for | `squirrel` | Node |
 |---|---|---|---|
@@ -26,41 +37,81 @@ The notes are in the folder of Squirrel in the OneDrive of the user (`Apps/Squir
 | `Names` | Each other entity | `name` | `entity`, the entity id |
 
 - An entity gets a note only when it joins two links or made one.
-- Entities whose names are equal after step 1 of "Names of notes", without regard to case, are one note, with the links of all of them. These links count together, also for the rule above. The note is a creator when one of the entities made a link. Its node is the oldest creator, else the oldest entity (`created_at`, then id). An entity that was merged into another one counts as that one. So `C#` and `C` are two notes: `C` and `C (2)`.
-- When the node of such a note changes (another entity of the name makes a link, or the entity of the node is deleted or merged), the note goes over to the new node. It keeps its folder, name, OneDrive id and the text of the user: it is not `gone`, and no second note is made. When the new node has a note already, that note stays and the other one is a note whose node is gone. When more than one note can go over, the note of the oldest entity does.
+- Entities whose names are equal after step 1 of "Names of notes", without regard to case, are one note, with the links of all of them.
+  These links count together, also for the rule above.
+  The note is a creator when one of the entities made a link.
+  Its node is the oldest creator, else the oldest entity (`created_at`, then id).
+  An entity that was merged into another one counts as that one.
+  So `C#` and `C` are two notes: `C` and `C (2)`.
+- When the node of such a note changes (another entity of the name makes a link, or the entity of the node is deleted or merged), the note goes over to the new node.
+  It keeps its folder, name, OneDrive id and the text of the user: it is not `gone`, and no second note is made.
+  When the new node has a note already, that note stays and the other one is a note whose node is gone.
+  When more than one note can go over, the note of the oldest entity does.
 - Notes for research and asks are not written.
-- A note never moves: its folder and name are those of its first write (a merge of two users can add a number to a name that both have, also of a `yours` or `gone` note, whose file Squirrel then renames; pipeline contract "Merge two users"), also when an entity of `Names` becomes a creator. Its properties and text follow the graph.
+- A note never moves: its folder and name are those of its first write (a merge of two users can add a number to a name that both have, also of a `yours` or `gone` note, whose file Squirrel then renames; pipeline contract "Merge two users"), also when an entity of `Names` becomes a creator.
+  Its properties and text follow the graph.
 
 ## Bytes
 
-- UTF-8 without a byte order mark. Line ends are LF. The file ends with a line end.
-- The same graph gives the same bytes, in whatever order the store gives it. Each list has a defined order. "Ordinal" is `StringComparer.Ordinal`.
+- UTF-8 without a byte order mark.
+  Line ends are LF.
+  The file ends with a line end.
+- The same graph gives the same bytes, in whatever order the store gives it.
+  Each list has a defined order.
+  "Ordinal" is `StringComparer.Ordinal`.
 - A note has no time of writing and no other value that changes without a change of the graph.
 
 ## Names of notes
 
-The name of a note is its file name without `.md`. A link to it is `[[name]]`, never with a path and never with `|`. So one name exists once in the whole vault, not once in a folder.
+The name of a note is its file name without `.md`.
+A link to it is `[[name]]`, never with a path and never with `|`.
+So one name exists once in the whole vault, not once in a folder.
 
 The name is made from the title of a link (`displayTitle`, else `title`, else `url`; when `displayTitle` is `title` cut at the end of a word to 80 characters, the whole `title`), the text of a learning, or the name of a topic or entity, in this order:
 
-1. Unicode form NFC. Each run of white space and line ends becomes one space. Control characters and lone surrogates are removed.
+1. Unicode form NFC.
+   Each run of white space and line ends becomes one space.
+   Control characters and lone surrogates are removed.
 2. `_vti_`, in any case, becomes `-vti-`.
-3. A `:` that a space follows becomes ` -`, so `a: b` gives `a - b` (a space before the `:` is not doubled). Each other `:`, each of `" * < > ? / \ |` (OneDrive refuses them), each of `# ^ [ ]` and the backtick (they break a link in Obsidian), and each `%` that is next to another `%` becomes `-`.
+3. A `:` that a space follows becomes ` -`, so `a: b` gives `a - b` (a space before the `:` is not doubled).
+   Each other `:`, each of `" * < > ? / \ |` (OneDrive refuses them), each of `# ^ [ ]` and the backtick (they break a link in Obsidian), and each `%` that is next to another `%` becomes `-`.
 4. Spaces and dots at both ends and `~` at the start are removed.
-5. A name of more than 100 UTF-16 code units or 200 bytes of UTF-8 is cut at the last white space before the limit (a word that ends at the limit stays). The name is cut at the limit instead, never inside a character, only when the word that crosses the limit is itself longer than the limit (more than 100 units or 200 bytes, for example a very long URL, or a language without spaces), or when there is no white space before the limit. The characters that are removed at the end (below) do not count for the length of that word. When nothing but such characters is left before that space and the next word is not longer than the limit, they are dropped and the name starts at that word, cut in the same way; the spaces, dots and `~` at the new start are removed. Then spaces, dots, commas, `-` and open brackets (Unicode category `Ps`, for example `(`) at the end are removed. The number of a taken name, such as ` (2)`, comes after the cut. `aliases` has the whole text.
-6. When the name ends in a dot followed by 1 to 8 letters or digits, at least one of them a letter, that dot becomes `-`: Obsidian reads such a link as the name of a file. So `CLAUDE.md` gives `CLAUDE-md` and `Node.js` gives `Node-js`.
+5. A name of more than 100 UTF-16 code units or 200 bytes of UTF-8 is cut at the last white space before the limit (a word that ends at the limit stays).
+   The name is cut at the limit instead, never inside a character, only when the word that crosses the limit is itself longer than the limit (more than 100 units or 200 bytes, for example a very long URL, or a language without spaces), or when there is no white space before the limit.
+   The characters that are removed at the end (below) do not count for the length of that word.
+   When nothing but such characters is left before that space and the next word is not longer than the limit, they are dropped and the name starts at that word, cut in the same way; the spaces, dots and `~` at the new start are removed.
+   Then spaces, dots, commas, `-` and open brackets (Unicode category `Ps`, for example `(`) at the end are removed.
+   The number of a taken name, such as ` (2)`, comes after the cut.
+   `aliases` has the whole text.
+6. When the name ends in a dot followed by 1 to 8 letters or digits, at least one of them a letter, that dot becomes `-`: Obsidian reads such a link as the name of a file.
+   So `CLAUDE.md` gives `CLAUDE-md` and `Node.js` gives `Node-js`.
 7. An empty name is `Untitled`.
 8. When the part before the first dot is `CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9` or `LPT0` to `LPT9`, in any case, a `-` follows that part.
 
-Two names are equal when they are equal without regard to case (`StringComparer.OrdinalIgnoreCase`). A name that is taken gets ` (2)`, then ` (3)`, and so on. `Squirrel` is taken by the start page; the start page is a note too, so it gets `Squirrel (2)` when the name is taken before it has one. Names that notes have already are taken first. New notes then get names folder by folder (`Links`, `Learnings`, `Topics`, `People`, `Names`), and in a folder the oldest node first (`capturedAt` of a link, else `created_at`), then by id. A new note also takes the next number while any folder of the vault (the folder of Squirrel and every folder under it) has a file of this name that Squirrel did not write, without regard to case.
+Two names are equal when they are equal without regard to case (`StringComparer.OrdinalIgnoreCase`).
+A name that is taken gets ` (2)`, then ` (3)`, and so on.
+`Squirrel` is taken by the start page; the start page is a note too, so it gets `Squirrel (2)` when the name is taken before it has one.
+Names that notes have already are taken first.
+New notes then get names folder by folder (`Links`, `Learnings`, `Topics`, `People`, `Names`), and in a folder the oldest node first (`capturedAt` of a link, else `created_at`), then by id.
+A new note also takes the next number while any folder of the vault (the folder of Squirrel and every folder under it) has a file of this name that Squirrel did not write, without regard to case.
 
-**The first name stays.** When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place. `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 8 made the difference. So a text that is cut or changed in the name is whole in the note. Else `aliases` is `[]`.
+**The first name stays.**
+When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place.
+`aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 8 made the difference.
+So a text that is cut or changed in the name is whole in the note.
+Else `aliases` is `[]`.
 
-A note that the user renames, or moves inside the folder of Squirrel, is found by its id in OneDrive. Its new name is stored as it is. A note that was moved out of that folder counts as deleted by the user: Squirrel leaves that file alone, does not write the note again until its own content changes, and links to its name stay as they are. When step 3 or step 6 would change that name, Squirrel does not link to the note: where a link would be, it writes the name as plain text, escaped as other text, until the user gives the note a name that can be linked. For example, when the user renames `CLAUDE-md` to `CLAUDE.md`, the other notes hold `CLAUDE.md` where they held `[[CLAUDE-md]]`. A rename alone starts no write: Squirrel reads the present names when it next has a note to write, and then also writes each note that links to the renamed one, with the new name (pipeline contract, "Vault sync").
+A note that the user renames, or moves inside the folder of Squirrel, is found by its id in OneDrive.
+Its new name is stored as it is.
+A note that was moved out of that folder counts as deleted by the user: Squirrel leaves that file alone, does not write the note again until its own content changes, and links to its name stay as they are.
+When step 3 or step 6 would change that name, Squirrel does not link to the note: where a link would be, it writes the name as plain text, escaped as other text, until the user gives the note a name that can be linked.
+For example, when the user renames `CLAUDE-md` to `CLAUDE.md`, the other notes hold `CLAUDE.md` where they held `[[CLAUDE-md]]`.
+A rename alone starts no write: Squirrel reads the present names when it next has a note to write, and then also writes each note that links to the renamed one, with the new name (pipeline contract, "Vault sync").
 
 ### Examples of names
 
-Tests use each row of this table. `×n` after a character means that the character is there n times.
+Tests use each row of this table.
+`×n` after a character means that the character is there n times.
 
 | Title | Name |
 |---|---|
@@ -80,17 +131,27 @@ Tests use each row of this table. `×n` after a character means that the charact
 ## Properties
 
 - The properties are YAML between two lines `---`, at the start of the file, in the order of the examples.
-- Each property of the kind is written. A list with no entry is `[]`. A single value with nothing (`creator`, `url` of an entity, `original`) is left out.
-- A text value, and each link, is a double-quoted YAML scalar on one line: `\` and `"` get a `\` in front, and a character that YAML does not allow is `\uXXXX`. Obsidian asks for quotes around a link in a property.
-- `squirrel`, `kind`, `saved`, `doing` and numbers have no quotes. `saved` is the UTC date of `capturedAt`. `doing` is `true` when the user ticked the learning, else `false`; a tick in Obsidian does not reach Squirrel.
+- Each property of the kind is written.
+  A list with no entry is `[]`.
+  A single value with nothing (`creator`, `url` of an entity, `original`) is left out.
+- A text value, and each link, is a double-quoted YAML scalar on one line: `\` and `"` get a `\` in front, and a character that YAML does not allow is `\uXXXX`.
+  Obsidian asks for quotes around a link in a property.
+- `squirrel`, `kind`, `saved`, `doing` and numbers have no quotes.
+  `saved` is the UTC date of `capturedAt`.
+  `doing` is `true` when the user ticked the learning, else `false`; a tick in Obsidian does not reach Squirrel.
 - A list of links is sorted by name, ordinal.
-- **Tags** are as Obsidian accepts them: letters (with their marks), numbers, `_` and `/` stay; each run of other characters becomes one `-`, none at the start or end; a tag of numbers only gets `_` in front; an empty tag is left out. Each tag is written once, sorted ordinal. A tag has quotes only when YAML would not read it as text (it starts with a digit, or it is `true`, `false` or `null` in any case).
+- **Tags** are as Obsidian accepts them: letters (with their marks), numbers, `_` and `/` stay; each run of other characters becomes one `-`, none at the start or end; a tag of numbers only gets `_` in front; an empty tag is left out.
+  Each tag is written once, sorted ordinal.
+  A tag has quotes only when YAML would not read it as text (it starts with a digit, or it is `true`, `false` or `null` in any case).
 
-**Each relation is also a link in the text.** It is not certain that the graph view draws a link that is only in a property.
+**Each relation is also a link in the text.**
+It is not certain that the graph view draws a link that is only in a property.
 
 ## Text
 
-The text follows the properties without an empty line. Its blocks have one empty line between them. A block with no entry is left out.
+The text follows the properties without an empty line.
+Its blocks have one empty line between them.
+A block with no entry is left out.
 
 | Kind | Blocks, in order |
 |---|---|
@@ -104,9 +165,21 @@ The text follows the properties without an empty line. Its blocks have one empty
 - Lists of learnings in `## What you hear most` and `## What they teach` have the most heard first: by the number of real sources (`n`, capture contract v23 `sources`), then by the number of links, then by name.
 - `**Topics:**` and `**Names:**` hold their links with `, ` between them.
 
-**Extract kinds** (`ExtractKinds`) become a property and a section by their entry in the list. The property (`NoteProperty`) holds the texts of the entries as quoted values, after `names`; the section is `## <Label>` with `- text` (`- text: detail` with a detail) and the quote as `  > `. Kinds are in the order of the list, entries in the order of their `position`. A kind with no entry has no property and no section.
+**Extract kinds** (`ExtractKinds`) become a property and a section by their entry in the list.
+The property (`NoteProperty`) holds the texts of the entries as quoted values, after `names`; the section is `## <Label>` with `- text` (`- text: detail` with a detail) and the quote as `  > `.
+Kinds are in the order of the list, entries in the order of their `position`.
+A kind with no entry has no property and no section.
 
-**Text from pages, models and users** (the note, summary, `why`, `how`, quote, digest and extract entries) must break no link, no property and not the line. CR and CRLF become LF, a tab becomes a space, and other control characters are removed. Lines are trimmed at the end, and more than one empty line becomes one. Only the note and the summary keep their line ends; the others are one line, with a space for each line end. An empty line in a quote is `>`, without a space after it. A URL is `http://` or `https://`, in any case, and all that follows up to white space, `<` or `>`. Then, outside a URL, each `\`, backtick, `[`, `]`, `#`, `<`, `$` and `~`, and each `%` that is next to another `%`, gets a `\` in front. A URL gets no `\`: `#` and `~` stay, each `[`, `]`, backtick, `$` and `\` is written `%5B`, `%5D`, `%60`, `%24` and `%5C`. Then each `%` of the URL itself that stands next to a `%` in that result is written `%25`, so `%[` gives `%25%5B`. A line of only `-`, `=`, `*`, `_` and spaces gets a `\` in front.
+**Text from pages, models and users** (the note, summary, `why`, `how`, quote, digest and extract entries) must break no link, no property and not the line.
+CR and CRLF become LF, a tab becomes a space, and other control characters are removed.
+Lines are trimmed at the end, and more than one empty line becomes one.
+Only the note and the summary keep their line ends; the others are one line, with a space for each line end.
+An empty line in a quote is `>`, without a space after it.
+A URL is `http://` or `https://`, in any case, and all that follows up to white space, `<` or `>`.
+Then, outside a URL, each `\`, backtick, `[`, `]`, `#`, `<`, `$` and `~`, and each `%` that is next to another `%`, gets a `\` in front.
+A URL gets no `\`: `#` and `~` stay, each `[`, `]`, backtick, `$` and `\` is written `%5B`, `%5D`, `%60`, `%24` and `%5C`.
+Then each `%` of the URL itself that stands next to a `%` in that result is written `%25`, so `%[` gives `%25%5B`.
+A line of only `-`, `=`, `*`, `_` and spaces gets a `\` in front.
 
 ## The line
 
@@ -116,16 +189,20 @@ The text follows the properties without an empty line. Its blocks have one empty
 
 A new note is its own part (properties and text, then one empty line), the line, an empty line, `## My notes` and an empty line.
 
-A write keeps everything from the start of the line to the end of the file, byte for byte, and replaces everything above it. The line is the first line of the file that equals the line above after spaces, tabs and CR are removed at both ends. So a text that the user adds above the line is lost, and a second copy of the line is text of the user.
+A write keeps everything from the start of the line to the end of the file, byte for byte, and replaces everything above it.
+The line is the first line of the file that equals the line above after spaces, tabs and CR are removed at both ends.
+So a text that the user adds above the line is lost, and a second copy of the line is text of the user.
 
-**Each write of an existing note** has these steps, without exception. This holds for each new part above the line, for a `gone` note and for a delete:
+**Each write of an existing note** has these steps, without exception.
+This holds for each new part above the line, for a `gone` note and for a delete:
 
 1. Read the file with its ETag.
 2. Without the line, the note is `yours`: stop.
 3. Take the bytes from the line to the end, and make the note.
 4. Upload it, or delete the file, with `If-Match` on the ETag of step 1.
 
-When OneDrive refuses step 4 because the file changed, start again at step 1, at most 3 times; then leave the note for the next run. No stored value is a reason to skip the read.
+When OneDrive refuses step 4 because the file changed, start again at step 1, at most 3 times; then leave the note for the next run.
+No stored value is a reason to skip the read.
 
 **The user wrote in a note** when, after the line, a line is neither empty nor `## My notes`.
 
@@ -137,11 +214,20 @@ When OneDrive refuses step 4 because the file changed, start again at step 1, at
 | `yours` | The line is gone | It writes nothing and does not delete the note. While the node is there, it looks again when it next has something to write: with the line back, the note is `synced` |
 | `gone` | The node is gone (a deleted link or topic, a learning that joined another one, an entity that no longer gets a note) and the user wrote in the note | It adds one line, as the first line of the text, and does not write the note again |
 
-A note without the line is `yours`, also when its node is gone: Squirrel looks for the line first, and leaves such a note alone. A `yours` note whose node goes is looked at once more: with the line back it is treated as every note whose node is gone, without the line it stays as it is. After that it is not due again. When the node is gone, the note has the line and the user did not write in it, Squirrel deletes the note (OneDrive keeps it in its recycle bin). When the user deletes a note, Squirrel writes it again only after its own content changes; a new name of a linked note is not such a change, and a node that goes and comes back is not one either (pipeline contract, "Vault sync"). A note that Squirrel itself deleted is written again when its node comes back. There is one exception: a new note whose upload Squirrel could not confirm, and that the user deleted or moved out before a run found it, is written again (pipeline contract, "A pending new note"). A node that comes back makes its `gone` note `synced`.
+A note without the line is `yours`, also when its node is gone: Squirrel looks for the line first, and leaves such a note alone.
+A `yours` note whose node goes is looked at once more: with the line back it is treated as every note whose node is gone, without the line it stays as it is.
+After that it is not due again.
+When the node is gone, the note has the line and the user did not write in it, Squirrel deletes the note (OneDrive keeps it in its recycle bin).
+When the user deletes a note, Squirrel writes it again only after its own content changes; a new name of a linked note is not such a change, and a node that goes and comes back is not one either (pipeline contract, "Vault sync").
+A note that Squirrel itself deleted is written again when its node comes back.
+There is one exception: a new note whose upload Squirrel could not confirm, and that the user deleted or moved out before a run found it, is written again (pipeline contract, "A pending new note").
+A node that comes back makes its `gone` note `synced`.
 
-A delete of Squirrel can wait for its answer. The list then holds the note as `deleting`, which is not a state of a file.
+A delete of Squirrel can wait for its answer.
+The list then holds the note as `deleting`, which is not a state of a file.
 
-The added line of a `gone` note has its own empty line after it. `<word>` is `link`, `learning`, `topic`, `name` (also for a creator) or `start page` (the start page of a user that was merged into another one):
+The added line of a `gone` note has its own empty line after it.
+`<word>` is `link`, `learning`, `topic`, `name` (also for a creator) or `start page` (the start page of a user that was merged into another one):
 
 ```text
 > Squirrel no longer has this <word>. It keeps this note because you wrote in it.
@@ -149,7 +235,8 @@ The added line of a `gone` note has its own empty line after it. `<word>` is `li
 
 ## Examples
 
-One graph and each note that it gives. Tests use these blocks as golden files: a file is the lines in its block, each with LF.
+One graph and each note that it gives.
+Tests use these blocks as golden files: a file is the lines in its block, each with LF.
 
 The graph, of one user:
 
@@ -410,7 +497,8 @@ learnings: 1
 
 ### A `gone` note
 
-The user wrote `This changed how I set up my repository.` in the note of item 2, and then deleted the item in Squirrel. Only the line after the properties is new:
+The user wrote `This changed how I set up my repository.` in the note of item 2, and then deleted the item in Squirrel.
+Only the line after the properties is new:
 
 ```markdown
 ---
