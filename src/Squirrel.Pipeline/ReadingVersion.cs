@@ -50,14 +50,14 @@ public static partial class ReadingVersion
     private const string Label = "data-squirrel-label";
     private const string Asked = "data-squirrel-asks";
     private const int ShortWords = 4;
+    private const int BoxElements = 8;
     private const int LabelLength = 24;
     private const int PromotionWords = 40;
     private const int LineWords = 8;
     private const int LinkParagraphWords = 12;
-    private const int BylineRest = 6;
-    private const int ItemBylineRest = 2;
     private const string SentenceMarks = ".!?…。！？";
     private const string NeverALabel = "h1,h2,h3,h4,h5,h6,li,td,th,dt,dd,pre,code";
+    private const string Month = "(january|february|march|april|may|june|july|august|september|october|november|december|januari|februari|maart|mei|juni|juli|augustus|oktober|jan|feb|mar|mrt|apr|jun|jul|aug|sept|sep|oct|okt|nov|dec)";
     private const string ListPhrases = @"related (articles|posts|stories)|read (next|more)|you (may|might) also like|lees (ook|meer|verder)|gerelateerde (artikelen|berichten)|gerelateerd";
 
     private const string ControlSelector =
@@ -106,8 +106,12 @@ public static partial class ReadingVersion
     [GeneratedRegex(@"^(subscribe|share|sign in|sign up|log in|follow|abonneren|delen|inloggen|volgen|share this( (post|article|story|page))?|follow us|you (may|might) also like|deel dit( (artikel|bericht))?|volg ons)[!.:]?$", RegexOptions.IgnoreCase)]
     private static partial Regex PromotionLine();
 
-    [GeneratedRegex(@"^(by|door|written by|geschreven door)\s|(^|[·•|—–]\s*)\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\.?\s*($|[·•|—–])|\b\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\s+(read|lezen|leestijd)\b|\b(reading time|leestijd)\b\W*\d|\b\d{1,2}\s+(jan|feb|mar|maa|mrt|apr|may|mei|jun|jul|aug|sep|oct|okt|nov|dec)\p{L}*\.?,?\s+\d{4}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}*\.?\s+\d{1,2},?\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b", RegexOptions.IgnoreCase)]
-    private static partial Regex Byline();
+    // A date or a reading time: what makes a line a byline, next to the name of the author.
+    [GeneratedRegex(@"(\b(reading time|leestijd)\b\W*)?\b\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\b\.?(\s+(read|lezen|leestijd)\b)?|\b\d{1,2}(st|nd|rd|th|e)?\s+" + Month + @"\.?,?\s+\d{4}\b|\b" + Month + @"\.?\s+\d{1,2}(st|nd|rd|th)?,?\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b", RegexOptions.IgnoreCase)]
+    private static partial Regex DateOrReadingTime();
+
+    [GeneratedRegex(@"\b\d{1,2}:\d{2}(:\d{2})?(\s*(am|pm|uur|utc|cet|cest)\b)?|\b(written by|geschreven door|by|door|published|updated|gepubliceerd|bijgewerkt|on|op)\b|[·•|—–\-,:]|\s", RegexOptions.IgnoreCase)]
+    private static partial Regex BylineFiller();
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
@@ -128,7 +132,7 @@ public static partial class ReadingVersion
     /// <summary>Marks the labels of code blocks and the boxes with a form or a button in the whole page, before Readability drops these. The number of marks.</summary>
     public static int Mark(IDocument document)
     {
-        var marks = MarkAsking(document);
+        var marks = KeepQuestions(document) + MarkAsking(document);
         foreach (var control in document.QuerySelectorAll("button,[role=button],[class*=copy],[class*=Copy]").Where(IsCopyControl).ToList())
         {
             if (control.LocalName != "button" && control.Closest(NeverALabel) is null && control.QuerySelector("pre") is null && IsLabel(control.TextContent))
@@ -137,12 +141,13 @@ public static partial class ReadingVersion
             }
 
             var box = control.ParentElement;
-            for (var up = 0; up < 2 && box is not null && string.IsNullOrWhiteSpace(Outside(box)); up++)
+            // A large box is never the box of a button, and its text is not read: with many blocks that takes too long.
+            for (var up = 0; up < 2 && box is not null && box.ChildElementCount <= BoxElements && string.IsNullOrWhiteSpace(Outside(box)); up++)
             {
                 box = box.ParentElement;
             }
 
-            if (box is null || box.ChildElementCount > 8 || Words(Outside(box)) > 3 * ShortWords)
+            if (box is null || box.ChildElementCount > BoxElements || Words(Outside(box)) > 3 * ShortWords)
             {
                 continue;
             }
@@ -180,12 +185,61 @@ public static partial class ReadingVersion
         return marks;
     }
 
-    // Only the box directly around a control asks, and only a short one: in a large box a button says nothing about a sentence.
+    // A button that opens a block of text is the question above an answer. Readability drops a button, so its text becomes a heading.
+    private static int KeepQuestions(IDocument document)
+    {
+        var questions = 0;
+        foreach (var button in document.QuerySelectorAll("button").Where(b => HasWords(b.TextContent) && !IsCopyControl(b)).ToList())
+        {
+            var heading = button.Closest("h2,h3,h4,h5,h6");
+            var title = heading ?? button.Closest("summary") ?? (button.HasAttribute("aria-expanded") ? button : null);
+            if (title is null || !HasOnlyTheWordsOf(title, button) || !IsAboveText(title, button))
+            {
+                continue;
+            }
+
+            if (heading is null)
+            {
+                var question = document.CreateElement("h3");
+                question.TextContent = button.TextContent;
+                button.Parent!.ReplaceChild(question, button);
+            }
+            else
+            {
+                button.Replace(button.ChildNodes.ToArray());
+            }
+
+            questions++;
+        }
+
+        return questions;
+    }
+
+    private static bool HasOnlyTheWordsOf(IElement element, IElement part) => element.Descendants<IText>().All(t => !HasWords(t.Data) || part.Contains(t));
+
+    private static bool IsAboveText(IElement title, IElement button)
+    {
+        if (PreviousContent(title) is { } previous && (previous is IText || previous is IElement e && IsInline(e)) && HasWords(previous.TextContent))
+        {
+            return false;
+        }
+
+        INode node = title;
+        while (NextContent(node) is null && node.Parent is IElement parent && HasOnlyTheWordsOf(parent, button))
+        {
+            node = parent;
+        }
+
+        var next = NextContent(node);
+        return (next is IElement block && !IsInline(block) || next is IText && title.LocalName == "summary") && HasWords(next.TextContent);
+    }
+
+    // Only the box directly around a field asks, and only a short one: in a large box a field says nothing about a sentence.
     private static int MarkAsking(IDocument document)
     {
-        var boxes = document.QuerySelectorAll("button,form,input:not([type=hidden]):not([type=checkbox]):not([type=radio]),[role=button],[role=form]")
-            .Where(c => !IsCopyControl(c) && c.ParentElement!.Closest("form,[role=form]") is null)
-            .Select(c => c.ParentElement)
+        var boxes = document.QuerySelectorAll("input,textarea")
+            .Where(IsTypedIn)
+            .Select(field => (field.Closest("form,[role=form]") ?? field).ParentElement)
             .OfType<IElement>()
             .Where(box => box.LocalName is not ("body" or "main" or "article"))
             .Distinct()
@@ -195,6 +249,9 @@ public static partial class ReadingVersion
             .SelectMany(box => box.Descendants<IText>().ToList())
             .Sum(text => SetMark(document, text, Asked));
     }
+
+    private static bool IsTypedIn(IElement field) =>
+        field.LocalName == "textarea" || (field.GetAttribute("type") ?? "").ToLowerInvariant() is "" or "text" or "email" or "tel" or "search";
 
     private static IElement BlockOf(IText text, IElement box)
     {
@@ -283,8 +340,8 @@ public static partial class ReadingVersion
     {
         var body = new HtmlParser().ParseDocument(content).Body!;
 
-        // A code block can end its lines with br, which has no text of its own.
-        foreach (var br in body.QuerySelectorAll("pre br").ToList())
+        // A line of code can end with br, which has no text of its own.
+        foreach (var br in body.QuerySelectorAll("pre br,code br,kbd br,samp br").ToList())
         {
             br.Parent!.ReplaceChild(body.Owner!.CreateTextNode("\n"), br);
         }
@@ -334,7 +391,8 @@ public static partial class ReadingVersion
     {
         var text = Prose(element);
         return Words(text) <= LinkParagraphWords && ListPhraseStart().IsMatch(text)
-            && element.QuerySelectorAll("a[href]").Any(LeavesPage);
+            && element.QuerySelectorAll("a[href]").LastOrDefault(a => LeavesPage(a) && HasWords(a.TextContent)) is { } link
+            && !element.Descendants<IText>().SkipWhile(t => !link.Contains(t)).Any(t => !link.Contains(t) && HasWords(t.Data));
     }
 
     private static bool IsSentence(string text) => SentenceMarks.Contains(text.LastOrDefault());
@@ -373,9 +431,7 @@ public static partial class ReadingVersion
             var isTitle = block.Kind is "heading" or "paragraph" && line.Length > 0 && name.Length > 0
                 && (line == name || name.StartsWith(line + " | ", StringComparison.Ordinal) || name.StartsWith(line + " - ", StringComparison.Ordinal)
                     || name.StartsWith(line + " — ", StringComparison.Ordinal) || name.StartsWith(line + " – ", StringComparison.Ordinal));
-            var isByline = block.Kind is "paragraph" or "item" && Words(block.Text) <= 14 && !EndsSentence(block.Text)
-                && (Byline().IsMatch(block.Text) && Words(Byline().Replace(block.Text, " ")) <= (block.Kind == "item" ? ItemBylineRest : BylineRest)
-                    || by.Length > 0 && (line == by || line == "by " + by || line == "door " + by));
+            var isByline = block.Kind == "paragraph" && IsByline(line, by);
             if (isTitle || isByline)
             {
                 result.RemoveAt(index);
@@ -392,6 +448,14 @@ public static partial class ReadingVersion
         }
 
         return result;
+    }
+
+    // Nothing else may be left: a sentence that starts with "By" or has a date is not a byline.
+    private static bool IsByline(string line, string author)
+    {
+        var rest = author.Length > 0 ? line.Replace(author, " ", StringComparison.Ordinal) : line;
+        var undated = DateOrReadingTime().Replace(rest, " ");
+        return undated != line && BylineFiller().Replace(undated, "").Length == 0;
     }
 
     private static List<ReadingBlock> WithoutRepeats(List<ReadingBlock> blocks, HashSet<ReadingBlock> cells, Dictionary<string, int> rules)
@@ -501,7 +565,7 @@ public static partial class ReadingVersion
             Flush(kind);
             if (tag == "pre")
             {
-                var code = string.Join('\n', element.TextContent.Replace("\r", "", StringComparison.Ordinal).Split('\n').Select(l => l.TrimEnd())).Trim('\n');
+                var code = string.Join('\n', CodeText(element).Replace("\r", "", StringComparison.Ordinal).Split('\n').Select(l => l.TrimEnd())).Trim('\n');
                 Keep("code", code);
             }
             else if (tag is "figcaption" or "caption")
@@ -512,7 +576,7 @@ public static partial class ReadingVersion
             {
                 rules[Promotions]++;
             }
-            else if (tag == "table" && element.QuerySelector("p,pre,ul,ol,h1,h2,h3,h4,h5,h6,table") is null)
+            else if (tag == "table" && element.QuerySelector("p,pre,ul,ol,h1,h2,h3,h4,h5,h6,table") is null && !IsLayout(element))
             {
                 if (element.QuerySelector("caption") is { } caption)
                 {
@@ -543,6 +607,45 @@ public static partial class ReadingVersion
                 {
                     Cells.UnionWith(Blocks.Skip(first));
                 }
+            }
+        }
+
+        // A table with one cell in each row holds the page, not data.
+        private static bool IsLayout(IElement table) => table.QuerySelectorAll("tr").All(row => row.ChildElementCount <= 1);
+
+        private static string CodeText(IElement pre)
+        {
+            var text = new StringBuilder();
+            AppendCode(pre, text);
+            return text.ToString();
+        }
+
+        private static void AppendCode(IElement element, StringBuilder text)
+        {
+            foreach (var child in element.ChildNodes)
+            {
+                switch (child)
+                {
+                    case IText part:
+                        text.Append(part.Data);
+                        break;
+                    case IElement inner when IsInline(inner):
+                        AppendCode(inner, text);
+                        break;
+                    case IElement block:
+                        NewLine(text);
+                        AppendCode(block, text);
+                        NewLine(text);
+                        break;
+                }
+            }
+        }
+
+        private static void NewLine(StringBuilder text)
+        {
+            if (text.Length > 0 && text[^1] != '\n')
+            {
+                text.Append('\n');
             }
         }
 
@@ -640,8 +743,6 @@ public static partial class ReadingVersion
 
     private static string Normal(string? text) => Spaces().Replace(text ?? "", " ").Trim().ToLowerInvariant();
 
-    private static bool EndsSentence(string text) => IsSentence(text.TrimEnd()) || ":：".Contains(text.TrimEnd().LastOrDefault());
-
     private static bool IsLabel(string text)
     {
         var joined = string.Concat(text.Where(c => !char.IsWhiteSpace(c) && c != '.')).ToLowerInvariant();
@@ -699,6 +800,17 @@ public static partial class ReadingVersion
         }
 
         return previous;
+    }
+
+    private static INode? NextContent(INode node)
+    {
+        var next = node.NextSibling;
+        while (next is not null && (next is IComment || next is IText text && string.IsNullOrWhiteSpace(text.Data)))
+        {
+            next = next.NextSibling;
+        }
+
+        return next;
     }
 
     // The mark is on a span around the text: Readability can rename the element of a label and drop its attributes.
