@@ -211,21 +211,24 @@ public class ReadingPageTests
     {
         var time = new FakeTimeProvider();
         using var release = new ManualResetEventSlim();
-        using var entered = new ManualResetEventSlim();
         var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", Page("list")) };
         var extract = new ReadabilityExtract(new ExtractOptions { Timeout = TimeSpan.FromMinutes(5) })
         {
             Time = time,
             Read = (_, _, _, _, _) =>
             {
-                entered.Set();
                 release.Wait(TimeSpan.FromMinutes(1));
                 return new ReadingResult(new Reading(1, null, null, 0, []), new Dictionary<string, int>());
             },
         };
 
         var run = extract.RunAsync(context, CancellationToken.None);
-        Assert.True(entered.Wait(TimeSpan.FromMinutes(1)));
+        // The step sets the text when its wait for the parse is over: before that, the clock would end that wait.
+        while (context.Text is null && !run.IsCompleted)
+        {
+            await Task.Delay(10);
+        }
+
         while (!run.IsCompleted)
         {
             time.Advance(TimeSpan.FromMinutes(5));
