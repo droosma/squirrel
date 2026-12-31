@@ -441,6 +441,22 @@ public class CaptureEndpointsTests
     [Theory]
     [InlineData(false, 401)]
     [InlineData(true, 403)]
+    public async Task Get_text_checks_access_before_the_lookup(bool loggedIn, int status)
+    {
+        var caller = loggedIn ? new CallerIdentity("aad", "other", null) : null;
+
+        Assert.Equal(new EndpointResult(status, null), await endpoints.GetTextAsync(caller, "unknown", null, CancellationToken.None));
+    }
+
+    [Fact]
+    public void A_request_without_an_entity_tag_gets_the_text()
+    {
+        Assert.Equal("{}", ItemText.Of("{}", null).Json);
+    }
+
+    [Theory]
+    [InlineData(false, 401)]
+    [InlineData(true, 403)]
     public async Task Get_one_checks_access_before_the_lookup(bool loggedIn, int status)
     {
         var caller = loggedIn ? new CallerIdentity("aad", "other", null) : null;
