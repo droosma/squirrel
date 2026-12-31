@@ -9,7 +9,7 @@ using Xunit.Abstractions;
 
 namespace Squirrel.Worker.Tests;
 
-public class VaultSyncJobTests(ITestOutputHelper output)
+public partial class VaultSyncJobTests(ITestOutputHelper output)
 {
     private static readonly ItemOwner Me = new("github", "1");
     private static readonly ItemOwner Other = new("github", "2");
@@ -105,7 +105,7 @@ public class VaultSyncJobTests(ITestOutputHelper output)
             cloud.Entries.Where(e => !e.IsFolder).ToDictionary(e => e.Id, e => Encoding.UTF8.GetString(e.Content));
 
         public VaultSyncJob Job() => new(Vault, drive,
-            new VaultGraphReader(Captures, Knowledge, Learnings, Extracts, ExtractKinds.Default, new OwnerPolicy(null)),
+            new VaultGraphReader(Captures, Knowledge, Learnings, Extracts, Captures, ExtractKinds.Default, new OwnerPolicy(null)),
             Captures, Queue, Queue, Clock, NullLogger<VaultSyncJob>.Instance);
 
         public Task ConnectAsync(ItemOwner owner, FakeMicrosoft cloud) =>

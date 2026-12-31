@@ -404,7 +404,7 @@ public class VaultOrderTests
                 var drive = new OneDriveClient(new HttpClient(new Gate(this)), world.Vault, "client", world.clock, NullLogger<OneDriveClient>.Instance);
                 var job = new VaultSyncJob(world.Vault, drive,
                     new VaultGraphReader(world.Captures, services.GetRequiredService<IKnowledgeStore>(), services.GetRequiredService<ILearningStore>(),
-                        services.GetRequiredService<IExtractStore>(), ExtractKinds.Default, new OwnerPolicy(null)),
+                        services.GetRequiredService<IExtractStore>(), services.GetRequiredService<IStepStore>(), ExtractKinds.Default, new OwnerPolicy(null)),
                     services.GetRequiredService<IStepStore>(), services.GetRequiredService<IProcessingQueue>(),
                     services.GetRequiredService<IJobQueries>(), world.clock, NullLogger<VaultSyncJob>.Instance);
                 (paused, free) = (new TaskCompletionSource(), false);

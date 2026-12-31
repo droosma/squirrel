@@ -13,6 +13,9 @@ public sealed record VaultGraph(
     IReadOnlyDictionary<string, IReadOnlyList<StoredExtract>> Extracts)
 {
     public ExtractKinds Kinds { get; init; } = ExtractKinds.Default;
+
+    /// <summary>By entity id, the items that were made for that entity (a book or a tool that Squirrel found).</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> ItemsOfEntity { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
 }
 
 /// <summary>The nodes that have a note (docs/vault-contract.md, "Folder and notes").</summary>

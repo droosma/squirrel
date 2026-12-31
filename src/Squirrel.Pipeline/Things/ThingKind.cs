@@ -21,6 +21,8 @@ public sealed partial record ThingKind(string Name, string Label, string? Tag, i
 
     public const string Tool = "tool";
 
+    public const string Book = "book";
+
     public const int MaxPerKind = 20;
 
     public static readonly IReadOnlyList<string> FinderNames = [GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName];
