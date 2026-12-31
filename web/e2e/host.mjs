@@ -32,6 +32,7 @@ export async function startHost(base, env = {}) {
       ASPNETCORE_URLS: base,
       Store__Provider: 'InMemory',
       Queue__Provider: 'InMemory',
+      DOTNET_hostBuilder__reloadConfigOnChange: 'false',
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
