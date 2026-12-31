@@ -30,6 +30,7 @@ The other parameters, the checks, the errors and the access rule are those of th
       "sourceType": "instagram",
       "capturedAt": "2026-12-20T10:00:00.000Z",
       "title": "Books to read",
+      "summary": "Six books on how to think. Each has one idea.",
       "state": null,
       "minutes": 3,
       "newLearnings": 1,
@@ -46,6 +47,7 @@ The other parameters, the checks, the errors and the access rule are those of th
 |---|---|---|
 | `id`, `url`, `sourceType`, `capturedAt` | as in `CaptureItem` | |
 | `title` | string or null | `displayTitle`, else `title`. |
+| `summary` | string or null | As in `CaptureItem`. A wide screen shows its first sentence in the row. |
 | `state` | string or null | `null` when all is well (`summarised`, `processed`). `working`: `captured`, `processing`. `blocked`: `blocked-auth`, `blocked-quota`. `failed`: `failed`, `needs-extractor`. |
 | `minutes` | int or null | The time to read, listen or watch: the estimate of the caller's reading queue entry, unread or done, rounded to minutes, at least 1. `null` when there is no entry or no estimate yet; a find has no entry until the user queues it. |
 | `newLearnings` | int | The learnings of the item with no earlier item (`isNew`) that are not ticked off. |
@@ -53,7 +55,7 @@ The other parameters, the checks, the errors and the access rule are those of th
 | `made` | object or null | The finds that stand with this post. `count` is their number. `kind` is `tool`, `book` or `article` when all are of that kind, else `mixed`; a find with no thing kind is a `tool` at `github`, an `article` at `web`, and `mixed` elsewhere. `names` holds at most 5 of them in the order of the post: the name of the thing, else the title, else the URL. |
 | `via` | object or null | `{ "id", "title" }` of the post that names this item: the oldest post that is not archived, else the oldest post. The oldest post is the one with the first `capturedAt`. |
 
-`title`, `made.names` and `via.title` are model output or text of web pages: render them as text, never as HTML.
+`title`, `summary`, `made.names` and `via.title` are model output or text of web pages: render them as text, never as HTML.
 
 **Posts and finds.** A post names its finds: the items at the other end of its `mentions` connections (`related`). A find can be an item that the worker made (`client` `squirrel/found`) or an item that the user saved.
 

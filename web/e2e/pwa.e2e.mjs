@@ -565,9 +565,8 @@ test('list: a captured item updates by itself when the worker finishes it; only 
     const item = mock.state.items.get('w1');
     item.status = 'processing';
     await p.waitFor(`!!document.querySelector('#server-list .row-state picture.squirrel-burying')`, { what: 'processing' });
-    Object.assign(item, { status: 'summarised', title: 'Watch me, read', summary: 'Done by the worker.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
-    await p.waitFor(`!document.querySelector('#server-list .row-state') && ${rowText}.includes('Watch me, read')`, { what: 'settled row', timeout: 10000 });
-    assert.equal(await p.evaluate(`${rowText}.includes('Done by the worker.')`), false, 'no summary in the row');
+    Object.assign(item, { status: 'summarised', summary: 'Done by the worker.', steps: [{ step: 'fetch', status: 'done', runId: 'r1' }] });
+    await p.waitFor(`!document.querySelector('#server-list .row-state') && ${rowText}.includes('Done by the worker.')`, { what: 'settled row', timeout: 10000 });
     assert.equal(await p.evaluate(`document.querySelectorAll('#server-list li[data-keep]').length`), 1, 'the row is not replaced');
   } finally {
     mock.state.items.delete('w1');
