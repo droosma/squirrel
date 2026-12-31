@@ -73,7 +73,7 @@ if (hasSettings)
     // No HttpClient loggers: the check sends client secrets.
     builder.Services.AddHttpClient<ILoginAppCheck, LoginAppCheck>(LoginAppCheck.Configure)
         .ConfigurePrimaryHttpMessageHandler(LoginAppCheck.Handler).RemoveAllLoggers();
-    builder.Services.AddSingleton<OwnAddresses>(SetupGate.OwnAddresses);
+    builder.Services.AddSquirrelOwnAddresses();
     builder.Services.AddSingleton<SettingsEndpoints>();
 }
 

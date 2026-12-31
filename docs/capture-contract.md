@@ -2520,6 +2520,7 @@ A save that gives another address than the one that counts leaves a request for 
 | `PUT /api/settings` | `try-proxy` | Opens the setup port for 10 minutes (D126), changes the rule and the address, and restarts the web host. It puts the old address back when no `keep-proxy` arrives in those 10 minutes, also after a reboot |
 
 `PUT /api/settings` refuses a new address with 400 `invalid-setting` while no public address is known (no `https` value after the change), because no public check could then pass through it.
+It refuses a new address with 400 `invalid-setting` and stores nothing while it cannot read the addresses of the server, and so does `PUT /setup/settings`.
 
 Root reads the stored value through the web host's own command, checks it again (one private IPv4 address, not an address of the server) and changes nothing when it is refused.
 
@@ -2669,6 +2670,9 @@ A request is **from the local network** when all of these hold (D125):
 - The peer is not the nginx address (a trusted proxy).
 - It has no `Forwarded`, `X-Forwarded-*` or `X-Real-IP` header.
 - Its host is one of the server's own IP addresses, not a name.
+
+The host reads these addresses on each such request.
+A read that fails because the network interfaces change is tried again at most 2 times; when each read fails, the request is not from the local network.
 
 The host checks the peer as it is, before it applies forwarded headers.
 

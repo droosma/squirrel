@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Text.Json;
 using Squirrel.Adapters;
 using Squirrel.Core;
@@ -107,9 +108,22 @@ public sealed class SettingsEndpoints(ISettingsStore store, IUserStore users, IC
             return InvalidSetting(SettingsCatalogue.ProxyAddress, "This is the address of your browser. Give the address of nginx.");
         }
 
-        if (proxy is not null && own().Any(a => (a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).ToString() == proxy))
+        if (proxy is not null)
         {
-            return InvalidSetting(SettingsCatalogue.ProxyAddress, "This is the address of this server. Give the address of nginx.");
+            IReadOnlyCollection<IPAddress> addresses;
+            try
+            {
+                addresses = own();
+            }
+            catch (NetworkInformationException)
+            {
+                return InvalidSetting(SettingsCatalogue.ProxyAddress, "Squirrel cannot read the addresses of this server now. Try again.");
+            }
+
+            if (addresses.Any(a => (a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).ToString() == proxy))
+            {
+                return InvalidSetting(SettingsCatalogue.ProxyAddress, "This is the address of this server. Give the address of nginx.");
+            }
         }
 
         await gate.WaitAsync(ct);

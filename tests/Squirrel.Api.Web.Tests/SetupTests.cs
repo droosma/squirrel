@@ -302,6 +302,65 @@ public sealed class SetupTests : IDisposable
         Assert.False(SetupGate.IsDirect(request, IPAddress.Parse(Local), () => throw new NetworkInformationException(), []));
     }
 
+    [Theory]
+    [InlineData(typeof(ArgumentException))]
+    [InlineData(typeof(NetworkInformationException))]
+    public async Task A_request_is_judged_by_the_list_when_one_read_fails(Type error)
+    {
+        var reader = new FailingInterfaces(error, failures: 1);
+        var changing = Host(services => services.AddSingleton<InterfaceAddresses>(reader.Read));
+        await changing.Services.GetRequiredService<ISetupStore>().NewKeyAsync(TimeSpan.FromHours(24), default);
+        var request = new HttpRequestMessage(HttpMethod.Get, "/setup");
+        request.Headers.Add(PeerHeader, Local);
+
+        Assert.Equal(HttpStatusCode.OK, (await Client(changing).SendAsync(request)).StatusCode);
+        Assert.Equal(2, reader.Reads);
+    }
+
+    [Theory]
+    [InlineData(typeof(ArgumentException))]
+    [InlineData(typeof(NetworkInformationException))]
+    public async Task A_request_is_not_direct_when_each_read_fails(Type error)
+    {
+        var reader = new FailingInterfaces(error, failures: int.MaxValue);
+        var changing = Host(services => services.AddSingleton<InterfaceAddresses>(reader.Read));
+        var key = await changing.Services.GetRequiredService<ISetupStore>().NewKeyAsync(TimeSpan.FromHours(24), default);
+        var send = Client(changing);
+
+        var page = new HttpRequestMessage(HttpMethod.Get, "/setup");
+        page.Headers.Add(PeerHeader, Local);
+        Assert.Equal(HttpStatusCode.NotFound, (await send.SendAsync(page)).StatusCode);
+        Assert.Equal(3, reader.Reads);
+
+        var unlock = new HttpRequestMessage(HttpMethod.Post, "/setup/unlock")
+        {
+            Content = new StringContent($$"""{"key":"{{key}}"}""", Encoding.UTF8, "application/json"),
+        };
+        unlock.Headers.Add(PeerHeader, Local);
+        var response = await send.SendAsync(unlock);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.False(response.Headers.Contains("Set-Cookie"));
+    }
+
+    [Fact]
+    public void Another_error_of_the_reader_is_not_hidden()
+    {
+        var reader = new FailingInterfaces(typeof(InvalidOperationException), failures: 1);
+        var changing = Host(services => services.AddSingleton<InterfaceAddresses>(reader.Read));
+
+        Assert.Throws<InvalidOperationException>(() => changing.Services.GetRequiredService<OwnAddresses>()());
+        Assert.Equal(1, reader.Reads);
+    }
+
+    /// <summary>Fails the first reads, then gives the address of the test client.</summary>
+    internal sealed class FailingInterfaces(Type error, int failures)
+    {
+        public int Reads { get; private set; }
+
+        public IEnumerable<IPAddress> Read() =>
+            ++Reads <= failures ? throw (Exception)Activator.CreateInstance(error)! : [IPAddress.Loopback, IPAddress.Parse("10.0.0.2")];
+    }
+
     [Fact]
     public async Task While_setup_is_open_the_start_page_goes_to_setup_and_the_api_says_so()
     {

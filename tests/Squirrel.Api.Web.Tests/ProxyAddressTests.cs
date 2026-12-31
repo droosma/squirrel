@@ -37,8 +37,8 @@ public sealed class ProxyAddressTests : IDisposable
         {
             services.AddSingleton<IStartupFilter, SetupTests.PeerFilter>();
             services.AddSingleton<ILoginAppCheck>(new SettingsTests.FakeLoginApps());
-            var real = (OwnAddresses)services.Last(s => s.ServiceType == typeof(OwnAddresses)).ImplementationInstance!;
-            services.AddSingleton<OwnAddresses>(() => [.. real(), IPAddress.Parse($"::ffff:{Server}")]);
+            var real = (InterfaceAddresses)services.Last(s => s.ServiceType == typeof(InterfaceAddresses)).ImplementationInstance!;
+            services.AddSingleton<InterfaceAddresses>(() => [.. real(), IPAddress.Parse($"::ffff:{Server}")]);
         }));
         disposables.Add(factory);
         disposables.Add(host);

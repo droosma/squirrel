@@ -26,6 +26,8 @@ public sealed class SettingsTests : IDisposable
     private readonly Logs logs = new();
     private readonly List<IDisposable> hosts = [];
 
+    private InterfaceAddresses? interfaces;
+
     public SettingsTests() => File.WriteAllBytes(keyFile, new byte[32]);
 
     public void Dispose()
@@ -49,6 +51,10 @@ public sealed class SettingsTests : IDisposable
         {
             builder.ConfigureTestServices(services => services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(logs)));
             builder.ConfigureTestServices(services => services.AddSingleton<ILoginAppCheck>(loginApps));
+            if (interfaces is not null)
+            {
+                builder.ConfigureTestServices(services => services.AddSingleton(interfaces));
+            }
         });
         hosts.Add(host);
         hosts.Add(factory);
@@ -91,6 +97,24 @@ public sealed class SettingsTests : IDisposable
         var (status, body) = await Send(client, "GET", "/api/settings", Admin);
         Assert.Equal(HttpStatusCode.OK, status);
         return Json(body).GetProperty("settings");
+    }
+
+    [Theory]
+    [InlineData(1, 2, "This is the address of this server. Give the address of nginx.")]
+    [InlineData(int.MaxValue, 3, "Squirrel cannot read the addresses of this server now. Try again.")]
+    public async Task A_save_of_the_nginx_address_reads_a_changing_interface_list_again(int failures, int reads, string message)
+    {
+        var reader = new SetupTests.FailingInterfaces(typeof(ArgumentException), failures);
+        interfaces = reader.Read;
+        var (host, client) = Start();
+
+        var (status, body) = await Put(client, """{"settings":{"proxyAddress":"10.0.0.2"}}""");
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal(("proxyAddress", message), (Json(body).GetProperty("name").GetString(), Json(body).GetProperty("message").GetString()));
+        Assert.Equal(reads, reader.Reads);
+        Assert.Empty(await Stored(host));
+        Assert.Equal(failures > 1, logs.Lines.Any(line => line.Contains("Cannot read the addresses of this server.") && line.Contains(nameof(ArgumentException))));
     }
 
     [Theory]
