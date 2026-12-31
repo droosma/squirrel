@@ -700,3 +700,23 @@ li[data-status="now"] .update-mark { box-sizing: border-box; border: 2px solid v
 @media (prefers-reduced-motion: reduce) { li[data-status="now"] .update-mark { border-top-color: var(--accent); animation: none; } }
 .restart-end { overflow-wrap: anywhere; }
 .restart-end a { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* The end of an update is never higher than the screen: the news scrolls, "All news" and the button stay (#1225). */
+.restart-dialog.ended[open] { display: flex; flex-direction: column; max-height: calc(100dvh - 2rem); }
+.restart-dialog.ended > * { flex: none; }
+.restart-dialog.ended > .restart-end { display: flex; flex-direction: column; align-items: center; flex: 0 1 auto; min-height: 0; }
+.restart-news { flex: 0 1 auto; min-height: 2lh; align-self: stretch; overflow-y: auto; margin: 0 0 0.5rem; padding-left: 1.25rem; text-align: left; }
+.restart-news li + li { margin-top: 0.5rem; }
+.restart-end a { flex: none; }
+.restart-dialog.ended > .actions { margin-top: 0.5rem; }
+@media (max-height: 700px) {
+  .restart-dialog.ended .restart-art img { width: 112px; }
+}
+/* Little room for this text size: the room goes to the words and the button, not to the picture and the edges. */
+@media (max-height: 30em) {
+  .restart-dialog.ended[open] { width: calc(100vw - 16px); max-width: 34rem; max-height: calc(100dvh - 16px); padding: 8px 12px; }
+  .restart-dialog.ended .restart-art { display: none; }
+  .restart-dialog.ended h2, .restart-dialog.ended p { margin: 0; }
+  .restart-dialog.ended h2 { font-size: 1.125rem; }
+  .restart-dialog.ended button { white-space: nowrap; }
+}
