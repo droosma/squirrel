@@ -56,17 +56,21 @@ function siteName(word) {
   }
 }
 
+const isAmount = (word) => /\p{N}/u.test(word ?? '');
+
 function wordsIn(text) {
   const words = [];
   let lead = '';
-  for (const raw of String(text ?? '').split(/\s+/u).flatMap((w) => w.split(/(?<=[—–])(?=[\p{L}\p{N}])/u))) {
-    if (!raw) continue;
+  const raws = String(text ?? '').split(/\s+/u).flatMap((w) => w.split(/(?<=[—–])(?=[\p{L}\p{N}])/u)).filter(Boolean);
+  const closesAmount = (sign, at) => isAmount(words.at(-1)) && (/[.!?…,;:]/u.test(sign) || !isAmount(raws.slice(at + 1).find((w) => CONTENT.test(w))));
+  raws.forEach((raw, at) => {
     if (CONTENT.test(raw)) {
       words.push(lead + siteName(raw));
       lead = '';
-    } else if (words.length && !/\p{Sc}/u.test(raw)) words[words.length - 1] += ` ${raw}`;
+    } else if (words.length && (!/\p{Sc}/u.test(raw) || closesAmount(raw, at))) words[words.length - 1] += ` ${raw}`;
     else lead += `${raw} `;
-  }
+  });
+  if (lead && words.length) words[words.length - 1] += ` ${lead.trimEnd()}`;
   return words;
 }
 
@@ -128,15 +132,33 @@ export function secondsOf(tokens, at, { speed, pauses, shown = RAMP_WORDS }) {
   return (beatsOf(tokens, at, { pauses }) * ramp(shown) * 60) / speed;
 }
 
-// The time from a word to the end: a part that the speed changes, and a part that it does not.
-function timeFrom(tokens, from, pauses) {
-  let beats = 0;
-  let fixed = 0;
-  for (let at = from; at < tokens.length; at++) {
-    if (tokens[at].notice) fixed += NOTICE_SECONDS;
-    else beats += beatsOf(tokens, at, { pauses }) * ramp(at - from);
+const totals = new WeakMap();
+
+function totalsOf(tokens, pauses) {
+  if (!totals.has(tokens)) totals.set(tokens, new Map());
+  const kept = totals.get(tokens);
+  if (!kept.has(pauses)) {
+    const beats = new Float64Array(tokens.length + 1);
+    const fixed = new Float64Array(tokens.length + 1);
+    for (let at = tokens.length - 1; at >= 0; at--) {
+      const { notice } = tokens[at];
+      beats[at] = beats[at + 1] + (notice ? 0 : beatsOf(tokens, at, { pauses }));
+      fixed[at] = fixed[at + 1] + (notice ? NOTICE_SECONDS : 0);
+    }
+    kept.set(pauses, { beats, fixed });
   }
-  return { beats, fixed };
+  return kept.get(pauses);
+}
+
+// The time from a word to the end: a part that the speed changes, and a part that it does not.
+function timeFrom(tokens, from, pauses = true) {
+  const sums = totalsOf(tokens, pauses);
+  const ramped = Math.min(tokens.length, from + RAMP_WORDS);
+  let beats = sums.beats[ramped];
+  for (let at = from; at < ramped; at++) {
+    if (!tokens[at].notice) beats += beatsOf(tokens, at, { pauses }) * ramp(at - from);
+  }
+  return { beats, fixed: sums.fixed[from] };
 }
 
 export function secondsLeft(tokens, from, { speed, pauses }) {

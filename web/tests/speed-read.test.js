@@ -27,6 +27,28 @@ test('a Dutch text: abbreviations do not end a sentence, "enz." before a small l
   assert.deepEqual(reading.tokens.filter((t) => t.sentenceStart).map((t) => t.text), ['Dat', 'Klaar?']);
 });
 
+test('a currency sign after the amount stays with the amount, also at the end of a sentence or a block', () => {
+  const read = (text) => words(readingOf([paragraph(text)]));
+  assert.deepEqual(read('It costs 5 €.'), ['It', 'costs', '5 €.']);
+  assert.deepEqual(read('It costs 5 €. Then'), ['It', 'costs', '5 €.', 'Then']);
+  assert.deepEqual(read('Pay 5 € now'), ['Pay', '5 €', 'now']);
+  assert.deepEqual(read('5 €. 10 came'), ['5 €.', '10', 'came']);
+  assert.deepEqual(read('From 5 € 10'), ['From', '5', '€ 10']);
+  assert.deepEqual(read('in the currency €'), ['in', 'the', 'currency €']);
+  assert.deepEqual(read('€'), []);
+  assert.equal(readingOf([paragraph('It costs 5 €. Then')]).tokens[2].stop, 'sentence');
+});
+
+test('the time left is the sum of the times of the words that are left', () => {
+  const { tokens } = readingOf([paragraph('One, two. '.repeat(12)), { kind: 'code', text: 'x' }, paragraph('more words here')]);
+  for (const pauses of [true, false]) {
+    for (let from = 0; from <= tokens.length; from++) {
+      const sum = tokens.slice(from).reduce((total, _, i) => total + secondsOf(tokens, from + i, { speed: 300, pauses, shown: i }), 0);
+      assert.ok(Math.abs(secondsLeft(tokens, from, { speed: 300, pauses }) - sum) < 1e-9, `${from} ${pauses}`);
+    }
+  }
+});
+
 test('a full stop after a number ends the sentence', () => {
   assert.equal(readingOf([paragraph('It is 0.27. Then')]).tokens[2].stop, 'sentence');
 });

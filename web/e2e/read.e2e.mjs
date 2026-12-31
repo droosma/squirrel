@@ -270,6 +270,63 @@ test('the text is there as normal paragraphs for a screen reader, as text', asyn
   assert.equal(await text('#read-text h2'), 'Why hooks beat prompts');
   assert.equal(await p.evaluate(`document.querySelectorAll('#read-text img').length`), 0);
   assert.equal(await p.evaluate(`document.querySelector('#line').getAttribute('aria-hidden')`), 'true');
+  await space();
+  assert.equal(await playing(), false, 'space scrolls the normal text');
+  assert.equal(await visible('#stage'), false);
+  await click('#begin');
+  assert.equal(await visible('#read-text'), false, 'the text is not under the word');
+});
+
+test('"Start again" forgets the place, the words that were seen and the time', async () => {
+  await open();
+  await click('#begin');
+  await space();
+  await drag(11);
+  await p.evaluate(`(() => { const key = 'squirrel.read.place.r-web'; localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), seen: [[0, 20]], spent: 600000 })); })()`);
+  await open();
+  assert.equal(await visible('#again'), true);
+  await click('#again');
+  assert.equal(await word(), 'Why');
+  assert.equal(await p.evaluate(`localStorage.getItem('squirrel.read.place.r-web')`), null);
+  await space();
+  await drag(Number(await p.evaluate(`document.querySelector('#progress').max`)) - 1);
+  await p.speedUp(20);
+  await click('#play');
+  await waitVisible('#end');
+  assert.equal(await text('#end-words'), 'You read 3 words in 1 minute');
+});
+
+test('the size of the word and the pauses apply and are kept', async () => {
+  mock.state.items.get('r-web').article = article([{ kind: 'paragraph', text: 'word, '.repeat(3000) }]);
+  const size = () => p.evaluate(`parseFloat(getComputedStyle(document.querySelector('#line')).fontSize)`);
+  await open();
+  assert.equal(await text('#time'), '16 minutes at 300 words a minute');
+  await click('#settings-open');
+  await click('#pauses');
+  await click('input[name="size"][value="large"]');
+  assert.equal(await text('#time'), '10 minutes at 300 words a minute');
+  await open();
+  assert.equal(await text('#time'), '10 minutes at 300 words a minute');
+  await click('#settings-open');
+  assert.equal(await p.evaluate(`document.querySelector('#pauses').checked`), false);
+  assert.equal(await p.evaluate(`document.querySelector('input[name="size"]:checked').value`), 'large');
+  await click('#settings button:not([type])');
+  await click('#begin');
+  await space();
+  const large = await size();
+  await click('#settings-open');
+  await click('input[name="size"][value="small"]');
+  assert.ok((await size()) < large);
+});
+
+test('a heading word has a line under its letters', async () => {
+  await open();
+  await click('#begin');
+  await space();
+  const lines = () => p.evaluate(`['#before-text', '#letter', '#after-text'].map((s) => getComputedStyle(document.querySelector(s)).textDecorationLine)`);
+  assert.deepEqual(await lines(), ['underline', 'underline', 'underline']);
+  await drag(5);
+  assert.deepEqual(await lines(), ['none', 'none', 'none']);
 });
 
 test('"Finish in" sets the speed, or says that it needs more than 1,000 words a minute', async () => {
@@ -285,6 +342,8 @@ test('"Finish in" sets the speed, or says that it needs more than 1,000 words a 
   assert.match(await text('#time'), /^20 minutes at 151 words a minute$/);
   assert.equal(await finish(1), 'That needs more than 1,000 words a minute. The speed stays as it was.');
   assert.equal(await finish(0), 'Give a number of minutes.');
+  await click('#settings button:not([type])');
+  assert.equal(await p.evaluate(`document.querySelector('#settings').open`), false, 'Done closes with any number');
 });
 
 test('a link without text, an unknown link, offline, a server error and a session that ran out', async () => {

@@ -145,6 +145,7 @@ function play(from = at) {
   $('end').hidden = true;
   $('stage').hidden = false;
   $('context').hidden = true;
+  $('read-text').hidden = true;
   if (playingSince === null) playingSince = Date.now();
   document.body.classList.add('playing');
   player.play(from);
@@ -388,7 +389,7 @@ document.addEventListener('click', (event) => {
 document.addEventListener('keydown', (event) => {
   if (!player || $('stage').hidden && $('start').hidden || $('settings').open || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === ' ') {
-    if (event.target.closest('button, a')) return;
+    if (event.target.closest('button, a') || !$('read-text').hidden) return;
     event.preventDefault();
     if ($('start').hidden) toggle();
     else play();
