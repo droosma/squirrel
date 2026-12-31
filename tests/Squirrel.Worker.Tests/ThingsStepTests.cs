@@ -526,6 +526,28 @@ public class ThingsStepTests
         Assert.Equal("article", (string)outcome.Result!["kinds"]![0]!);
     }
 
+    [Fact]
+    public async Task Only_the_old_articles_that_have_a_name_and_an_address_are_earlier_things()
+    {
+        var item = await SaveAsync();
+        await StoreAsync(PipelineSteps.Articles, new
+        {
+            articles = new object[]
+            {
+                new { about = "sure", status = "confirmed", url = "https://a.dev/sure" },
+                new { about = "likely", status = "guess", url = "https://a.dev/likely" },
+                new { status = "confirmed", url = "https://a.dev/nameless" },
+                new { about = "no address", status = "confirmed" },
+                new { about = "not found", status = "none", url = "https://a.dev/search" },
+            },
+        });
+        var cli = new QueueClaude(() => throw new TimeoutException("too slow"));
+
+        var outcome = await Step(cli, Offering(), Article).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal([("sure", "confirmed"), ("likely", "guess")], Things(outcome).Select(t => (t.Name, t.Status)));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

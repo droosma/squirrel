@@ -644,8 +644,11 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
                 || e.Aliases.Any(a => KnowledgeModel.Key(a) == KnowledgeModel.Key(name)))
             .ToList();
 
-    private IEntityRule? RuleOf(string kind) =>
-        finders.FirstOrDefault(f => f.Name == kinds.FirstOrDefault(k => k.Name == kind)?.Finder)?.Entities;
+    private IEntityRule? RuleOf(string kind)
+    {
+        var finder = kinds.First(k => k.Name == kind).Finder;
+        return finders.FirstOrDefault(f => f.Name == finder)?.Entities;
+    }
 
     private async Task<KnowledgeEntity?> RuledAsync(IEntityRule rule, KnowledgeOwner owner, PostThing thing, CancellationToken ct)
     {

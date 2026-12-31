@@ -77,6 +77,36 @@ public class BookFinderTests
     private static async Task<IReadOnlyList<FinderAnswer>> FindAsync(StubHttp http, params ThingToFind[] books) =>
         (await Catalogue.Finder(http).CandidatesAsync(books, Ct)).Answers;
 
+    private static PostThing Posted(string name, string? maker, string status, string? entityName = null) =>
+        new("book", name, maker, null, null, []) { Status = status, Entity = "book", EntityName = entityName };
+
+    private static KnowledgeEntity Known(string id, string type, string name) => new(id, type, name, []);
+
+    [Fact]
+    public void A_guess_takes_the_book_and_merges_nothing()
+    {
+        IEntityRule rule = Catalogue.Finder(new StubHttp(Catalogue.OpenLibrary));
+
+        var choice = rule.Choose(Posted("Hyperion", null, ToolStatus.Guess),
+            [Known("1", "book", "Hyperion"), Known("2", "book", "Hyperion (Dan Simmons"), Known("3", "project", "Hyperion")])!;
+
+        Assert.Equal(("Hyperion", "1"), (choice.Name, choice.Into));
+        Assert.Empty(choice.Merged);
+        Assert.Empty(choice.Aliases);
+    }
+
+    [Fact]
+    public void A_confirmed_book_without_an_author_gets_its_titles_as_aliases()
+    {
+        IEntityRule rule = Catalogue.Finder(new StubHttp(Catalogue.OpenLibrary));
+
+        var choice = rule.Choose(Posted("The Golden Compass", null, ToolStatus.Confirmed, "Northern Lights"),
+            [Known("1", "book", "Northern Lights"), Known("2", "book", "The Golden Compass")])!;
+
+        Assert.Equal(("Northern Lights", "1", "2"), (choice.Name, choice.Into, Assert.Single(choice.Merged)));
+        Assert.Equal(["Northern Lights", "The Golden Compass"], choice.Aliases);
+    }
+
     [Fact]
     public async Task The_ten_books_of_the_reel_get_an_address_and_details_without_a_request_to_goodreads()
     {
