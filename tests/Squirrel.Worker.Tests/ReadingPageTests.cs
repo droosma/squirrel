@@ -8,6 +8,9 @@ namespace Squirrel.Tests;
 /// <summary>The reading version of whole pages (tests/fixtures/reading), through the extract step.</summary>
 public class ReadingPageTests
 {
+    // The default limit of 30 s is wall-clock time: a busy computer can reach it.
+    private static ExtractOptions Patient() => new() { Timeout = TimeSpan.FromMinutes(5) };
+
     private const string Garden = "The garden planner keeps every bed in one small file, so a whole season fits on a single screen. You can read it on the train and change it in the shed without any account.";
     private const string Beds = "Each bed has a name, a size and a list of plants, and the planner warns you when two neighbours compete for light. That warning saved my tomatoes twice last summer.";
     private const string Rebuilt = "I rebuilt the old spreadsheet because it lost rows whenever two people edited it at once. The new format is plain text, which means that a mistake is easy to find and easy to undo.";
@@ -17,7 +20,7 @@ public class ReadingPageTests
     private static async Task<(Reading Reading, JsonElement Result, string Text)> ExtractAsync(string name)
     {
         var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", Page(name)) };
-        var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+        var outcome = await new ReadabilityExtract(Patient()).RunAsync(context, CancellationToken.None);
         Assert.Equal(StepStatus.Done, outcome.Status);
         return (JsonSerializer.Deserialize<Reading>(context.Get(Artifacts.Reading)!, SquirrelJson.Options)!,
             JsonSerializer.SerializeToElement(outcome.Result).GetProperty("reading"), context.Text!);
@@ -99,7 +102,7 @@ public class ReadingPageTests
         var page = Page("list").Replace("<p>Nothing else", "<div><h3>Sign up for updates</h3><p>One letter each month.</p><form><input><button>Go</button></form></div><p>Nothing else", StringComparison.Ordinal);
         var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", page) };
 
-        await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+        await new ReadabilityExtract(Patient()).RunAsync(context, CancellationToken.None);
 
         var reading = context.Get(Artifacts.Reading)!;
         Assert.Contains("Nothing else in my shed", reading);
@@ -115,7 +118,7 @@ public class ReadingPageTests
             var name = Path.GetFileNameWithoutExtension(file);
             var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", Page(name)) };
             ReadingResult? made = null;
-            var extract = new ReadabilityExtract(new ExtractOptions()) { Read = (page, article, title, language, text) => made = ReadingVersion.Make(page, article, title, language, text) };
+            var extract = new ReadabilityExtract(Patient()) { Read = (page, article, title, language, text) => made = ReadingVersion.Make(page, article, title, language, text) };
 
             var outcome = await extract.RunAsync(context, CancellationToken.None);
 
@@ -188,7 +191,7 @@ public class ReadingPageTests
         var html = $"<html lang=\"en\"><head><title>Notes</title></head><body><article><p>Notes from the shed.</p>{piece}<p>{Beds}</p><p>{Rebuilt}</p><p>{Garden}</p></article></body></html>";
         var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", html) };
 
-        await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+        await new ReadabilityExtract(Patient()).RunAsync(context, CancellationToken.None);
 
         var reading = JsonSerializer.Deserialize<Reading>(context.Get(Artifacts.Reading)!, SquirrelJson.Options)!;
         Assert.False(reading.Rough);
@@ -202,19 +205,22 @@ public class ReadingPageTests
         var html = $"<html><body><article>{string.Concat(Enumerable.Repeat(box, 2 * 1024 * 1024 / box.Length))}</article></body></html>";
         var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/big"), "text/html", html) };
 
-        var outcome = await new ReadabilityExtract(new ExtractOptions { Timeout = TimeSpan.FromMinutes(5) }).RunAsync(context, CancellationToken.None);
+        var outcome = await new ReadabilityExtract(Patient()).RunAsync(context, CancellationToken.None);
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.NotEmpty(context.Get(Artifacts.Reading) ?? "");
     }
 
-    [Fact]
-    public async Task A_reading_version_over_the_limit_of_the_clock_is_left_out()
+    [Theory]
+    [InlineData(5)]
+    [InlineData(300)]
+    public async Task A_reading_version_over_the_time_limit_leaves_the_text_and_says_why(int seconds)
     {
         var time = new FakeTimeProvider();
         using var release = new ManualResetEventSlim();
         var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", Page("list")) };
-        var extract = new ReadabilityExtract(new ExtractOptions { Timeout = TimeSpan.FromMinutes(5) })
+        var limit = TimeSpan.FromSeconds(seconds);
+        var extract = new ReadabilityExtract(new ExtractOptions { Timeout = limit })
         {
             Time = time,
             Read = (_, _, _, _, _) =>
@@ -233,15 +239,17 @@ public class ReadingPageTests
 
         while (!run.IsCompleted)
         {
-            time.Advance(TimeSpan.FromMinutes(5));
+            time.Advance(limit);
             await Task.Delay(10);
         }
 
         var outcome = await run;
         release.Set();
 
+        Assert.Equal(StepStatus.Done, outcome.Status);
+        Assert.NotNull(context.Text);
         Assert.Equal("", context.Get(Artifacts.Reading));
-        Assert.Equal("extract-timeout: no result in 300 s", outcome.Result!["reading"]!["error"]!.GetValue<string>());
+        Assert.Equal($"extract-timeout: no result in {seconds} s", outcome.Result!["reading"]!["error"]!.GetValue<string>());
     }
 
     [Fact]
@@ -250,7 +258,7 @@ public class ReadingPageTests
         var html = "<html><body>" + string.Concat(Enumerable.Repeat("<div><button>Copy</button>", 2000)) + Garden;
         var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/deep"), "text/html", html) };
 
-        var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+        var outcome = await new ReadabilityExtract(Patient()).RunAsync(context, CancellationToken.None);
 
         Assert.StartsWith("extract-too-deep", outcome.Error);
         Assert.Null(context.Get(Artifacts.Reading));
@@ -258,14 +266,14 @@ public class ReadingPageTests
 
     [Fact]
     public void The_extract_step_gives_the_reading_version_as_an_output() =>
-        Assert.Equal([Artifacts.Text, Artifacts.Title, Artifacts.Reading], new ReadabilityExtract(new ExtractOptions()).Outputs);
+        Assert.Equal([Artifacts.Text, Artifacts.Title, Artifacts.Reading], new ReadabilityExtract(Patient()).Outputs);
 
     [Fact]
     public async Task Only_a_web_item_has_a_reading_version()
     {
         var context = new PipelineContext(Items.New("a", url: "https://arxiv.org/abs/1")) { Page = new FetchedPage(new Uri("https://arxiv.org/abs/1"), "text/html", Page("list")) };
 
-        var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+        var outcome = await new ReadabilityExtract(Patient()).RunAsync(context, CancellationToken.None);
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.Null(context.Get(Artifacts.Reading));
@@ -277,35 +285,12 @@ public class ReadingPageTests
     {
         var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", Page("list")) };
 
-        var outcome = await new ReadabilityExtract(new ExtractOptions()) { Read = (_, _, _, _, _) => throw new InvalidOperationException("broken") }
+        var outcome = await new ReadabilityExtract(Patient()) { Read = (_, _, _, _, _) => throw new InvalidOperationException("broken") }
             .RunAsync(context, CancellationToken.None);
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.NotNull(context.Text);
         Assert.Equal("", context.Get(Artifacts.Reading));
         Assert.Equal("broken", outcome.Result!["reading"]!["error"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public async Task A_reading_version_over_the_time_limit_leaves_the_text_and_says_why()
-    {
-        using var release = new ManualResetEventSlim();
-        var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", Page("list")) };
-        var extract = new ReadabilityExtract(new ExtractOptions { Timeout = TimeSpan.FromSeconds(5) })
-        {
-            Read = (_, _, _, _, _) =>
-            {
-                release.Wait(TimeSpan.FromSeconds(60));
-                return new ReadingResult(new Reading(1, null, null, 0, []), new Dictionary<string, int>());
-            },
-        };
-
-        var outcome = await extract.RunAsync(context, CancellationToken.None);
-        release.Set();
-
-        Assert.Equal(StepStatus.Done, outcome.Status);
-        Assert.NotNull(context.Text);
-        Assert.Equal("", context.Get(Artifacts.Reading));
-        Assert.StartsWith("extract-timeout", outcome.Result!["reading"]!["error"]!.GetValue<string>());
     }
 }

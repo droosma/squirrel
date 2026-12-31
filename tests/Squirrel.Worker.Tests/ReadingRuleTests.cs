@@ -839,16 +839,27 @@ public class ReadingRuleTests
     }
 
     [Fact]
-    public void Many_code_blocks_are_done_quickly()
+    public void The_work_for_many_code_blocks_grows_with_their_number()
     {
-        var html = "<article>" + string.Concat(Enumerable.Repeat("<div><button>Copy</button><pre>run</pre></div>\n<div><span>Shell</span></div><pre>run</pre>\n", 1500)) + "</article>";
+        CodeBlocks(10);
+        var few = CodeBlocks(375);
+        var many = CodeBlocks(1500);
+
+        Assert.Equal(3000, many.Blocks);
+        Assert.True(many.Allocated < 8 * few.Allocated, $"{few.Allocated} bytes for 750 code blocks, {many.Allocated} bytes for 3000");
+    }
+
+    // Counts the bytes that this thread allocates, not the time: other work on the computer does not change them.
+    private static (int Blocks, long Allocated) CodeBlocks(int pairs)
+    {
+        var html = "<article>" + string.Concat(Enumerable.Repeat("<div><button>Copy</button><pre>run</pre></div>\n<div><span>Shell</span></div><pre>run</pre>\n", pairs)) + "</article>";
         var document = new HtmlParser().ParseDocument(html);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var before = GC.GetAllocatedBytesForCurrentThread();
 
         ReadingVersion.Mark(document);
         var result = Build(document.Body!.InnerHtml);
 
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"{clock.Elapsed}");
-        Assert.Equal(3000, result.Version.Blocks.Count(b => b.Kind == "code"));
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        return (result.Version.Blocks.Count(b => b.Kind == "code"), allocated);
     }
 }
