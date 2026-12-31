@@ -179,15 +179,17 @@ export async function launch({ extraArgs = [], pipe = false, exe = findBrowser()
     send,
     onEvent: (fn) => listeners.push(fn),
     async newPage(url = 'about:blank') {
-      const { targetId } = await send('Target.createTarget', { url });
+      const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
       await send('Network.enable', {}, sessionId);
+      if (url !== 'about:blank') await send('Page.navigate', { url }, sessionId);
       return page(send, sessionId, targetId, (fn) => listeners.push(fn));
     },
     /** Attaches to an existing target (for example an extension popup or service worker). */
     async attach(targetId) {
+      const { targetInfo } = await send('Target.getTargetInfo', { targetId });
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-      await send('Network.enable', {}, sessionId);
+      if (targetInfo.type === 'page') await send('Network.enable', {}, sessionId);
       return page(send, sessionId, targetId, (fn) => listeners.push(fn));
     },
     async close() {
@@ -313,19 +315,24 @@ async function openSocket({ profile }, ended, deadline) {
   };
 }
 
-const PAGE_PARTS = new Set(['Document', 'Script', 'Stylesheet', 'Fetch']);
+const PAGE_PARTS = new Set(['Document', 'Script', 'Stylesheet']);
+const FETCH_GRACE_MS = 2000;
 
 export function page(send, sessionId, targetId, onEvent) {
-  let lost = false;
+  let lostPart = false;
+  let lostFetch = false;
   onEvent(({ method, params, sessionId: from }) => {
-    if (from === sessionId && method === 'Network.loadingFailed' && params.errorText === 'net::ERR_NETWORK_CHANGED' && PAGE_PARTS.has(params.type)) lost = true;
+    if (from !== sessionId || method !== 'Network.loadingFailed' || params.errorText !== 'net::ERR_NETWORK_CHANGED') return;
+    if (PAGE_PARTS.has(params.type)) lostPart = true;
+    if (params.type === 'Fetch') lostFetch = true;
   });
-  async function loadAgain() {
+  async function loadAgain(timeout) {
     console.warn('The network of the computer changed and the page lost a part: it loads again.');
     await api.evaluate('window.squirrelLost = true');
-    lost = false;
+    lostPart = false;
+    lostFetch = false;
     await send('Page.reload', {}, sessionId);
-    await api.waitFor('!window.squirrelLost', { what: 'the page that loads again' });
+    await api.waitFor('!window.squirrelLost', { timeout, what: 'the page that loads again' });
   }
   const api = {
     targetId,
@@ -338,19 +345,25 @@ export function page(send, sessionId, targetId, onEvent) {
     /**
      * Polls the expression until it returns a truthy value. Navigation errors count as "not yet".
      * A page that lost a part to a network change of the computer (Chromium then ends its requests) never gets there: it loads again.
+     * A lost fetch loads it again only when the wait is not satisfied after a time, because a page that polls gets the data later.
      */
     async waitFor(expression, { timeout = WAIT_MS, what = expression } = {}) {
       const end = Date.now() + timeout;
+      const patient = Date.now() + Math.min(FETCH_GRACE_MS, timeout / 2);
       let last = null;
-      while (Date.now() < end) {
+      let loadedAgain = false;
+      while (loadedAgain || Date.now() < end) {
+        loadedAgain = false;
         try {
           const value = await api.evaluate(expression).catch((err) => { last = err; });
-          if (lost) await loadAgain();
-          else if (value) return value;
+          if (lostPart || (lostFetch && !value && Date.now() >= patient)) {
+            await loadAgain(end - Date.now());
+            loadedAgain = true;
+          } else if (value) return value;
         } catch (err) {
           last = err;
         }
-        await sleep(100);
+        if (!loadedAgain) await sleep(100);
       }
       throw new Error(`Timed out waiting for: ${what}${last ? ` (last error: ${last.message})` : ''}`);
     },
