@@ -23,6 +23,8 @@ public sealed partial record ThingKind(string Name, string Label, string? Tag, i
 
     public const int MaxPerKind = 20;
 
+    public static readonly IReadOnlyList<string> FinderNames = [GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName];
+
     private const string Prefix = "Things.";
 
     public static IReadOnlyList<ThingKind> LoadAll(IReadOnlyCollection<string> finders) => Read(EmbeddedFiles(), finders);
@@ -50,7 +52,7 @@ public sealed partial record ThingKind(string Name, string Label, string? Tag, i
     }
 
     public static ThingLabels Labels() =>
-        new(LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]).ToDictionary(k => k.Name, k => k.Label, StringComparer.Ordinal));
+        new(LoadAll(FinderNames).ToDictionary(k => k.Name, k => k.Label, StringComparer.Ordinal));
 
     private static ThingKind Parse(string file, string content, IReadOnlyCollection<string> finders)
     {

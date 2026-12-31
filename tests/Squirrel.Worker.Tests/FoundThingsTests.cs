@@ -174,7 +174,7 @@ public class FoundThingsTests
     [InlineData("book", ToolStatus.Guess, null, false)]
     [InlineData("tool", ToolStatus.Guess, "Ann", false)]
     [InlineData("tool", ToolStatus.None, "Ann", false)]
-    [InlineData("film", ToolStatus.Confirmed, "Ann", false)]
+    [InlineData("nosuchkind", ToolStatus.Confirmed, "Ann", false)]
     public async Task The_kind_and_the_status_say_which_thing_gets_an_item(string kind, string status, string? maker, bool gets)
     {
         var reel = await ReelAsync("reel");

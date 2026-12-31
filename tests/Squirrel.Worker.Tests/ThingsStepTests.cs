@@ -341,7 +341,7 @@ public class ThingsStepTests
     public async Task An_unknown_kind_a_blank_name_and_an_unknown_source_are_dropped()
     {
         var item = await SaveAsync();
-        var cli = new QueueClaude(Recognised(Entry("Dune", kind: "film"), Entry("  "), Entry("beta", seen: ["elsewhere"]), Entry("alpha")), Chosen());
+        var cli = new QueueClaude(Recognised(Entry("Dune", kind: "nosuchkind"), Entry("  "), Entry("beta", seen: ["elsewhere"]), Entry("alpha")), Chosen());
 
         var outcome = await Step(cli, Offering("https://github.com/acme/alpha")).RunAsync(new PipelineContext(item), Ct);
 

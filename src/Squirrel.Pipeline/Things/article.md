@@ -3,6 +3,7 @@ name: article
 label: Articles
 tag: none
 version: 1
+recorded: 1 596931d3569ed715
 max: 2
 finder: articles
 makesItem: confirmed

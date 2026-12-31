@@ -862,6 +862,7 @@ name: book
 label: Books
 tag: Book
 version: 1
+recorded: 1 7dbceffd7b76d54e
 max: 20
 finder: books
 makesItem: named
@@ -876,13 +877,14 @@ A book that the post presents by its title: a recommendation, a list or a review
 | `label` | The words above the things of this kind |
 | `tag` | The tag of an item of this kind, or `none` |
 | `version` | A whole number from 1. It goes up with each change of the file |
+| `recorded` | The `version` and a hash of what the file says, for the test of the version ("Prompt files"). The worker does not read it |
 | `max` | The most things of this kind for one post, from 1 to 20 |
 | `finder` | The `Name` of a finder, or `none` |
 | `makesItem` | `confirmed` or `named` ("Items of things") |
 | `freeName` | Optional. `true`: the name of a thing of this kind is a description that the model writes anew in each run ("Same thing") |
 | `nameTag` | Optional. `false`: the name of a thing of this kind is never a tag ("Items of things"). The name of an article is a whole line |
 
-The worker reads all kind files at start. It does not start when a key is missing or has a wrong value, when `finder` names no finder, when two files have one `name`, or when `makesItem` is `named` and `finder` is `none`. The error names the file. `Prompts/versions.json` holds the version and a hash of each kind file as `things.<name>`, with the same test as for a prompt file.
+The worker reads all kind files at start. It does not start when a key is missing or has a wrong value, when `finder` names no finder, when two files have one `name`, or when `makesItem` is `named` and `finder` is `none`. The error names the file. A kind file holds its own version record in `recorded`, not in `Prompts/versions.json`, so that a new kind is one file. The same test as for a prompt file fails when the file changed and its `version` did not go up, and prints the line to set.
 
 ### Readers
 
@@ -1073,8 +1075,8 @@ After a `yes` the web host queues a job of kind `thing-answer`. The worker runs 
 A new kind needs no migration, no new step, no new page and no change in a client.
 
 1. Choose the finder. A kind with no place of its own gets `finder: none` and `makesItem: confirmed`. Else take the name of an existing finder, or write one `IThingFinder` and register it.
-2. Write `src/Squirrel.Pipeline/Things/<kind>.md` with the seven keys and the text. Start with `version: 1`.
-3. Run `dotnet test tests/Squirrel.Worker.Tests --filter FullyQualifiedName~PromptFileTests`. Add the line that it prints to `Prompts/versions.json`.
+2. Write `src/Squirrel.Pipeline/Things/<kind>.md` with the keys and the text. Start with `version: 1`.
+3. Run `dotnet test tests/Squirrel.Worker.Tests --filter FullyQualifiedName~PromptFileTests`. Add the `recorded` line that it prints to the header of the kind file.
 4. Add one case in `tests/extraction/cases/` with the field `things`: by kind name, the names that the post presents, for example `"things": { "film": ["Arrival"] }`.
 5. Try it: `squirrel-try things --items newest:5`, then `squirrel-try --cases --runs 5`.
 6. Release. The backfill gives the kind to older posts.
