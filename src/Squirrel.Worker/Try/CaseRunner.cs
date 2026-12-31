@@ -27,7 +27,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
         var own = ItemExtracts.OwnKinds(kinds, environment.Prompts).Select(k => k.Kind).ToList();
         foreach (var one in cases)
         {
-            if (one.Extracts?.Keys.FirstOrDefault(n => own.All(k => k.Name != n)) is { } unknown)
+            if (one.Extracts?.Keys.FirstOrDefault(n => n != ExtractKinds.Facts && own.All(k => k.Name != n)) is { } unknown)
             {
                 throw new TryCommand.Refused($"The case file {one.Name}.json is not right: there is no kind '{unknown}' with a prompt file {TrySteps.KindPrefix}{unknown}.md.");
             }
@@ -56,7 +56,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             }
         }
 
-        var most = runs * (texts.Values.Sum(MaxCalls) + cases.Sum(c => 1 + 3 * (c.Together?.Count ?? 0) + 2 * (c.Apart?.Count ?? 0) + 2 * (c.Extracts?.Count ?? 0)));
+        var most = runs * (texts.Values.Sum(MaxCalls) + cases.Sum(c => 1 + 3 * (c.Together?.Count ?? 0) + 2 * (c.Apart?.Count ?? 0) + (c.Extracts?.Keys.Sum(n => n == ExtractKinds.Facts ? 1 : 2) ?? 0)));
         await output.WriteLineAsync($"cases: {cases.Count} case(s) x {runs} run(s), at most {most} calls to Claude.");
         foreach (var kind in own.Where(k => cases.All(c => c.Extracts?.ContainsKey(k.Name) != true)))
         {

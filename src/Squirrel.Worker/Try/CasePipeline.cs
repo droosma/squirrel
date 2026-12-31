@@ -127,6 +127,8 @@ public sealed class CasePipeline(CaseSettings settings, TryEnvironment environme
             entries[kind.Name] = await KindAsync(services, item, kind, claude, costs, errors, ct);
         }
 
+        entries[ExtractKinds.Facts] = await EntriesAsync(services, item, ExtractKinds.Facts, ct);
+
         var learnings = (await services.GetRequiredService<ILearningStore>().ListForItemAsync(Owner, item.Id, ct))
             .Select(l => new CaseLearning(l.Item!.Text, l.Item.Why, l.Item.How)).ToList();
         var thingResults = await ResultAsync(steps, item.Id, PipelineSteps.Things, "things", ct);
@@ -165,8 +167,11 @@ public sealed class CasePipeline(CaseSettings settings, TryEnvironment environme
             }
         }
 
-        return (await store.ListAsync(item.Id, ct)).Where(e => e.Kind == kind.Name).Select(e => e.Text).ToList();
+        return await EntriesAsync(services, item, kind.Name, ct);
     }
+
+    private static async Task<IReadOnlyList<string>> EntriesAsync(IServiceProvider services, CaptureItem item, string kind, CancellationToken ct) =>
+        (await services.GetRequiredService<IExtractStore>().ListAsync(item.Id, ct)).Where(e => e.Kind == kind).Select(e => e.Text).ToList();
 
     private static async Task<IReadOnlyList<JsonElement>> ResultAsync(IStepStore steps, string itemId, string step, string name, CancellationToken ct) =>
         (await steps.LatestStepsAsync([itemId], step, ct)).GetValueOrDefault(itemId)?.Result is { ValueKind: JsonValueKind.Object } result

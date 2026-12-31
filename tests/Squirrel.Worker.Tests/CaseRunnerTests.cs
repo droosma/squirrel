@@ -19,6 +19,8 @@ public sealed class CaseRunnerTests : IDisposable
     private const string Enforce = "Enforce hard rules with mechanisms, not with text";
     private const string Short = "Keep prompts and memory files short";
     private const string Deny = "Set deny rules for actions you cannot undo";
+    private const string Caught = "People caught 14% of commands";
+    private const string Stopped = "Auto mode caught 89% of commands";
 
     private readonly string folder = Directory.CreateTempSubdirectory("squirrel-cases-").FullName;
     private readonly Claude claude = new();
@@ -48,6 +50,8 @@ public sealed class CaseRunnerTests : IDisposable
         public List<string> Prompts { get; } = [];
 
         public string[] EntriesOfKind { get; set; } = [];
+
+        public string[] FactsOfArticle { get; set; } = [];
 
         public Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
         {
@@ -104,7 +108,7 @@ public sealed class CaseRunnerTests : IDisposable
             if (schema.Contains("\"learnings\"", StringComparison.Ordinal))
             {
                 var texts = LearningsOf.First(l => stdin.Contains(l.Key, StringComparison.Ordinal)).Value;
-                return LearningCli.Success(new { learnings = texts.Select(text => new { text, why = "rules", how = "", quote = "" }), facts = Array.Empty<object>() });
+                return LearningCli.Success(new { learnings = texts.Select(text => new { text, why = "rules", how = "", quote = "" }), facts = (stdin.Contains("ARTICLE", StringComparison.Ordinal) ? FactsOfArticle : []).Select(text => new { text, detail = "", quote = "" }) });
             }
 
             if (schema.Contains("\"things\"", StringComparison.Ordinal))
@@ -244,6 +248,8 @@ public sealed class CaseRunnerTests : IDisposable
         captions["https://www.instagram.com/p/DhJdxBWBgH4/"] = "The code is at https://github.com/RinDig/icm-architect";
         captions["https://www.instagram.com/reels/Dhcq5cjBxFq/"] = "FIVE new tools: https://github.com/mankidev/antialgorithm https://github.com/scrolltide/ai-studio-skill https://github.com/Aaryan1524/Visualize https://github.com/fahniazz/shorts-studio-skills https://github.com/danielwh2/ply2d";
         claude.LearningsOf["github.com"] = ["Try new tools"];
+        claude.FactsOfArticle = [.. ExtractionCase.Load(Path.Combine(AppContext.BaseDirectory, "cases"))
+            .Single(c => c.Url == Article && c.Extracts is not null).Extracts![ExtractKinds.Facts]];
         foreach (var name in new[] { "1-reel-four-tools", "2-reel-video-and-repository", "3-reel-heard-site", "4-article-claude-code-best-practices", "5-reel-five-tools" })
         {
             File.Copy(Path.Combine(AppContext.BaseDirectory, "cases", name + ".json"), Path.Combine(folder, name + ".json"));
@@ -262,8 +268,9 @@ public sealed class CaseRunnerTests : IDisposable
         }
 
         Assert.StartsWith("2 of 2 0 0", Row(output, "4-article-claude-code-best-practices", "learnings"), StringComparison.Ordinal);
+        Assert.StartsWith("3 of 3 0 0", Row(output, "4-article-claude-code-best-practices", "extracts.facts"), StringComparison.Ordinal);
         Assert.Contains("There is no earlier score", output, StringComparison.Ordinal);
-        Assert.Contains($"row for docs/extraction-scores.md: | dev | 1 | 27 | 27 | 0 | {claude.Calls} |", output, StringComparison.Ordinal);
+        Assert.Contains($"row for docs/extraction-scores.md: | dev | 1 | 30 | 30 | 0 | {claude.Calls} |", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -487,6 +494,37 @@ public sealed class CaseRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task The_expected_facts_are_scored_with_no_call_for_the_extraction()
+    {
+        Case("a", new { url = Article, extracts = new { facts = new[] { Caught, Stopped } } });
+        claude.LearningsOf["ARTICLE"] = [];
+        claude.FactsOfArticle = [Caught, "Claude Code has a sandbox"];
+
+        var (exit, output) = await RunAsync();
+
+        Assert.True(exit == 0, output);
+        Assert.StartsWith("1 of 2 1 1", Row(output, "a", "extracts.facts"), StringComparison.Ordinal);
+        Assert.Matches(@"extracts\.facts +1 of 2 +1 +1 +1 ", output);
+        Assert.Contains($"missing: {Stopped} (1 of 1 run(s))", output, StringComparison.Ordinal);
+        Assert.Contains("not expected: Claude Code has a sandbox (1 of 1 run(s))", output, StringComparison.Ordinal);
+        Assert.Single(claude.Prompts, p => p.Contains("\"facts\"", StringComparison.Ordinal));
+        Assert.Single(claude.Prompts, p => p.Contains("\"pairs\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_case_without_expected_facts_has_no_line_for_facts_and_no_call()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce, Short } });
+        claude.FactsOfArticle = [Caught];
+
+        var (exit, output) = await RunAsync();
+
+        Assert.True(exit == 0, output);
+        Assert.DoesNotContain("facts", output, StringComparison.Ordinal);
+        Assert.Single(claude.Prompts, p => p.Contains("\"pairs\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_changed_file_of_a_kind_is_scored()
     {
         Case("a", new { url = Article, extracts = new { warnings = new[] { Enforce } } });
@@ -502,7 +540,7 @@ public sealed class CaseRunnerTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""{"url":"https://example.com/","extracts":{"facts":["one"]}}""", "there is no kind 'facts' with a prompt file")]
+    [InlineData("""{"url":"https://example.com/","extracts":{"nosuchkind":["one"]}}""", "there is no kind 'nosuchkind' with a prompt file")]
     [InlineData("""{"url":"https://example.com/","extracts":{"warnings":null}}""", "each kind of extracts has a list")]
     public async Task Entries_of_a_case_that_are_not_right_are_refused(string content, string reason)
     {

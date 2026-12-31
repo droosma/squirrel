@@ -1,0 +1,1 @@
+- `squirrel-try --cases` now scores the facts of a link too: a case can list the facts that must be there, and the table shows which are found, missing and not expected, with no extra call for the extraction (#1063).
