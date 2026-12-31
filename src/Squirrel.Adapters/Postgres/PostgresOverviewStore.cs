@@ -23,17 +23,22 @@ public sealed class PostgresOverviewStore(IDbContextFactory<SquirrelDbContext> c
         var groups = new OverviewGroups(edges.Select(e => (e.FromId, e.ToId)), nodes, saved);
 
         var folding = OverviewGroups.Folds(query, via);
-        var only = via is null ? null : groups.FindsOf(via).ToArray();
-        var except = folding ? groups.Folded.ToArray() : [];
-        var page = await PostgresCaptureStore.PageAsync(db, scope, OverviewGroups.ForList(query, via), captures =>
+        var listed = OverviewGroups.ForList(query, via);
+        CapturePage page;
+        if (via is not null)
         {
-            if (only is not null)
-            {
-                captures = captures.Where(c => only.Contains(c.Id));
-            }
+            var order = groups.FindsOf(via);
+            var only = order.ToArray();
+            var matches = await PostgresCaptureStore.PageAsync(db, scope, PostOrderPage.Whole(listed, order), captures => captures.Where(c => only.Contains(c.Id)), cancellationToken);
+            page = PostOrderPage.Of(listed, order, matches.Items);
+        }
+        else
+        {
+            var except = folding ? groups.Folded.ToArray() : [];
+            page = await PostgresCaptureStore.PageAsync(db, scope, listed,
+                captures => except.Length == 0 ? captures : captures.Where(c => !except.Contains(c.Id)), cancellationToken);
+        }
 
-            return except.Length == 0 ? captures : captures.Where(c => !except.Contains(c.Id));
-        }, cancellationToken);
         return new OverviewPage(page.Items.Select(i => groups.Row(i, folding)).ToList(), page.ContinuationToken);
     }
 }

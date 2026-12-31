@@ -1,3 +1,4 @@
+using Squirrel.Adapters;
 using Squirrel.Core;
 
 namespace Squirrel.Tests;
@@ -18,9 +19,9 @@ public abstract class OverviewStoreContract
     private async Task StartAsync() => stores = await EmptyStoresAsync();
 
     private async Task ItemAsync(string id, string client = "pwa/1", string? url = null, ItemOwner? owner = null, string sourceType = "web",
-        string status = "summarised", string[]? tags = null, bool archived = false, string? note = null)
+        string status = "summarised", string[]? tags = null, bool archived = false, string? note = null, int? atMinute = null)
     {
-        var at = CaptureValidator.FormatTimestamp(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero).AddMinutes(++minute));
+        var at = CaptureValidator.FormatTimestamp(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero).AddMinutes(atMinute ?? ++minute));
         var item = new CaptureItem(id, 2, url ?? "https://example.com/" + id, "Title " + id, null, note, sourceType, status, at, at, client, null, [],
             tags ?? [], archived ? at : null, at) with { Owner = owner ?? OwnerA };
         Assert.True((await stores.Items.CreateIfAbsentAsync(item, Ct)).Created);
@@ -76,8 +77,8 @@ public abstract class OverviewStoreContract
         await PostWithFindsAsync("post", "f1", "f2", "f3", "f4", "f5");
 
         Assert.Equal("post[f1,f2,f3,f4,f5] alone", await ListAsync());
-        Assert.Equal("f5<post f4<post f3<post f2<post f1<post", await ListAsync(via: "post"));
-        Assert.Equal("f5<post f4<post f3<post f2<post f1<post", await ListAsync(Query(pageSize: 2), via: "post"));
+        Assert.Equal("f1<post f2<post f3<post f4<post f5<post", await ListAsync(via: "post"));
+        Assert.Equal("f1<post f2<post f3<post f4<post f5<post", await ListAsync(Query(pageSize: 2), via: "post"));
         Assert.Equal("f3<post", await ListAsync(Query() with { Terms = ["f3"] }, via: "post"));
         Assert.Equal("", await ListAsync(via: "alone"));
         Assert.Equal("", await ListAsync(via: "unknown"));
@@ -248,7 +249,7 @@ public abstract class OverviewStoreContract
         await stores.Items.UpdateAsync(new OwnerScope(OwnerA, false), "post", i => i with { ArchivedAt = i.UpdatedAt }, Ct);
 
         Assert.Equal("other[shared] only<post", await ListAsync());
-        Assert.Equal("shared<other only<post", await ListAsync(via: "post"));
+        Assert.Equal("only<post shared<other", await ListAsync(via: "post"));
     }
 
     [Fact]
@@ -261,7 +262,7 @@ public abstract class OverviewStoreContract
         Assert.Equal("post[f2]", await ListAsync());
         Assert.Equal("f2<post", await ListAsync(via: "post"));
         Assert.Equal("f1<post", await ListAsync(Query() with { Archived = ArchivedFilter.Archived }));
-        Assert.Equal("f2<post f1<post", await ListAsync(Query() with { Archived = ArchivedFilter.All }, via: "post"));
+        Assert.Equal("f1<post f2<post", await ListAsync(Query() with { Archived = ArchivedFilter.All }, via: "post"));
     }
 
     [Fact]
@@ -414,4 +415,79 @@ public abstract class OverviewStoreContract
 
         await Assert.ThrowsAsync<InvalidContinuationTokenException>(() => stores.Items.ListAsync(scope, Query(1, overview), Ct));
     }
+
+    private static readonly string[] Ranked = ["h", "c", "j", "a", "f", "b", "i", "e", "g", "d"];
+
+    private async Task RankedPostAsync()
+    {
+        await StartAsync();
+        await ItemAsync("post", sourceType: "instagram");
+        foreach (var find in Ranked)
+        {
+            await ItemAsync(find, CaptureClients.Found, atMinute: 1, tags: find is "c" or "i" ? ["t"] : null);
+            await MentionAsync("post", find);
+        }
+    }
+
+    private async Task<string> IdsAsync(CaptureQuery query, string via) => string.Join(" ", (await RowsAsync(query, via)).Select(r => r.Item.Id));
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(50)]
+    public async Task The_finds_of_one_moment_are_in_the_order_of_the_post_on_each_read(int pageSize)
+    {
+        await RankedPostAsync();
+
+        Assert.Equal("h c j a f b i e g d", await IdsAsync(Query(pageSize), "post"));
+        Assert.Equal("h c j a f b i e g d", await IdsAsync(Query(pageSize), "post"));
+        Assert.Equal(Ranked, (await RowsAsync())[0].Made.Select(m => m.Id));
+    }
+
+    [Fact]
+    public async Task A_find_of_two_posts_has_its_own_place_in_each()
+    {
+        await RankedPostAsync();
+        await ItemAsync("other");
+        await MentionAsync("other", "d");
+        await MentionAsync("other", "h");
+
+        Assert.Equal("h c j a f b i e g d", await IdsAsync(Query(3), "post"));
+        Assert.Equal("d h", await IdsAsync(Query(1), "other"));
+    }
+
+    [Fact]
+    public async Task An_archived_find_and_a_filter_keep_the_order_of_the_post()
+    {
+        await RankedPostAsync();
+        await stores.Items.UpdateAsync(new OwnerScope(OwnerA, false), "f", i => i with { ArchivedAt = i.UpdatedAt }, Ct);
+
+        Assert.Equal("h c j a b i e g d", await IdsAsync(Query(3), "post"));
+        Assert.Equal("h c j a f b i e g d", await IdsAsync(Query(3) with { Archived = ArchivedFilter.All }, "post"));
+        Assert.Equal("c i", await IdsAsync(Query(1) with { Tags = ["t"] }, "post"));
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("j")]
+    public async Task A_delete_between_two_pages_loses_no_find(string deleted)
+    {
+        await RankedPostAsync();
+        var scope = new OwnerScope(OwnerA, false);
+        var first = await stores.Overview.ListAsync(scope, Query(4), "post", Ct);
+        Assert.True(await stores.Items.DeleteAsync(scope, deleted, Ct));
+
+        Assert.Equal("f b i e g d", await IdsAsync(Query(4, first.ContinuationToken), "post"));
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("x,a")]
+    public async Task A_token_with_no_place_in_the_post_is_not_valid(string position)
+    {
+        await RankedPostAsync();
+        var token = KeysetToken.Encode(OverviewGroups.ForList(Query(), "post"), "2026-12-01T00:01:00.000Z", position);
+
+        await Assert.ThrowsAsync<InvalidContinuationTokenException>(() => stores.Overview.ListAsync(new OwnerScope(OwnerA, false), Query(3, token), "post", Ct));
+    }
+
 }

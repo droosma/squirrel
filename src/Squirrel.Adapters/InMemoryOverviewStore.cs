@@ -15,19 +15,21 @@ public sealed class InMemoryOverviewStore(InMemoryCaptureStore items, InMemoryKn
             all.Where(i => i.Client != CaptureClients.Found && i.ArchivedAt is null).Select(i => new SavedAddress(i.Id, i.Url)));
 
         var folding = OverviewGroups.Folds(query, via);
-        Func<CaptureItem, bool> shown = i => true;
+        var listed = OverviewGroups.ForList(query, via);
+        CapturePage page;
         if (via is not null)
         {
-            var only = groups.FindsOf(via).ToHashSet(StringComparer.Ordinal);
-            shown = i => only.Contains(i.Id);
+            var order = groups.FindsOf(via);
+            var only = order.ToHashSet(StringComparer.Ordinal);
+            var matches = items.Page(scope, PostOrderPage.Whole(listed, order), i => only.Contains(i.Id)).Items;
+            page = PostOrderPage.Of(listed, order, matches);
         }
-        else if (folding)
+        else
         {
-            var folded = groups.Folded.ToHashSet(StringComparer.Ordinal);
-            shown = i => !folded.Contains(i.Id);
+            var folded = folding ? groups.Folded.ToHashSet(StringComparer.Ordinal) : [];
+            page = items.Page(scope, listed, i => !folded.Contains(i.Id));
         }
 
-        var page = items.Page(scope, OverviewGroups.ForList(query, via), shown);
         return new OverviewPage(page.Items.Select(i => groups.Row(i, folding)).ToList(), page.ContinuationToken);
     }
 }

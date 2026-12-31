@@ -72,7 +72,7 @@ public sealed class OverviewGroups
 
     public IReadOnlyCollection<string> Folded => folded;
 
-    public IReadOnlyCollection<string> FindsOf(string postId) => finds[postId].Distinct(StringComparer.Ordinal).ToList();
+    public List<string> FindsOf(string postId) => finds[postId].Distinct(StringComparer.Ordinal).ToList();
 
     public OverviewRow Row(CaptureListItem item, bool folding) =>
         new(item, ViaOfNode(item.Id) ?? viaOfSaved.GetValueOrDefault(item.Id), folding && made.TryGetValue(item.Id, out var list) ? list : []);
