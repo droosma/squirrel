@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -12,15 +13,19 @@ namespace Squirrel.Tests;
 
 /// <summary>
 /// Random orders of the events of formal/VaultSync.tla and formal/VaultWrite.tla on the real <see cref="VaultSyncJob"/>, the vault
-/// store and the stand-in of OneDrive: one link, its note, two accounts and two workers. A run stops before it lists the folder,
+/// store and the stand-in of OneDrive: one link, its note, two accounts, two workers, a second user who is merged into the first and
+/// a new format version. A run stops before it lists the folder,
 /// before it downloads a file and before it changes one, so the other events happen while it works.
+/// formal/README.md lists the events of the models that are no event here.
 /// </summary>
 public class VaultOrderTests
 {
     private static readonly ItemOwner Me = new("github", "1");
     private static readonly CancellationToken Ct = CancellationToken.None;
     private const string Item = "a";
+    private const string Other = "b";
     private const string NoLine = "(the line was here)";
+    private const string OldFormat = "> old format\n";
 
     [Theory]
     [InlineData(OrderStores.InMemory)]
@@ -43,6 +48,9 @@ public class VaultOrderTests
             .. Times(1, "the user disconnects", w => w.DisconnectAsync()),
             .. Times(1, "the user signs in to the first account", w => w.SignInAsync(0)),
             .. Times(1, "the user signs in to the second account", w => w.SignInAsync(1)),
+            .. Times(1, "another user with a note of a link is merged into this one", w => w.MergeAsync(false)),
+            .. Times(1, "another user with a note of a deleted link is merged into this one", w => w.MergeAsync(true)),
+            .. Times(2, "a release with a new format version starts", w => w.NewFormatAsync()),
         ];
         foreach (var run in new[] { 0, 1 })
         {
@@ -52,6 +60,7 @@ public class VaultOrderTests
             events.AddRange(Times(run == 0 ? 6 : 1, $"{name} goes on to its end", w => w.Runs[run].FinishAsync()));
             events.AddRange(Times(1, $"{name}: OneDrive takes the change and the answer is lost", w => w.Runs[run].ResumeAsync(Command.LoseAnswer)));
             events.AddRange(Times(1, $"{name}: the request never arrives", w => w.Runs[run].ResumeAsync(Command.Drop)));
+            events.AddRange(Times(1, $"{name}: OneDrive takes the change and the run stops", w => w.Runs[run].ResumeAsync(Command.TakeAndStop)));
             events.AddRange(Times(1, $"{name} stops", w => w.Runs[run].StopAsync()));
         }
 
@@ -61,7 +70,7 @@ public class VaultOrderTests
     private static IEnumerable<OrderEvent<World>> Times(int weight, string name, Func<World, Task<bool>> run) =>
         Enumerable.Repeat(new OrderEvent<World>(name, run), weight);
 
-    private enum Command { Pass, LoseAnswer, Drop }
+    private enum Command { Pass, LoseAnswer, Drop, TakeAndStop }
 
     /// <summary>What the user knows about one file of the note of the link.</summary>
     private sealed class Seen
@@ -87,6 +96,7 @@ public class VaultOrderTests
         private int version = 1;
         private int words;
         private bool exists = true;
+        private bool merged;
 
         public FakeMicrosoft[] Clouds { get; }
 
@@ -122,12 +132,146 @@ public class VaultOrderTests
             return world;
         }
 
-        private Task PutLinkAsync()
+        private Task PutLinkAsync() => PutAsync(Item, Me, $"version {version}.");
+
+        private Task PutAsync(string id, ItemOwner owner, string note)
         {
             var at = CaptureValidator.FormatTimestamp(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
-            return Captures.CreateIfAbsentAsync(new CaptureItem(Item, 2, "https://example.com/a", "A link", null, $"version {version}.", "web",
-                CaptureStatus.Processed, at, at, "web", null, [], [], null, at) { Owner = Me }, Ct);
+            return Captures.CreateIfAbsentAsync(new CaptureItem(id, 2, $"https://example.com/{id}", "A link", null, note, "web",
+                CaptureStatus.Processed, at, at, "web", null, [], [], null, at) { Owner = owner }, Ct);
         }
+
+        private VaultSyncJob Job(HttpMessageHandler way)
+        {
+            var drive = new OneDriveClient(new HttpClient(way), Vault, "client", clock, NullLogger<OneDriveClient>.Instance);
+            return new VaultSyncJob(Vault, drive,
+                new VaultGraphReader(Captures, services.GetRequiredService<IKnowledgeStore>(), services.GetRequiredService<ILearningStore>(),
+                    services.GetRequiredService<IExtractStore>(), services.GetRequiredService<IStepStore>(), ExtractKinds.Default, new OwnerPolicy(null)),
+                services.GetRequiredService<IStepStore>(), services.GetRequiredService<IProcessingQueue>(),
+                services.GetRequiredService<IJobQueries>(), clock, NullLogger<VaultSyncJob>.Instance);
+        }
+
+        /// <summary>
+        /// The state at the start of a merge in the model: another user has one confirmed note in the first account, of a link of
+        /// their own with the same name, in another folder, and runs no job. Then that user is merged into this one.
+        /// </summary>
+        public async Task<bool> MergeAsync(bool gone)
+        {
+            if (merged)
+            {
+                return false;
+            }
+
+            merged = true;
+            var them = new ItemOwner("github", "2");
+            var users = services.GetRequiredService<IUserStore>();
+            foreach (var user in new[] { Me, them })
+            {
+                await users.AddAsync(new AppUser(user.Provider, user.UserId, null, null, UserRole.User, UserStatus.Active, clock.Now), Ct);
+            }
+
+            var own = new FakeMicrosoft(clock);
+            clock.Now += TimeSpan.FromSeconds(1);
+            await Vault.SignInAsync(them, "tenant:0", "name", own.NewRefreshToken(), clock.Now, Ct);
+            await PutAsync(Other, them, "theirs.");
+            await Job(own).RunAsync(JobKinds.VaultSyncMessage(them), false, Ct);
+            var file = own.Entries.Single(e => IsNoteOf(e, Other));
+            string? word = null;
+            if (gone)
+            {
+                word = $"word-{++words}.";
+                own.Edit(file.Id, $"{Text(file)}{word}\n");
+                await Captures.DeleteAsync(new OwnerScope(them, false), Other, Ct);
+                await Job(own).RunAsync(JobKinds.VaultSyncMessage(them), false, Ct);
+                file = own.Entries.Single(e => IsNoteOf(e, Other));
+            }
+
+            if (Clouds[0].Entries.All(e => e.Id != "theirs"))
+            {
+                Clouds[0].Entries.Add(new FakeMicrosoft.Entry("theirs", "Theirs", "\"theirs\"", [], FakeMicrosoft.Root, true));
+            }
+
+            var copy = Clouds[0].Add(file.Name, Text(file), "theirs");
+            var theirs = await Vault.ListNotesAsync(them, "tenant:0", Ct);
+            var row = theirs.Single(r => r.Node == new VaultNode(VaultNodes.Link, Other));
+            var connection = (await Vault.GetConnectionAsync(them, Ct))!;
+            await Vault.ChangeNotesAsync(them, "tenant:0", connection.SavedAt, [.. theirs.Where(r => r != row).Select(r => r.Node)],
+                [row with { ItemId = copy.Id, ETag = copy.ETag }], Ct);
+            await Vault.DisconnectAsync(them, Ct);
+            if (word is not null)
+            {
+                Of(0, copy.Id).Words.Add(word);
+            }
+
+            var before = (await Vault.ListNotesAsync(Me, "tenant:0", Ct)).Select(r => r.ItemId).Append(copy.Id).OfType<string>().ToList();
+            clock.Now += TimeSpan.FromSeconds(1);
+            Assert.True(await services.GetRequiredService<IUserDataStore>().MergeAsync(them, Me, Ct));
+            var after = (await Vault.ListNotesAsync(Me, "tenant:0", Ct)).Select(r => r.ItemId).ToHashSet();
+            if (!before.All(after.Contains))
+            {
+                Break("NoNoteForgotten", "A note has no row after the merge.");
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// A new format version, as the next release finds it: each row has an older version and the hashes of other bytes, and a note
+        /// that the older release confirmed holds those bytes.
+        /// </summary>
+        public async Task<bool> NewFormatAsync()
+        {
+            if (Runs.Any(r => !r.Idle))
+            {
+                return false;
+            }
+
+            var present = await Vault.GetConnectionAsync(Me, Ct);
+            // A list changes only with its connection, so each account is signed in to in turn, and then the present one again.
+            foreach (var account in new[] { 0, 1 })
+            {
+                var id = $"tenant:{account}";
+                await Vault.SignInAsync(Me, id, "name", Clouds[account].NewRefreshToken(), clock.Now, Ct);
+                var rows = (await Vault.ListNotesAsync(Me, id, Ct)).Select(r => InOldFormat(account, r)).ToList();
+                await Vault.ChangeNotesAsync(Me, id, clock.Now, [], rows, Ct);
+            }
+
+            if (present is null)
+            {
+                await Vault.DisconnectAsync(Me, Ct);
+            }
+            else
+            {
+                await Vault.SignInAsync(Me, present.AccountId, "name", Clouds[connected!.Value].NewRefreshToken(), present.SavedAt, Ct);
+            }
+
+            return true;
+        }
+
+        private WrittenVaultNote InOldFormat(int account, WrittenVaultNote row)
+        {
+            var older = row with { Format = VaultWriter.FormatVersion - 1 };
+            if (row.Written is not { } written)
+            {
+                return older;
+            }
+
+            var part = $"old:{written.Part}";
+            var entries = Clouds[account].Entries;
+            var at = entries.FindIndex(e => e.Id == row.ItemId);
+            if (row is { Sending: null, State: VaultNoteStates.Synced } && at >= 0
+                && VaultNote.LineStart(entries[at].Content) is var line and >= 0 && Hash(entries[at].Content.AsSpan(0, line)) == written.Part)
+            {
+                byte[] bytes = [.. entries[at].Content.AsSpan(0, line), .. Encoding.UTF8.GetBytes(OldFormat), .. entries[at].Content.AsSpan(line)];
+                // No new ETag: no one changed the file.
+                entries[at] = entries[at] with { Content = bytes };
+                part = Hash(bytes.AsSpan(0, line + Encoding.UTF8.GetByteCount(OldFormat)));
+            }
+
+            return older with { Written = new VaultHashes(part, $"old:{written.Content}") };
+        }
+
+        private static string Hash(ReadOnlySpan<byte> part) => Convert.ToHexStringLower(SHA256.HashData(part));
 
         public async Task<bool> DeleteLinkAsync()
         {
@@ -192,7 +336,9 @@ public class VaultOrderTests
 
         private static string Text(FakeMicrosoft.Entry file) => Encoding.UTF8.GetString(file.Content);
 
-        private static bool IsLink(FakeMicrosoft.Entry file) => !file.IsFolder && VaultNote.Identity(file.Content) == ("link", Item);
+        private static bool IsNoteOf(FakeMicrosoft.Entry file, string id) => !file.IsFolder && VaultNote.Identity(file.Content) == ("link", id);
+
+        private static bool IsLink(FakeMicrosoft.Entry file) => IsNoteOf(file, Item);
 
         // The account that the user looks at: the connected one, else the first.
         private int Account => connected ?? 0;
@@ -294,7 +440,7 @@ public class VaultOrderTests
 
         private void Break(string rule, string detail) => broken ??= new RuleBrokenException(rule, detail);
 
-        public Task RulesAsync()
+        public async Task RulesAsync()
         {
             if (broken is not null)
             {
@@ -327,11 +473,19 @@ public class VaultOrderTests
 
             for (var account = 0; account < Clouds.Length; account++)
             {
-                var notes = Clouds[account].Entries.Count(e => IsLink(e) && !(files.TryGetValue((account, e.Id), out var seen) && seen.TakenAway));
-                RuleBrokenException.Unless(notes <= 1, "OneFilePerNode", $"{notes} notes of the link in one account.");
-            }
+                foreach (var link in new[] { Item, Other })
+                {
+                    var notes = Clouds[account].Entries.Count(e => IsNoteOf(e, link) && !(files.TryGetValue((account, e.Id), out var seen) && seen.TakenAway));
+                    RuleBrokenException.Unless(notes <= 1, "OneFilePerNode", $"{notes} notes of the link {link} in one account.");
+                }
 
-            return Task.CompletedTask;
+                if (merged)
+                {
+                    var names = (await Vault.ListNotesAsync(Me, $"tenant:{account}", Ct)).Select(r => r.Name).ToList();
+                    RuleBrokenException.Unless(names.Distinct(VaultNames.Comparer).Count() == names.Count, "NamesAreOne",
+                        "Two notes of one list have one name.");
+                }
+            }
         }
 
         public async Task AtEndAsync()
@@ -363,8 +517,8 @@ public class VaultOrderTests
                 && Clouds[account].Entries.FirstOrDefault(e => e.Id == row.ItemId) is { } file
                 && VaultNote.LineStart(file.Content) >= 0)
             {
-                RuleBrokenException.Unless(Text(file).Contains($"version {version}.", StringComparison.Ordinal), "NotDueIsCurrent",
-                    "A note that no run looks at again is old.");
+                RuleBrokenException.Unless(Text(file).Contains($"version {version}.", StringComparison.Ordinal)
+                    && !Text(file).Contains(OldFormat, StringComparison.Ordinal), "NotDueIsCurrent", "A note that no run looks at again is old.");
             }
         }
 
@@ -400,13 +554,7 @@ public class VaultOrderTests
                     return false;
                 }
 
-                var services = world.services;
-                var drive = new OneDriveClient(new HttpClient(new Gate(this)), world.Vault, "client", world.clock, NullLogger<OneDriveClient>.Instance);
-                var job = new VaultSyncJob(world.Vault, drive,
-                    new VaultGraphReader(world.Captures, services.GetRequiredService<IKnowledgeStore>(), services.GetRequiredService<ILearningStore>(),
-                        services.GetRequiredService<IExtractStore>(), services.GetRequiredService<IStepStore>(), ExtractKinds.Default, new OwnerPolicy(null)),
-                    services.GetRequiredService<IStepStore>(), services.GetRequiredService<IProcessingQueue>(),
-                    services.GetRequiredService<IJobQueries>(), world.clock, NullLogger<VaultSyncJob>.Instance);
+                var job = world.Job(new Gate(this));
                 (paused, free) = (new TaskCompletionSource(), false);
                 run = job.RunAsync(JobKinds.VaultSyncMessage(Me), false, cancel.Token);
                 await WaitAsync();
@@ -415,7 +563,7 @@ public class VaultOrderTests
 
             public async Task<bool> ResumeAsync(Command command)
             {
-                if (resume is not { } waiting || (command == Command.LoseAnswer && !pausedAtChange))
+                if (resume is not { } waiting || (command is Command.LoseAnswer or Command.TakeAndStop && !pausedAtChange))
                 {
                     return false;
                 }
@@ -423,7 +571,15 @@ public class VaultOrderTests
                 resume = null;
                 paused = new TaskCompletionSource();
                 waiting.SetResult(command);
-                await WaitAsync();
+                if (command == Command.TakeAndStop)
+                {
+                    await EndCancelledAsync();
+                }
+                else
+                {
+                    await WaitAsync();
+                }
+
                 return true;
             }
 
@@ -446,8 +602,14 @@ public class VaultOrderTests
                 }
 
                 await cancel.CancelAsync();
-                var ended = run;
-                (run, resume, cancel) = (null, null, new CancellationTokenSource());
+                await EndCancelledAsync();
+                return true;
+            }
+
+            private async Task EndCancelledAsync()
+            {
+                var ended = run!;
+                (run, resume) = (null, null);
                 try
                 {
                     await ended;
@@ -456,7 +618,7 @@ public class VaultOrderTests
                 {
                 }
 
-                return true;
+                cancel = new CancellationTokenSource();
             }
 
             private async Task WaitAsync()
@@ -498,6 +660,12 @@ public class VaultOrderTests
                     if (change && response.IsSuccessStatusCode)
                     {
                         owner.World.CountAfterDisconnect(before);
+                    }
+
+                    if (command == Command.TakeAndStop)
+                    {
+                        await owner.cancel.CancelAsync();
+                        cancellationToken.ThrowIfCancellationRequested();
                     }
 
                     return change && command == Command.LoseAnswer ? throw new HttpRequestException("The answer is lost.") : response;
