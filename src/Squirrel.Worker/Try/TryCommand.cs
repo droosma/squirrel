@@ -16,6 +16,8 @@ public sealed record TryEnvironment(ClaudeOptions Claude, FetchOptions Fetch, Ow
 
     public TimeSpan Poll { get; init; } = TimeSpan.FromSeconds(5);
 
+    public bool NoWait { get; init; }
+
     public Func<HttpMessageHandler>? Web { get; init; }
 
     public CaseSettings? Cases { get; init; }
@@ -33,12 +35,12 @@ public static class TryCommand
 
     public const string Usage = """
         usage: squirrel-try <step> (--item <id or address> | --items newest:<n> | --items topic:<name>)
-               [--runs <n>] [--prompt <file>] [--against stored] [--owner <provider:userId>] [--json <file>] [--yes]
+               [--runs <n>] [--prompt <file>] [--against stored] [--owner <provider:userId>] [--json <file>] [--yes] [--no-wait]
         steps: summarise, distil, things, learnings, and extracts.<name> for a kind with a prompt file
-           or: squirrel-try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes]
+           or: squirrel-try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes] [--no-wait]
         """;
 
-    private sealed record Arguments(string Step, string? Item, string? Items, int Runs, string? Prompt, bool AgainstStored, string? Owner, string? Json, bool Yes, bool Cases, bool Fetch);
+    private sealed record Arguments(string Step, string? Item, string? Items, int Runs, string? Prompt, bool AgainstStored, string? Owner, string? Json, bool Yes, bool Cases, bool Fetch, bool NoWait);
 
     internal sealed class Refused(string message) : Exception(message);
 
@@ -96,10 +98,11 @@ public static class TryCommand
             var arguments = Parse(args, kinds, environment.Prompts);
             (var replaced, environment) = ReplacePrompt(arguments, environment);
             using var prompt = replaced;
+            environment = environment with { NoWait = arguments.NoWait };
             if (arguments.Cases)
             {
                 return await new CaseRunner(environment.Cases ?? throw new Refused("The cases are not set up."), environment, kinds,
-                    storage.GetRequiredService<IProcessingQueue>()).RunAsync(arguments.Runs, arguments.Fetch, arguments.Json, arguments.Yes, arguments.Prompt is not null, ct);
+                    storage.GetRequiredService<IJobQueries>()).RunAsync(arguments.Runs, arguments.Fetch, arguments.Json, arguments.Yes, arguments.Prompt is not null, ct);
             }
 
             var sources = new TrySources(storage.GetRequiredService<ICaptureStore>(), storage.GetRequiredService<IContentStore>(),
@@ -136,7 +139,7 @@ public static class TryCommand
                 return 1;
             }
 
-            return await RunItemsAsync(arguments, items, steps, sources, environment, ct);
+            return await RunItemsAsync(arguments, items, steps, storage.GetRequiredService<IJobQueries>(), environment, ct);
         }
         catch (Refused refused)
         {
@@ -161,11 +164,11 @@ public static class TryCommand
         return false;
     }
 
-    private static async Task<int> RunItemsAsync(Arguments arguments, IReadOnlyList<CaptureItem> items, TrySteps steps, TrySources sources,
+    private static async Task<int> RunItemsAsync(Arguments arguments, IReadOnlyList<CaptureItem> items, TrySteps steps, IJobQueries jobs,
         TryEnvironment environment, CancellationToken ct)
     {
         var output = environment.Output;
-        var claude = new TryClaude(environment.Cli, ReadOnlyStore.Over(sources.Queue), QueueLanes.Parse(environment.Lanes), environment.Poll, output);
+        var claude = new TryClaude(environment, jobs);
         var file = new List<object>();
         string? stopped = null;
         var failed = false;
@@ -307,6 +310,7 @@ public static class TryCommand
         var yes = false;
         var cases = false;
         var fetch = false;
+        var noWait = false;
         string? step = null;
         for (var i = 0; i < args.Length; i++)
         {
@@ -322,6 +326,10 @@ public static class TryCommand
             else if (arg == "--fetch")
             {
                 fetch = true;
+            }
+            else if (arg == "--no-wait")
+            {
+                noWait = true;
             }
             else if (arg is "--item" or "--items" or "--runs" or "--prompt" or "--against" or "--owner" or "--json")
             {
@@ -377,7 +385,7 @@ public static class TryCommand
         }
 
         return new Arguments(step ?? "", values.GetValueOrDefault("--item"), values.GetValueOrDefault("--items"), runs, values.GetValueOrDefault("--prompt"),
-            against is not null, values.GetValueOrDefault("--owner"), values.GetValueOrDefault("--json"), yes, cases, fetch);
+            against is not null, values.GetValueOrDefault("--owner"), values.GetValueOrDefault("--json"), yes, cases, fetch, noWait);
     }
 
     private static void RequireKindStep(string step, ExtractKinds kinds, IReadOnlyDictionary<string, PromptFile> prompts)

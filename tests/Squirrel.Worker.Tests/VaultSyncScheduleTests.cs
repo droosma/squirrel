@@ -29,6 +29,9 @@ public class VaultSyncScheduleTests
 
         public Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, IReadOnlyCollection<string> exceptKinds, CancellationToken cancellationToken) =>
             queue.IsEmptyExceptAsync(lanes, exceptKinds, cancellationToken);
+
+        public Task<int> CountDueOrLeasedAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken) =>
+            queue.CountDueOrLeasedAsync(lanes, cancellationToken);
     }
 
     private readonly FakeTimeProvider time = new();

@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -182,7 +183,7 @@ public class TryCommandTests : IAsyncLifetime
     });
 
     private async Task<(int Exit, string Output)> TryAsync(Claude claude, string command, string input = "y", bool readOnly = false,
-        TextReader? reader = null, TextWriter? writer = null, CancellationToken ct = default, bool warnings = false)
+        TextReader? reader = null, TextWriter? writer = null, CancellationToken ct = default, bool warnings = false, TimeProvider? time = null)
     {
         await using var storage = Storage(readOnly, warnings ? Warnings.Kinds() : null);
         var output = writer ?? new StringWriter();
@@ -190,6 +191,7 @@ public class TryCommandTests : IAsyncLifetime
             new WorkerOptions().Lanes, claude, reader ?? new StringReader(input), output)
         {
             Poll = TimeSpan.FromMilliseconds(20),
+            Time = time ?? TimeProvider.System,
             Web = Web,
             Prompts = warnings ? Warnings.Prompts() : PromptFile.LoadAll(),
         };
@@ -652,7 +654,7 @@ public class TryCommandTests : IAsyncLifetime
         var queue = seed.GetRequiredService<IProcessingQueue>();
         await queue.EnqueueAsync(new ProcessingMessage("page", ProcessingReason.Sweep), Ct);
         var claude = new Claude();
-        var output = new Watched("Waiting: the worker has jobs in its queue.");
+        var output = new Watched("Waiting: 1 job of the worker is running.");
 
         var run = TryAsync(claude, "summarise --item page", writer: output);
         await output.Seen.WaitAsync(TestWait.Hang);
@@ -663,6 +665,60 @@ public class TryCommandTests : IAsyncLifetime
         Assert.Equal(0, whileBusy);
         Assert.Equal(0, exit);
         Assert.Single(claude.Calls);
+    }
+
+    [Fact]
+    public async Task A_delayed_job_does_not_stop_a_try()
+    {
+        var queue = seed.GetRequiredService<IProcessingQueue>();
+        await queue.EnqueueAsync(new ProcessingMessage("page", ProcessingReason.Sweep), Ct);
+        await queue.AbandonAsync((await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, Ct))!, TimeSpan.FromHours(1), Ct);
+        var claude = new Claude();
+
+        var (exit, output) = await TryAsync(claude, "summarise --item page").WaitAsync(TestWait.Hang);
+
+        Assert.Equal(0, exit);
+        Assert.Single(claude.Calls);
+        Assert.DoesNotContain("Waiting", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_wait_calls_while_the_worker_has_a_job()
+    {
+        await seed.GetRequiredService<IProcessingQueue>().EnqueueAsync(new ProcessingMessage("page", ProcessingReason.Sweep), Ct);
+        var claude = new Claude();
+
+        var (exit, output) = await TryAsync(claude, "summarise --item page --no-wait").WaitAsync(TestWait.Hang);
+
+        Assert.Equal(0, exit);
+        Assert.Single(claude.Calls);
+        Assert.DoesNotContain("Waiting", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task After_10_minutes_the_wait_says_how_to_go_on()
+    {
+        var queue = seed.GetRequiredService<IProcessingQueue>();
+        await queue.EnqueueAsync(new ProcessingMessage("page", ProcessingReason.Sweep), Ct);
+        await queue.EnqueueAsync(new ProcessingMessage("page", ProcessingReason.Sweep), Ct);
+        var clock = new FakeTimeProvider();
+        var output = new Watched("Waiting: 2 jobs of the worker are running.");
+
+        var run = TryAsync(new Claude(), "summarise --item page", writer: output, time: clock);
+        await output.Seen.WaitAsync(TestWait.Hang);
+        var early = output.ToString();
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await TestWait.UntilAsync(() => output.ToString().Contains("--no-wait", StringComparison.Ordinal));
+        for (var i = 0; i < 2; i++)
+        {
+            await queue.CompleteAsync((await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, Ct))!, Ct);
+        }
+
+        var (exit, text) = await run.WaitAsync(TestWait.Hang);
+
+        Assert.Equal(0, exit);
+        Assert.DoesNotContain("--no-wait", early, StringComparison.Ordinal);
+        Assert.Single(text.Split('\n'), line => line.StartsWith("Still waiting after 10 minutes.", StringComparison.Ordinal));
     }
 
     [Fact]

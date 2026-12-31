@@ -64,4 +64,50 @@ public abstract class JobQueriesContract
         Assert.False(await jobs.IsEmptyExceptAsync(Lanes, ["vault-sync"], Ct));
         Assert.True(await jobs.IsEmptyExceptAsync([null], ["vault-sync"], Ct));
     }
+
+    [Fact]
+    public async Task Due_and_leased_jobs_of_the_lanes_are_counted()
+    {
+        var (queue, jobs) = await EmptyAsync();
+        Assert.Equal(0, await jobs.CountDueOrLeasedAsync(Lanes, Ct));
+
+        await queue.EnqueueAsync(Sync("a"), Ct);
+        await queue.EnqueueAsync(Sync("b"), Ct);
+        await queue.EnqueueAsync(new ProcessingMessage("item", ProcessingReason.Captured), Ct);
+
+        Assert.Equal(2, await jobs.CountDueOrLeasedAsync(Lanes, Ct));
+        Assert.Equal(3, await jobs.CountDueOrLeasedAsync(["knowledge", null], Ct));
+        Assert.NotNull(await queue.ClaimAsync(Lease, "knowledge", Ct));
+        Assert.Equal(2, await jobs.CountDueOrLeasedAsync(Lanes, Ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_delayed_job_is_not_counted(bool released)
+    {
+        var (queue, jobs) = await EmptyAsync();
+        await queue.EnqueueAsync(Sync("a"), Ct);
+        var job = (await queue.ClaimAsync(Lease, "knowledge", Ct))!;
+
+        Assert.True(released
+            ? await queue.ReleaseAsync(job, TimeSpan.FromHours(1), Ct)
+            : await queue.AbandonAsync(job, TimeSpan.FromHours(1), Ct));
+
+        Assert.Equal(0, await jobs.CountDueOrLeasedAsync(Lanes, Ct));
+        Assert.False(await queue.IsEmptyAsync(Lanes, Ct));
+    }
+
+    [Fact]
+    public async Task A_job_whose_lease_ended_is_counted_and_a_poisoned_job_is_not()
+    {
+        var (queue, jobs) = await EmptyAsync();
+        await queue.EnqueueAsync(Sync("a"), Ct);
+        Assert.NotNull(await queue.ClaimAsync(TimeSpan.Zero, "knowledge", Ct));
+        Assert.Equal(1, await jobs.CountDueOrLeasedAsync(Lanes, Ct));
+
+        Assert.True(await queue.PoisonAsync((await queue.ClaimAsync(Lease, "knowledge", Ct))!, Ct));
+
+        Assert.Equal(0, await jobs.CountDueOrLeasedAsync(Lanes, Ct));
+    }
 }

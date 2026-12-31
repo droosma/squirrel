@@ -501,10 +501,12 @@ squirrel-try learnings --items topic:agentic-os --against stored
 | `--owner <provider:userId>` | The links of another user. Without it: the links of the instance owner |
 | `--json <file>` | Also writes the results to this file (0600): for each run the result, the calls, the characters, the seconds and the errors |
 | `--yes` | Do not ask before the first call |
+| `--no-wait` | Do not wait for the jobs of the worker (also with `--cases`) |
 
 - It first says the most calls to Claude Code that it can make, and asks to go on. It refuses a command that can make more than 200 calls.
   These calls use your Claude plan.
-- It makes one call at a time, and only when the worker has no job. It waits while the queue has a job, also a job that is delayed.
+- It makes one call at a time. Before a call it waits while a job of the worker is due or running. It does not wait for a job that is planned for later, such as a new try after a failure.
+- After 10 minutes of one wait it tells you about `--no-wait`. With `--no-wait` the calls run at the same time as those of the worker on your Claude plan: a usage limit can come sooner, and the jobs of the worker then wait for it.
 - A usage limit, a refused login or Ctrl-C stops it. It shows the runs that were done, and writes the JSON file.
 - The step `learnings` also shows the facts that it finds on the link.
 - The step `extracts.<name>` runs one kind (`docs/extraction.md`, "Add a kind of extract").

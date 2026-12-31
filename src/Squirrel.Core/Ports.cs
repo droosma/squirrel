@@ -237,6 +237,9 @@ public interface IJobQueries
     Task<bool> HasWaitingAsync(string kind, string itemId, CancellationToken cancellationToken);
 
     Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, IReadOnlyCollection<string> exceptKinds, CancellationToken cancellationToken);
+
+    /// <summary>The number of jobs in <paramref name="lanes"/> that are due or that a worker holds. Delayed and poisoned jobs do not count.</summary>
+    Task<int> CountDueOrLeasedAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken);
 }
 
 /// <summary>A claimed job. Attempts counts the claims, this one included. LeaseToken identifies this claim.</summary>

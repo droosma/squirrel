@@ -80,6 +80,9 @@ The PostgreSQL and in-memory queues answer them; the Storage Queue cannot (D47).
 `HasWaiting(kind, itemId)` is true when a job of this kind and item id is visible or delayed and not poisoned.
 A leased job does not count; a job whose lease time has ended is visible again and counts.
 `IsEmptyExcept(lanes, kinds)` is `IsEmpty(lanes)` without the jobs of those kinds.
+`CountDueOrLeased(lanes)` is the number of jobs in the lanes that are due or that a worker holds, and that are not poisoned.
+A job is due when its time to be visible has come, also after a lease that ended.
+A delayed job, which no worker holds and whose time is in the future, does not count.
 
 ### Adapters
 
@@ -696,7 +699,11 @@ It changes nothing:
 - The handler gets stores that pass on a read, keep the writes of the step in memory, and throw for every other write.
   The facts of `learnings` ("Extracts") are part of its result and of `--against stored`, as are the entries of `extracts.<name>`.
 - It starts no host: no job, no heartbeat, no migration and no log.
-- Before each call to Claude Code it waits until the lanes of the worker are empty.
+- Before each call to Claude Code it waits while a job in the lanes of the worker is due or a worker holds one (`CountDueOrLeased`).
+  It does not wait for a delayed job.
+  While it waits it says one time how many jobs it waits for.
+  When one wait is 10 minutes long, it also says one time that `--no-wait` goes on without waiting, and that the calls then run at the same time as those of the worker on the same Claude plan.
+  `--no-wait` (also with `--cases`) makes each call without this wait.
   It makes one call at a time and at most 200 calls in one command.
 - SIGINT stops it with exit code 130, also at its question.
   It first shows the finished runs and writes the `--json` file.
@@ -704,7 +711,7 @@ It changes nothing:
 
 ### Score the extraction (`squirrel-try --cases`)
 
-`Squirrel.Worker try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes]` scores the extraction on links with known answers.
+`Squirrel.Worker try --cases [--runs <n>] [--prompt <file>] [--fetch] [--json <file>] [--yes] [--no-wait]` scores the extraction on links with known answers.
 The cases are the files of `tests/extraction/cases/`.
 A release has them in `worker/cases/`.
 A case has these fields, and no other field:
@@ -736,7 +743,7 @@ A list is the complete answer: each other result is "not expected".
 - **Run.**
   Each run of a case uses the pipeline of the worker (`summarise`, `links`, `follow`, `distil`, `things`, `found`, `learnings`) with stores in memory.
   So no data of the server changes a score.
-  The command reads the database only to wait until the lanes of the worker are empty.
+  The command reads the database only for the wait before a call ("Try a prompt").
 - **Learnings.**
   A learning counts as found when the compare call (`learnings.compare`) says `same` for it and a text of the case.
   Each learning counts for one text only.
