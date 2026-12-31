@@ -4,7 +4,7 @@ using Squirrel.Core;
 
 namespace Squirrel.Pipeline;
 
-public sealed class InstagramScreenText(IHandler inner, InstagramCaptionExtract caption, ScreenReader reader, PostMediaFolder media, IContentStore content) : IHandler
+public sealed class ScreenText(IHandler inner, InstagramCaptionExtract caption, ScreenReader reader, PostMediaFolder media, IContentStore content) : IHandler
 {
     public const string Tried = "screen";
 
@@ -27,7 +27,9 @@ public sealed class InstagramScreenText(IHandler inner, InstagramCaptionExtract 
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var outcome = await inner.RunAsync(context, cancellationToken);
-        if (outcome.Status != StepStatus.NeedsExtractor || outcome.Result is not { } result)
+        var readable = outcome.Status == StepStatus.Done;
+        var thin = outcome.Status == StepStatus.NeedsExtractor && context.Item.SourceType == SourceTypes.Instagram;
+        if (!(readable || thin) || outcome.Result is not { } result)
         {
             return outcome;
         }
@@ -35,6 +37,7 @@ public sealed class InstagramScreenText(IHandler inner, InstagramCaptionExtract 
         var version = ScreenReader.Prompt.Version;
         var stored = await ScreenBlocks.ReadAsync(content, context.Item.Id, cancellationToken);
         IReadOnlyList<PostBlock> blocks;
+        var keep = false;
         if (stored?.Version == version)
         {
             blocks = stored.Blocks;
@@ -42,15 +45,22 @@ public sealed class InstagramScreenText(IHandler inner, InstagramCaptionExtract 
         else
         {
             var folder = media.Create();
+            var downloaded = false;
             try
             {
-                blocks = await reader.ReadAsync(new PostSource(context.Item, token => media.DownloadAsync(context.Item, folder, token)), cancellationToken);
+                blocks = await reader.ReadAsync(new PostSource(context.Item, async token =>
+                {
+                    var files = await media.DownloadAsync(context.Item, folder, token);
+                    downloaded = files is not null;
+                    return files;
+                }), cancellationToken);
+                keep = downloaded;
             }
             catch (ReaderStoppedException ex)
             {
                 return StepOutcome.Stop(ex.Status, ex.Message);
             }
-            catch (InvalidOperationException ex) when (ScreenReader.IsDayLimit(ex))
+            catch (InvalidOperationException ex) when (thin && ScreenReader.IsDayLimit(ex))
             {
                 return StepOutcome.Stop(StepStatus.BlockedQuota, $"screen: {ex.Message}") with { StepLimit = true };
             }
@@ -65,13 +75,18 @@ public sealed class InstagramScreenText(IHandler inner, InstagramCaptionExtract 
             }
         }
 
-        var screen = string.Join("\n\n", blocks.Select(b => b.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+        var screen = ScreenBlocks.TextOf(blocks);
         result[Tried] = screen.Length > 0;
-        if (screen.Length == 0)
+        if (keep && (readable || screen.Length > 0))
         {
-            return outcome;
+            context.Set(Artifacts.Screen, JsonSerializer.Serialize(new ScreenBlocks(version, blocks), SquirrelJson.Options));
         }
 
+        return thin && screen.Length > 0 ? FromScreen(context, result, screen) : outcome;
+    }
+
+    private StepOutcome FromScreen(PipelineContext context, JsonObject result, string screen)
+    {
         var page = context.Page ?? throw new InvalidOperationException("The extract step needs a fetched page.");
         var (account, description) = caption.Read(page);
         var written = account is null ? "" : description;
@@ -81,7 +96,6 @@ public sealed class InstagramScreenText(IHandler inner, InstagramCaptionExtract 
         var text = $"{header}\n\n{written}{StoredText.OnScreen}{screen}";
         context.Title = title;
         context.Text = text;
-        context.Set(Artifacts.Screen, JsonSerializer.Serialize(new ScreenBlocks(version, blocks), SquirrelJson.Options));
         result["title"] = title;
         result["textLength"] = text.Length;
         result["contentRef"] = Artifacts.Text;

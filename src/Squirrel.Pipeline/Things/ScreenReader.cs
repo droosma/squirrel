@@ -57,6 +57,9 @@ public sealed record ScreenBlocks(int Version, IReadOnlyList<PostBlock> Blocks)
 {
     public static async Task<ScreenBlocks?> ReadAsync(IContentStore content, string itemId, CancellationToken ct) =>
         await content.ReadAsync(itemId, Artifacts.Screen, ct) is { } json ? JsonSerializer.Deserialize<ScreenBlocks>(json, SquirrelJson.Options) : null;
+
+    public static string TextOf(IReadOnlyList<PostBlock> blocks) =>
+        string.Join("\n\n", blocks.Select(b => b.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
 }
 
 /// <summary>The reader <c>screen</c> (docs/pipeline-contract.md "Screen"): the frames of a video and the photos of a post, read by Claude.</summary>

@@ -405,7 +405,9 @@ public class WorkerHostTests
         var generic = registry.Plan(Items.New("b", url: "https://example.com/a")).Single(p => p.Step == PipelineSteps.Fetch).Handler;
 
         Assert.IsType<YouTubeMetadata>(youtube);
-        Assert.IsType<YouTubeTranscript>(registry.Plan(Items.New("a", url: "https://youtu.be/dQw4w9WgXcQ")).Single(p => p.Step == PipelineSteps.Extract).Handler);
+        var transcript = registry.Plan(Items.New("a", url: "https://youtu.be/dQw4w9WgXcQ")).Single(p => p.Step == PipelineSteps.Extract).Handler;
+        Assert.IsType<ScreenText>(transcript);
+        Assert.Equal("YouTubeTranscript", transcript!.Name);
         Assert.IsType<ReadabilityExtract>(registry.Plan(Items.New("b", url: "https://example.com/a")).Single(p => p.Step == PipelineSteps.Extract).Handler);
         Assert.IsType<GenericHttpFetch>(generic);
         Assert.Equal(("/opt/yt-dlp", 30), (provider.GetRequiredService<MediaOptions>().YtDlpPath, provider.GetRequiredService<MediaOptions>().MaxDurationMinutes));

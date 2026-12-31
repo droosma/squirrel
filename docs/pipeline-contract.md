@@ -246,11 +246,11 @@ Each handler declares the artifacts it reads (inputs) and writes (outputs):
 | `fetch` | `FetchWithBrowserFallback` (replaces `GenericHttpFetch` when `Browser:Enabled`) | none | `page.html`, `page.json` |
 | `extract` | `YouTubeTranscript` (only `sourceType` `youtube`, D71) | `video.json` | `text` |
 | `extract` | `PodcastTranscript` (only `sourceType` `podcast`, D86) | `episode.json` | `text` |
-| `extract` | `InstagramComments` (only an `instagram` item that may be a reel, see "Instagram reels"; wraps the two handlers below, runs first) | `page.html`, `page.json` | `text`, `title`, `comments`, and `screen` (from `InstagramScreenText`) |
+| `extract` | `InstagramComments` (only an `instagram` item that may be a reel, see "Instagram reels"; wraps the two handlers below, runs first) | `page.html`, `page.json` | `text`, `title`, `comments`, and `screen` (from `ScreenText`) |
 | `extract` | `InstagramReelTranscript` (only an `instagram` item that may be a reel, only when `Media:Enabled`, D95), else `InstagramCaption` (only `sourceType` `instagram`, D58) | `page.html`, `page.json` | `text`, `title` |
-| `extract` | `InstagramScreenText` (wraps the handler of the row above, only for an item that may be a reel and only while the reader `screen` is on, "A post with too little text") | `page.html`, `page.json`, and `screen` (when stored) | `text`, `title`, `screen` |
+| `extract` | `ScreenText` (wraps the handler of the row above for an item that may be a reel, and `YouTubeTranscript`, only while the reader `screen` is on, "What the pictures of a post show") | `page.html`, `page.json`, and `screen` (when stored) | `text`, `title`, `screen` |
 | `extract` | `Readability` | `page.html`, `page.json` | `text`, `title` |
-| `summarise` | `ClaudeCodeHeadless` | `text`, `title`, and the item `note` (D79) | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
+| `summarise` | `ClaudeCodeHeadless` | `text`, `title`, the item `note` (D79), and `screen` and `thing` (when stored, "The input of the summary") | `summary-title` (always written; empty when the title is empty after cleaning, so an earlier title does not stay; the summary goes into the item). A `text` longer than `Claude:MaxInputChars` is split at spaces into parts of at most that size (at most 8 parts; the rest is cut). Each part gets its own call, and the last call reads the part summaries, so the summary covers the whole text. |
 | `links` | `GitHubLinks` (D59) | `text`, `title`, `page.html` (only its `meta[name=keywords]`, #348) | none (the links go into the item) |
 | `follow` | `LinkFollow` (D90) | `text` | `followed` |
 | `distil` | `KnowledgeDistil` (D83) | `text`, `title`, `followed` (when stored), and the item `note` and summary | nothing (topics, entities, links and claims go into the knowledge store; the questions go into the step result) |
@@ -300,10 +300,36 @@ The handler version rises, so an existing item gets the new output on reprocess 
 
 **`things`** finds the tools and other things of an `instagram` or `youtube` item ("Things").
 
+#### What the pictures of a post show
+
+The step `summarise` runs before `things`, so `extract` reads the pictures.
+While the reader `screen` is on ("Screen") and `extract` of an `instagram` item whose URL path has a `/reel/`, `/reels/` or `/p/` segment, or of a `youtube` video, ends `done`, the step calls it, also when the post has enough text.
+It uses the stored blocks of the current prompt version, else it downloads and calls.
+When there is a video or a photo to get, it stores the blocks and their version in the artifact `screen`, also an empty list, so `things` makes no second call.
+The text, the title and the status of the post do not change.
+So with the step `things`, one post makes at most one call of the reader more than without this rule, and that only when the call in `extract` failed.
+On a server without the step `things`, each such item that ends `done` and has no stored blocks of the current prompt version also makes one call more.
+
+For a post that ends `done`, a failed download or call, and the day limit of the reader, do not stop the step: the result holds `screenError`, `screen` is `false`, nothing is stored, and the step `things` tries the reader again.
+A usage limit of the call gives `blocked-quota`, and a login failure gives `blocked-auth`.
+
+#### The input of the summary
+
+The input of `summarise` has the blocks of the artifact `screen`, of any version, after the line `On the screen:`, inside the same untrusted `PAGE` block as the text.
+It is not added when the text has that line already.
+A text in parts ("Extract") gets the blocks in the last call only, and they do not count for the size of a part.
+
+An item with the artifact `thing` ("Items of things") has a text of its own and Squirrel reads no page for it.
+Its input has a `Source:` line in place of the `URL:` line: `the post that presents this <kind>` when `made` is true, else `the catalogue entry of this <kind>`.
+
+The prompt says that the summary names things that the page presents, and never tells the reader what the caption, the transcript or the text does not have.
+Its `older` is `none`: a reprocess by hand gives an older post the new summary.
+
 #### A post with too little text
 
 Many photo posts and silent videos hold everything in the picture.
-While the reader `screen` is on ("Screen"), `extract` of an `instagram` item whose URL path has a `/reel/`, `/reels/` or `/p/` segment calls it when the caption and the speech give too little text: a caption below `Extract:InstagramMinCaptionLength` with no transcript, or a page without an account (a login page).
+An `instagram` reel or post has too little text when the caption and the speech give too little: a caption below `Extract:InstagramMinCaptionLength` with no transcript, or a page without an account (a login page).
+Then, while the reader `screen` is on ("Screen"), the blocks of the reader make the text.
 
 - The stored blocks of the current prompt version are used.
   Else the step downloads the video or the photos ("Screen", "Download") and makes the call.
@@ -316,7 +342,7 @@ While the reader `screen` is on ("Screen"), `extract` of an `instagram` item who
 - Without blocks, the step ends `needs-extractor` with the same error as without the reader.
 - The step result of a step that tried the reader holds `screen` (`true` when it gave blocks, else `false`), and `screenError` when the download or the call failed.
   Such a failure does not fail the step.
-- A usage limit of the call, or the day limit of the reader, gives `blocked-quota`, and a login failure gives `blocked-auth`.
+- For such a post, a usage limit of the call, or the day limit of the reader, gives `blocked-quota`, and a login failure gives `blocked-auth`.
   The step result then holds no `screen`, so the post is read later and is not marked as unreadable.
 
 **`confirm`** (handler `EntityConfirm`, D92) is an optional step after `things`, in lane `knowledge`.
@@ -607,7 +633,7 @@ Deleting the item deletes its artifacts.
 | `video.json` | `{ "id", "title", "uploader", "duration" (seconds), "captionLanguages" (array), "isLive", "description" (see "YouTube handlers") }` from `yt-dlp --dump-single-json` (D71). Written by `YouTubeMetadata`; read by `YouTubeTranscript` and `ItemLearnings`. |
 | `episode.json` | `{ "feedUrl" (or null), "guid" (or null), "title", "enclosureUrl", "enclosureType", "enclosureLength" (bytes, or null), "duration" (seconds, or null), "transcripts" (array of `{ "url", "type" }`, from `podcast:transcript`), "resolvedBy" (array of the resolution steps, in order), "notes" (show notes as text, at most 20 000 characters, or null), "show" (the title of the feed, or null) }`. Written by `PodcastFeed` (D86); read by `PodcastTranscript` and `ItemLearnings`. |
 | `followed` | `[{ "url", "finalUrl", "title", "excerpt", "error" }]` from the `follow` step (D90): one entry per fetched link, at most `Follow:MaxLinks`. `excerpt` is cut to `Follow:MaxChars`. `error` is null on success. Read by `distil`. |
-| `screen` | `{ "version", "blocks": [{ "source": "screen", "text" }] }`: the blocks of the reader `screen` and the version of its prompt file ("Readers"). Written and read by `things`. |
+| `screen` | `{ "version", "blocks": [{ "source": "screen", "text" }] }`: the blocks of the reader `screen` and the version of its prompt file ("Readers"). Written by `extract` and `things`; read by `extract`, `summarise` and `things`. |
 | `summary-title` | The title from the summary step (D62): plain text, at most 80 characters, cut as in "Display title". Stored as an empty text when the title is empty after cleaning. A run from `links` reads it when stored. |
 
 Later handlers add artifacts with new names.
@@ -1400,7 +1426,7 @@ In `extract` and in `things` it downloads at the first call, with the same downl
 The step that made the folder deletes it at its end, also after an error or a stop.
 A reader does not know which of the two steps called it.
 
-The `extract` step calls `screen` for a post with too little text ("A post with too little text"), and keeps its blocks and the version of its prompt file in the artifact `screen`.
+The `extract` step calls `screen` ("What the pictures of a post show"), and keeps its blocks and the version of its prompt file in the artifact `screen`.
 The step `things` uses the stored blocks when their version is the current one, else it calls the reader and keeps the new blocks and version in that artifact.
 When `Media` gives null, `screen` stores nothing, and `things` uses the stored blocks, else none.
 In `things`, a login or usage-limit failure of the `screen` call gives `blocked-auth` or `blocked-quota`, as each call does ("Failure").

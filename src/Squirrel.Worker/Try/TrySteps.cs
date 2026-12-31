@@ -175,7 +175,7 @@ public sealed class TrySteps(TrySources sources, TryEnvironment environment, Kno
         switch (step)
         {
             case PipelineSteps.Summarise:
-                return new ClaudeCodeHeadless(claude, captures, environment.Owners, environment.Claude);
+                return new ClaudeCodeHeadless(claude, captures, environment.Owners, environment.Claude, content);
             case PipelineSteps.Things:
                 var repositories = WorkerSetup.CreateGitHubClient(environment.Web?.Invoke(), environment.GitHub, environment.Time);
                 var web = environment.Web ?? (() => GenericHttpFetch.CreateHttpHandler(environment.Fetch));

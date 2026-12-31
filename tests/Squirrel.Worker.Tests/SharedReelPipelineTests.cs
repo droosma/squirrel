@@ -65,7 +65,7 @@ public sealed class SharedReelPipelineTests : IDisposable
             fetch,
             new InstagramCaptionExtract(new ExtractOptions()),
             new ReadabilityExtract(new ExtractOptions()),
-            new ClaudeCodeHeadless(claude, items, new OwnerPolicy(Mine), claudeOptions),
+            new ClaudeCodeHeadless(claude, items, new OwnerPolicy(Mine), claudeOptions, items),
             new GitHubLinks(github),
             new KnowledgeDistil(claude, knowledge, Me, claudeOptions, new InMemoryResearchStore(TimeProvider.System), queue, NullLogger<KnowledgeDistil>.Instance),
             new ThingsStep(claude, [new CaptionReader(items), new CommentsReader(items), new SpeechReader(items)], ThingKind.LoadAll([GitHubFinder.FinderName, BookFinder.FinderName, ArticleFind.FinderName]),

@@ -10,7 +10,7 @@
   "research.findings": { "version": 1, "hash": "9f77d3c1375ecc97" },
   "research.run": { "version": 1, "hash": "1b942eaefccdfee7" },
   "research.search": { "version": 1, "hash": "0a54ba645c6fea26" },
-  "summarise.page": { "version": 7, "hash": "ca8c612b8db496e9" },
+  "summarise.page": { "version": 8, "hash": "38c89cc258add662" },
   "things.article-check": { "version": 1, "hash": "d74cd1956177c116" },
   "things.article-choose": { "version": 4, "hash": "b35dafe4a6ddf834" },
   "things.choose": { "version": 1, "hash": "df106f763457ed7e" },
