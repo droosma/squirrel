@@ -771,8 +771,8 @@ export function createMockApi() {
       const overview = via !== null || p.get('view') === 'overview';
       const folding = overview && !via && ['q', 'status', 'sourceType', 'tag', 'untagged', 'archived'].every((name) => !p.get(name) || p.get(name) === 'false');
       const posts = new Set([...state.items.values()].filter((i) => i.archivedAt === null).map((i) => i.id));
-      const rows = byFacet(byFacet(items, p, 'status'), p, 'sourceType')
-        .filter((i) => !via || i.foundVia?.id === via)
+      const matches = byFacet(byFacet(items, p, 'status'), p, 'sourceType');
+      const rows = (via ? findsOf(via).filter((f) => matches.includes(f)) : matches)
         .filter((i) => !folding || !(i.client === 'squirrel/found' && posts.has(i.foundVia?.id)));
       const end = Number(start) + Math.min(size, 100);
       return send(res, 200, { items: rows.slice(Number(start), end).map((i) => (overview ? overviewEntry(i, folding) : listItem(i))), continuationToken: end < rows.length ? `offset:${end}` : null });

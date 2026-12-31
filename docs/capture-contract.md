@@ -75,7 +75,9 @@ With `q`, a filter or `via`, each match is an entry of its own, with its `via`, 
 
 `via=<id>` gives all finds of the post, those that the user saved too, so it can give more than `made.count`. Like the list it leaves out archived finds unless `archived` says otherwise.
 
-**Order and paging.** As in the list: by `capturedAt` of the entries, newest first. An item that is not an entry takes no place on a page, so a page with a `continuationToken` is not empty because of finds. A `continuationToken` belongs to its list (the list, the overview, or the finds of one post) and its filters; else it is 400 `invalid-continuation-token`. `GET /api/captures/counts` counts every item, as before.
+**The order of a post.** The finds of a post are in the order in which the post got its `mentions` connections: the order of the post. `made.names` and `via=<id>` use this order, also when all finds have one `capturedAt`. `status`, `sourceType`, `q`, `tag`, `untagged` and `archived` take finds out and do not change the order. A connection keeps its place when the post runs again; a new one comes last.
+
+**Order and paging.** Without `via`, as in the list: by `capturedAt` of the entries, newest first. With `via`, the order of the post; the `continuationToken` holds the last find of the page and its place in that order, so the next page starts after that find. When that find is gone (deleted), the next page starts at its place. A token of `via` from an earlier release holds no place: 400 `invalid-continuation-token`. An item that is not an entry takes no place on a page, so a page with a `continuationToken` is not empty because of finds. A `continuationToken` belongs to its list (the list, the overview, or the finds of one post) and its filters; else it is 400 `invalid-continuation-token`. `GET /api/captures/counts` counts every item, as before.
 
 ## What is new in v38
 
