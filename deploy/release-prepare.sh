@@ -17,9 +17,11 @@ version="$1" date="$2" sentence="$3"
 # The same end of a sentence as `news` in docs/capture-contract.md.
 export LC_ALL=C.UTF-8
 [ ${#sentence} -le 300 ] || die "the opening text has ${#sentence} characters; the app shows it after an update, so use at most 300"
+# Curly quotes may stand around the end of a sentence.
+closing=$'\u201d\u2019' opening=$'\u201c\u2018'
 ends="$(tr -s '[:space:]' ' ' <<<"$sentence" |
     sed -E 's/(^|[^[:alnum:]_])(e\.g|i\.e|vs|approx)\./\1\2/g' |
-    { grep -oE "[.!?][]\"')”’]* [][\"'(“‘]*[[:upper:][:digit:]]" || true; } | wc -l)"
+    { grep -oE "[.!?][]\"')$closing]* [][\"'($opening]*[[:upper:][:digit:]]" || true; } | wc -l)"
 [ "$ends" -lt 3 ] || die "the opening text has $((ends + 1)) sentences; the app shows it after an update, so use at most 3"
 
 cd "$(dirname "$0")/.."
