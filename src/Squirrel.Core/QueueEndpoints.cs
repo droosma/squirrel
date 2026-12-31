@@ -42,7 +42,9 @@ public sealed class QueueEndpoints(IReadingQueueStore queue, ICaptureStore captu
         var query = new QueueQuery(sort, First("topic"), tag, First("continuationToken"), size);
         try
         {
-            return new EndpointResult(200, await queue.ListAsync(owners.ScopeFor(caller!).Owner, query, ct));
+            var page = await queue.ListAsync(owners.ScopeFor(caller!).Owner, query, ct);
+            var withText = await ItemText.ItemIdsAsync(content, page.Items.Select(i => (i.Id, i.SourceType)), ct);
+            return new EndpointResult(200, page with { Items = page.Items.Select(i => i with { HasText = withText.Contains(i.Id) }).ToList() });
         }
         catch (InvalidContinuationTokenException)
         {

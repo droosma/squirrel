@@ -46,6 +46,24 @@ public abstract class ContentStoreContract
     }
 
     [Fact]
+    public async Task Item_ids_with_a_name_are_the_asked_items_whose_text_of_that_name_is_not_empty()
+    {
+        var (items, contents) = await EmptyStoresAsync();
+        foreach (var id in new[] { "text", "empty", "other-name", "not-asked", "none" })
+        {
+            await items.CreateIfAbsentAsync(Item(id), CancellationToken.None);
+        }
+
+        await contents.SaveAsync("text", "n", "words", CancellationToken.None);
+        await contents.SaveAsync("empty", "n", "", CancellationToken.None);
+        await contents.SaveAsync("other-name", "m", "words", CancellationToken.None);
+        await contents.SaveAsync("not-asked", "n", "words", CancellationToken.None);
+
+        Assert.Equal(["text"], await contents.ItemIdsWithAsync(["text", "empty", "other-name", "none", "unknown"], "n", CancellationToken.None));
+        Assert.Empty(await contents.ItemIdsWithAsync([], "n", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Save_for_an_unknown_item_stores_nothing_and_returns_false()
     {
         var (_, contents) = await EmptyStoresAsync();

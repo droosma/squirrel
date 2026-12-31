@@ -1,0 +1,1 @@
+- Squirrel can give the app the full text of an article that you saved. (#1154)

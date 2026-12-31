@@ -1,4 +1,4 @@
-# Capture contract v41
+# Capture contract v42
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file.
@@ -8,6 +8,60 @@ Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/p
 
 Targets: the self-hosted host implements every endpoint.
 Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v42
+
+v42 gives a client the stored text of a saved article, so that it can show it to read ([#1154](https://github.com/droosma/squirrel/issues/1154)): the new route `GET /api/captures/{id}/text` and the field `hasText` of the item and of a queue entry.
+It is additive: no field or route of v41 goes away, and the `schemaVersion` of capture bodies stays 2.
+A client of an earlier release ignores them.
+Self-hosted host only: the Azure host has no such route, so it answers 404, and `hasText` is `false` there (D47).
+
+### GET /api/captures/{id}/text (v42)
+
+The reading version of the item: the article as a list of blocks, without what does not belong to it.
+The answer is the reading version exactly as it is stored.
+The route never gives the raw page text.
+How the worker makes it: `docs/pipeline-contract.md`, "Reading version".
+
+```json
+{ "version": 1, "title": "…", "language": "en", "words": 812,
+  "blocks": [ { "kind": "heading", "level": 2, "text": "…" }, { "kind": "paragraph", "text": "…" } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | The number of the shape, now `1`. |
+| `title`, `language` | The title and the language of the page, each a string or null. |
+| `words` | The number of words that a reader reads. |
+| `rough` | There, and `true`, only for a rough version: its blocks are the lines of the page text. A client treats an absent field as `false`. |
+| `blocks[].kind` | `heading`, `paragraph`, `item`, `quote`, `code`, `table` or `caption`. A client shows an unknown kind as a paragraph. |
+| `blocks[].level` | Only on a `heading`. |
+| `blocks[].text` | Plain text from a web page. A client renders it as text, never as HTML. A `code` and a `table` block can hold line breaks. |
+
+The answer has `Cache-Control: private` and an `ETag` that changes only when the stored version changes.
+A request with that value in `If-None-Match` gets 304 with no body and the same two headers.
+A weak form of the value (`W/`) counts as the same value.
+
+| Status | When | Body |
+|---|---|---|
+| 200 | The item has a text | the shape above |
+| 304 | The item has a text, and `If-None-Match` names its `ETag` | none |
+| 401 | Not logged in | none (no redirect) |
+| 403 | Logged in, but not on the allow-list | none |
+| 404 | No item of the caller with this id: unknown id or another user's item | `{ "error": "not-found", "message": "<text>" }` |
+| 404 | The item has no text | `{ "error": "no-text", "message": "<text>" }` |
+
+An item has a text when its `sourceType` is `web` and a reading version is stored for it.
+The `status` does not matter: a run that is not finished, or that gave no new text, leaves the text of an earlier run.
+A run that gets the page text but cannot make its reading version removes the earlier one, and then the item has no text.
+An item that was saved before the reading version gets one from the worker, and has no text until then.
+
+### `hasText` (v42)
+
+`GET /api/captures/{id}` and each entry of `GET /api/queue` have `hasText`: `true` when the item has a text, as "GET /api/captures/{id}/text" says, else `false`.
+So a client offers the reader without a second request.
+The value can be old when the client uses it: a client treats a 404 of the text route as "no reader".
+The list items (`GET /api/captures` and `PATCH`) do not have the field.
 
 ## What is new in v41
 
@@ -1415,7 +1469,7 @@ Response 200:
 {
   "items": [
     { "id": "…", "title": "…", "displayTitle": "…", "sourceType": "youtube", "summary": "…",
-      "tags": ["…"], "queuedAt": "…", "estimate": { "seconds": 2520, "kind": "watch" } }
+      "tags": ["…"], "queuedAt": "…", "estimate": { "seconds": 2520, "kind": "watch" }, "hasText": false }
   ],
   "continuationToken": null,
   "unreadCount": 1
@@ -1428,6 +1482,7 @@ Response 200:
 | `id` | The item id. A client reads the URL and the rest of the item with `GET /api/captures/{id}`. |
 | `title`, `displayTitle`, `summary` | As on the item (see "CaptureItem"); each can be null. A client shows `displayTitle`, else `title`. |
 | `sourceType`, `tags` | As on the item. |
+| `hasText` | **(v42)** See "`hasText` (v42)". |
 | `queuedAt` | When the item first entered the caller's queue, in the timestamp format of `capturedAt`. |
 | `estimate` | `{ "seconds", "kind" }` or null. `kind` is `read`, `listen` or `watch`; `seconds` is a whole number of at least 60. The worker sets it when a pipeline run settles the item. **(v13)** The server also sets it when an item that is already settled enters the queue (`POST /api/captures/{id}/queue`, or a retried capture that adds the entry). It is null when there is nothing to measure, when the server could not compute it, and for an entry that was added to a settled item before v13 until the add route or a pipeline run sets it. Rules: `docs/pipeline-contract.md` "Reading queue". |
 
@@ -1570,7 +1625,7 @@ The stored fields are `ownerProvider` and `ownerUserId` (see "CaptureItem"); the
 
 ### Every item route is scoped to the caller
 
-These routes list or read items, and each one shows only the caller's items: `GET /api/captures`, `GET /api/captures/counts`, `GET /api/tags`, `GET /api/captures/{id}`, `PATCH /api/captures/{id}`, `DELETE /api/captures/{id}`, `POST /api/captures/{id}/reprocess`, **(v38)** `POST /api/captures/{id}/things/answer`, the `/api/live` socket and the MCP tools `search_items`, `get_item` and `list_tags`.
+These routes list or read items, and each one shows only the caller's items: `GET /api/captures`, `GET /api/captures/counts`, `GET /api/tags`, `GET /api/captures/{id}`, **(v42)** `GET /api/captures/{id}/text`, `PATCH /api/captures/{id}`, `DELETE /api/captures/{id}`, `POST /api/captures/{id}/reprocess`, **(v38)** `POST /api/captures/{id}/things/answer`, the `/api/live` socket and the MCP tools `search_items`, `get_item` and `list_tags`.
 On these routes an id that exists for another user answers 404 `not-found`, the same body as an unknown id: a caller cannot tell the two apart.
 `POST /api/captures` is the one exception: it answers 409 `id-taken` for another owner's id (next section), so a POST does show whether an id exists.
 That is acceptable: the id is a client-generated UUID, so it is hard to guess, and the 409 reveals nothing about the other user's item beyond the fact that the id is taken.
@@ -3304,7 +3359,7 @@ The Azure host has no `/api/live` (DESIGN.md D47).
 
 ## CaptureItem (stored, returned by GET /api/captures/{id})
 
-**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text`, `steps`, **(v17)** `related`, **(v23)** `learnings` and `creator` and **(v32)** `thing`.
+**(v3)** `CaptureListItem` (returned by `GET /api/captures` and `PATCH`) has the same fields without `text`, `steps`, **(v17)** `related`, **(v23)** `learnings` and `creator`, **(v32)** `thing` and **(v42)** `hasText`.
 It has `links`, `displayTitle`, `progress`, `tools`, **(v32)** `things`, `foundVia`, `learningCount` and `knownLearnings`.
 
 | Field | Type | Notes |
@@ -3336,6 +3391,7 @@ It has `links`, `displayTitle`, `progress`, `tools`, **(v32)** `things`, `foundV
 | `learningCount` | int or null | **(v23)** Only in `CaptureListItem`. |
 | `knownLearnings` | int or null | **(v23)** See "Item fields (v23)". |
 | `creator` | object or null | **(v23)** See "Item fields (v23)". Not in `CaptureListItem`. |
+| `hasText` | bool | **(v42)** See "`hasText` (v42)". Not in `CaptureListItem`. |
 | `updatedAt` | string (ISO 8601) | **(v2)** The last change by the user: set to `receivedAt` at create, then to the server time by each PATCH that changes a value. Pipeline changes (`status`, `summary`, `links`, `steps`) do not change it. |
 
 **(v2)** All timestamps use the fixed-width UTC format of `capturedAt`.
