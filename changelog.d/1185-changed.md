@@ -1,1 +1,0 @@
-- A book or a tool that Squirrel found is now one note in the vault, the note of its item, which has the title of the book or tool as its name (a note that is there is renamed, unless you renamed it); the separate note in `Names` goes, or stays with a line when you wrote in it. Each note is written again once. (#1185)

@@ -1,1 +1,0 @@
-- The setup and the settings no longer fail with a server error when a network interface of the server goes away at that moment. (#1218)
