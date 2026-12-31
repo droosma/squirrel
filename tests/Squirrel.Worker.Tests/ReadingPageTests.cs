@@ -170,6 +170,7 @@ public class ReadingPageTests
     [InlineData("<table><tr><td>North<br>South</td><td>41</td></tr></table>", "table: North South | 41")]
     [InlineData("<figure><img src=\"/g.png\"><figcaption>A gauge.<br>Photo: Sam</figcaption></figure>", "caption: A gauge. Photo: Sam")]
     [InlineData("<p>Then run the following command:</p><pre>a</pre><p>Then run the following command:</p><pre>b</pre>", "paragraph: Then run the following command:", "code: a", "paragraph: Then run the following command:", "code: b")]
+    [InlineData("<div><div>output.json</div><pre>beds</pre></div>", "paragraph: output.json", "code: beds")]
     public async Task A_piece_that_a_review_found_stays(string piece, params string[] blocks)
     {
         var html = $"<html lang=\"en\"><head><title>Notes</title></head><body><article><p>Notes from the shed.</p>{piece}<p>{Beds}</p><p>{Rebuilt}</p><p>{Garden}</p></article></body></html>";
