@@ -1,0 +1,2 @@
+# A build ends its MSBuild worker processes: kept ones pile up, use memory and slow later builds (#1209).
+-nodeReuse:false
