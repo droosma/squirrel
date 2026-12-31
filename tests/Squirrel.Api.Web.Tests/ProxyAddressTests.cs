@@ -90,10 +90,11 @@ public sealed class ProxyAddressTests : IDisposable
     private Task<(HttpStatusCode Status, string Body, HttpResponseMessage Response)> Admin(string method, string path, string? body = null) =>
         Send(method, path, body, headers: (WebHostFactory.TestUserHeader, "github:42"));
 
-    private async Task<string> SetupSession()
+    private async Task<string> SetupSession(string? sent = null)
     {
         var key = await host.Services.GetRequiredService<ISetupStore>().NewKeyAsync(TimeSpan.FromHours(24), default);
-        var unlocked = await Send("POST", "/setup/unlock", $$"""{"key":"{{key}}"}""");
+        var unlocked = await Send("POST", "/setup/unlock", $$"""{"key":"{{sent ?? key}}"}""");
+        Assert.True(unlocked.Status == HttpStatusCode.OK, $"The unlock was refused: {(int)unlocked.Status} {unlocked.Body}");
         return Assert.Single(unlocked.Response.Headers.GetValues("Set-Cookie")).Split(';')[0];
     }
 
@@ -134,8 +135,30 @@ public sealed class ProxyAddressTests : IDisposable
     }
 
     [Fact]
-    public void The_host_knows_its_own_addresses() =>
-        Assert.Contains(IPAddress.Loopback, host.Services.GetRequiredService<OwnAddresses>()());
+    public void The_host_knows_its_own_addresses()
+    {
+        using var real = new WebHostFactory { RealOwnAddresses = true };
+
+        Assert.Contains(IPAddress.Loopback, real.Services.GetRequiredService<OwnAddresses>()());
+    }
+
+    [Fact]
+    public async Task A_refused_unlock_fails_with_its_status_and_body()
+    {
+        var failure = await Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() => SetupSession("wrong"));
+
+        Assert.Contains("400 {\"error\":\"wrong-key\"", failure.Message);
+    }
+
+    [Fact]
+    public async Task The_setup_gate_reads_the_own_addresses_of_the_host()
+    {
+        var session = await SetupSession();
+
+        var state = await Send("GET", $"http://{Server}/setup/state", headers: ("Cookie", session));
+
+        Assert.Equal(HttpStatusCode.OK, state.Status);
+    }
 
     [Fact]
     public async Task Settings_refuse_a_new_address_while_no_public_address_is_known()

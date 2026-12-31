@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
@@ -14,11 +15,15 @@ namespace Squirrel.Tests;
 /// <summary>
 /// The web host with in-memory adapters, fake login off and allow-list "github:42".
 /// With <c>testAuth</c>, the header X-Test-User ("provider:userId") logs the request in, in place of the cookie.
+/// The own addresses are the loopback ones, unless <see cref="RealOwnAddresses"/>: reading the real ones fails when a network
+/// interface goes away at that moment, as when a test container stops.
 /// </summary>
 public sealed class WebHostFactory(string environment = "Development", bool testAuth = false, params (string Key, string? Value)[] settings)
     : WebApplicationFactory<Program>
 {
     public const string TestUserHeader = "X-Test-User";
+
+    public bool RealOwnAddresses { get; init; }
 
     private static readonly (string, string?)[] Defaults =
     [
@@ -39,6 +44,11 @@ public sealed class WebHostFactory(string environment = "Development", bool test
         foreach (var (key, value) in Defaults.Concat(settings))
         {
             builder.UseSetting(key, value);
+        }
+
+        if (!RealOwnAddresses)
+        {
+            builder.ConfigureTestServices(services => services.AddSingleton<InterfaceAddresses>(() => [IPAddress.Loopback, IPAddress.IPv6Loopback]));
         }
 
         if (testAuth)
