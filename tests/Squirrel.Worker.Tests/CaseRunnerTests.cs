@@ -273,7 +273,7 @@ public sealed class CaseRunnerTests : IDisposable
         Assert.StartsWith("2 of 2 0 0", Row(output, "4-article-claude-code-best-practices", "learnings"), StringComparison.Ordinal);
         Assert.StartsWith("3 of 3 0 0", Row(output, "4-article-claude-code-best-practices", "extracts.facts"), StringComparison.Ordinal);
         Assert.Contains("There is no earlier score", output, StringComparison.Ordinal);
-        Assert.Contains($"row for docs/extraction-scores.md: | dev | 1 | 30 | 30 | 0 | {claude.Calls} |", output, StringComparison.Ordinal);
+        Assert.Matches($@"row for docs/extraction-scores\.md: \| dev \(\d{{4}}-\d\d-\d\d\) \| 1 \| 30 \| 30 \| 0 \| {claude.Calls} \|", output);
     }
 
     [Fact]
@@ -739,7 +739,7 @@ public sealed class CaseRunnerTests : IDisposable
         Assert.True(exit == 0, second);
         Assert.Equal(Table(whole).Split('\n').Select(Scored), Table(second).Split('\n').Select(Scored));
         Assert.InRange(Extractions(), extractions, extractions + (cut > 0 ? 1 : 0));
-        Assert.Contains($"| dev | 2 | 10 | 10 | 0 | {claude.Calls - start} |", second, StringComparison.Ordinal);
+        Assert.Contains($") | 2 | 10 | 10 | 0 | {claude.Calls - start} |", second, StringComparison.Ordinal);
         Assert.False(File.Exists(file));
 
         static string Scored(string line) => string.Join(' ', line.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(7));
@@ -792,7 +792,7 @@ public sealed class CaseRunnerTests : IDisposable
         Assert.True(exit == 0, output);
         Assert.Equal(extractions + 1, Extractions());
         Assert.StartsWith("2 of 2 0 0", Row(output, "b", "learnings"), StringComparison.Ordinal);
-        Assert.Contains("row for docs/extraction-scores.md: | dev | 1 | 4 | 4 | 0 |", output, StringComparison.Ordinal);
+        Assert.Contains(") | 1 | 4 | 4 | 0 |", output, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -817,6 +817,8 @@ public sealed class CaseRunnerTests : IDisposable
     [Theory]
     [InlineData("not json")]
     [InlineData("{}")]
+    [InlineData("""{"mark":"x"}""")]
+    [InlineData("""{"mark":"x","done":[]}""")]
     public async Task A_file_that_is_not_progress_is_refused_and_not_touched(string content)
     {
         Case("a", new { url = Article, learnings = new[] { Enforce } });

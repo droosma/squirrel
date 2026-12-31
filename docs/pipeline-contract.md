@@ -906,6 +906,7 @@ A list is the complete answer: each other result is "not expected".
 - **Output.**
   For each case and step: found of expected (the sum of all runs), missing, not expected, calls and characters.
   Then the total, the comparison with the last row of `docs/extraction-scores.md`, and the row of this run.
+  The version of a row is the release and, in brackets, the date of the run (UTC).
   The command does not write that file.
   A run with an error or a stop gives no comparison and no row.
   An error of an earlier command does not count, because its case runs again.
