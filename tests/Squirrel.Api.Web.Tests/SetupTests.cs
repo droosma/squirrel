@@ -637,7 +637,8 @@ public sealed class SetupTests : IDisposable
         var version = (await host.Services.GetRequiredService<ISettingsStore>().ReadAsync(default)).Version;
 
         Assert.Equal((HttpStatusCode.Accepted, """{"restarting":true}"""), await Step(session, "POST", "/setup/apply"));
-        Assert.True(waiting.IsCompleted);
+        // After the answer is complete, so it can follow the answer here.
+        await waiting.WaitAsync(TestWait.Hang);
         Assert.Equal(version, (await host.Services.GetRequiredService<ISettingsStore>().ReadAsync(default)).Version);
     }
 
