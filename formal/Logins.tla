@@ -3,6 +3,8 @@
 \* "Delete a user" and "Merge two users".
 \* Two persons, each with one browser: p1 holds the accounts a and b, p2 holds the account c. A user has the key of an
 \* account. At the start a and c are users, the admins are StartAdmins, and b is the second account of p1.
+\* A setting can name DeleteAccounts: there b is not an account, and d is the second account of p2. So a user who can be
+\* deleted adds a login. With the accounts a, b and c only the instance owner can, and it cannot be deleted.
 \* db = the database. seen = the copy that the web host checks access with. data = the persons who wrote what a user has.
 \* gone = the logins that a user removed. It is only for the rules and no action reads it.
 \* The instance owner ("The instance owner") is the key of the account a, and it can move to another user with that login.
@@ -22,9 +24,10 @@ VARIABLES db, seen, data, gone, sess, req, asking, rm, ticket, adding, offer, mo
 vars == <<db, seen, data, gone, sess, req, asking, rm, ticket, adding, offer, mop, dop, n>>
 
 Acc == {"a", "b", "c"}
+DeleteAccounts == {"a", "c", "d"}
 Person == {"p1", "p2"}
-Holder == [x \in Acc |-> IF x = "c" THEN "p2" ELSE "p1"]
-Prov == [x \in Acc |-> IF x = "a" THEN "github" ELSE "aad"]
+Holder == [x \in Acc |-> IF x \in {"c", "d"} THEN "p2" ELSE "p1"]
+Prov == [x \in Acc |-> IF x \in {"a", "d"} THEN "github" ELSE "aad"]
 None == [k |-> "none"]
 NoRow == [u |-> "-", rem |-> FALSE, ended |-> FALSE]
 \* The admins at the start. A setting can name TwoAdmins: it reaches a case with one change less.
@@ -66,7 +69,7 @@ Me(p) == UserOf(seen, sess[p])
 
 DeleteUser(S, u) == [S EXCEPT !.st[u] = "none", !.adm[u] = FALSE, !.row = [x \in Acc |-> IF S.row[x].u = u THEN NoRow ELSE S.row[x]]]
 
-Init == /\ db = [st |-> [x \in Acc |-> IF x = "b" THEN "none" ELSE "active"],
+Init == /\ db = [st |-> [x \in Acc |-> IF x \in {"b", "d"} THEN "none" ELSE "active"],
                  adm |-> [x \in Acc |-> x \in StartAdmins],
                  row |-> [x \in Acc |-> NoRow]]
         /\ seen = db
@@ -206,7 +209,7 @@ Drop == LET v == Find(db, adding.x).u
 Write == LET x == adding.x
              u == adding.u
              f == Find(db, x)
-             refused == \/ db.st[u] = "none"
+             refused == \/ Fault # "add-for-a-gone-user" /\ db.st[u] = "none"
                         \/ f # NoRow /\ f.u # u /\ (~f.rem \/ f.u = x \/ Held(db, x, u))
                         \/ \E y \in Live(db, u) \ {x} : Prov[y] = Prov[x]
              other == {y \in Acc \ {x} : db.row[y].u = u /\ Prov[y] = Prov[x]}
