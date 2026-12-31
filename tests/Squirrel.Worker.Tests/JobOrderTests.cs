@@ -4,12 +4,14 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Squirrel.Core;
+using Squirrel.Pipeline;
 
 namespace Squirrel.Tests;
 
 /// <summary>
-/// Random orders of the events of formal/Jobs.tla on the real queue, job processor, pipeline runner and sweep: one saved link and two
-/// workers. A worker stops in the step that calls Claude, so the other events happen while it works.
+/// Random orders of the events of formal/Jobs.tla on the real queue, job processor, pipeline runner, sweep and backfill: one saved link and two
+/// workers. A worker stops in the step that calls Claude, so the other events happen while it works. formal/README.md lists the events
+/// of the model that are no event here.
 /// </summary>
 public class JobOrderTests
 {
@@ -29,6 +31,8 @@ public class JobOrderTests
             .. Times(1, "the user deletes the link", w => w.DeleteAsync()),
             .. Times(2, "the user asks for a reprocess", w => w.ReprocessAsync()),
             .. Times(2, "the sweep runs", w => w.SweepAsync()),
+            .. Times(3, "the backfill runs", w => w.BackfillAsync()),
+            .. Times(3, "the queue cannot take the next follow-up job", w => w.RefuseFollowUpAsync()),
             .. Times(5, "time passes and each lease ends", w => w.PassTimeAsync()),
         ];
         foreach (var name in new[] { "a", "b" })
@@ -64,6 +68,9 @@ public class JobOrderTests
         private RuleBrokenException? broken;
         private bool saved;
         private bool deleted;
+        private bool refusesFollowUp;
+        private BackfillBudget budget = null!;
+        private BackfillJob backfill = null!;
 
         public Dictionary<string, Worker> Workers { get; } = [];
 
@@ -75,6 +82,7 @@ public class JobOrderTests
         {
             var world = new World { adapter = adapter };
             world.services = await stores.EmptyAsync(s => s.AddSingleton<TimeProvider>(world.time));
+            world.CreateBackfill();
             world.Workers["a"] = new Worker(world, "a");
             world.Workers["b"] = new Worker(world, "b");
             return world;
@@ -130,6 +138,41 @@ public class JobOrderTests
             return true;
         }
 
+        private void CreateBackfill()
+        {
+            var options = new KnowledgeOptions();
+            budget = new BackfillBudget(options, time);
+            var handlers = new[] { PipelineSteps.Fetch, PipelineSteps.Extract, PipelineSteps.Summarise, PipelineSteps.Learnings }
+                .Select(step => Backfills.Handler(step, "1"))
+                .ToList();
+            var registry = new HandlerRegistry(handlers);
+            var steps = services.GetRequiredService<IStepStore>();
+            var runner = new PipelineRunner(registry, Captures, services.GetRequiredService<IContentStore>(), steps, time,
+                NullLogger<PipelineRunner>.Instance);
+            backfill = new BackfillJob(Captures, steps, services.GetRequiredService<IKnowledgeStore>(), new WatchedQueue(this, "backfill"),
+                registry, runner, PromptFile.LoadAll(), new KnowledgeOwner("", ""), options, budget, new BackfillProgress())
+            {
+                Older = new Dictionary<string, OlderItems> { [PipelineSteps.Learnings] = OlderItems.All },
+            };
+        }
+
+        public async Task<bool> BackfillAsync()
+        {
+            await backfill.RunAsync(CancellationToken.None);
+            return true;
+        }
+
+        public Task<bool> RefuseFollowUpAsync()
+        {
+            if (refusesFollowUp || !Exists)
+            {
+                return Task.FromResult(false);
+            }
+
+            refusesFollowUp = true;
+            return Task.FromResult(true);
+        }
+
         public async Task<bool> PassTimeAsync()
         {
             time.Now += TimeSpan.FromDays(31);
@@ -168,6 +211,7 @@ public class JobOrderTests
 
                 await PassTimeAsync();
                 await SweepAsync();
+                await BackfillAsync();
                 for (var job = 0; job < 20 && await Workers["a"].ClaimAsync(); job++)
                 {
                     await Workers["a"].ResumeAsync("answer");
@@ -182,6 +226,10 @@ public class JobOrderTests
                 var status = (await Captures.GetAsync(Item, CancellationToken.None))!.Status;
                 RuleBrokenException.Unless(status is CaptureStatus.Summarised or CaptureStatus.NeedsExtractor or CaptureStatus.Failed
                     or CaptureStatus.BlockedAuth, "EveryLinkEnds", $"The link stays in {status}.");
+                var steps = await services.GetRequiredService<IStepStore>().ListAsync(Item, CancellationToken.None);
+                RuleBrokenException.Unless(status != CaptureStatus.Summarised
+                    || steps.Any(s => s.Step == PipelineSteps.Learnings && s.Status == StepStatus.Done),
+                    "EveryLinkEnds", "The link has no result of the knowledge step.");
             }
         }
 
@@ -229,7 +277,7 @@ public class JobOrderTests
                 ];
                 var runner = new PipelineRunner(new HandlerRegistry(handlers), captures, content, steps, world.time, NullLogger<PipelineRunner>.Instance);
                 processor = new JobProcessor(new WatchedQueue(world, name, this), captures, steps, runner, world.options, world.time,
-                    NullLogger<JobProcessor>.Instance);
+                    NullLogger<JobProcessor>.Instance, backfill: world.budget);
             }
 
             private T Watch<T>(T store, string write)
@@ -365,6 +413,12 @@ public class JobOrderTests
                 if (follows && await world.Captures.GetAsync(message.ItemId, cancellationToken) is { Summary: null })
                 {
                     world.Break("FollowUpHasResult", $"The follow-up job of {name} is queued before the summary.");
+                }
+
+                if (follows && worker is not null && world.refusesFollowUp)
+                {
+                    world.refusesFollowUp = false;
+                    throw new HttpRequestException("The queue is out of reach.");
                 }
 
                 await world.Queue.EnqueueAsync(message, cancellationToken);
