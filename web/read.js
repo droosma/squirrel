@@ -35,7 +35,10 @@ const aloud = setUpAloud({
     at = index;
     save();
   },
-  entering: () => pause(),
+  entering: () => {
+    pause();
+    $('start').hidden = true;
+  },
   started: () => {
     if (playingSince === null) playingSince = Date.now();
     keepAwake();

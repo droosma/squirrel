@@ -13,6 +13,8 @@ body.reader main > :not(#stage) { margin-inline: 1rem; }
 
 .read-card { text-align: center; overflow-wrap: anywhere; }
 .read-card .actions { justify-content: center; }
+/* Its room is kept while the voices are not there: a late list moves nothing. */
+#listen.unheard { visibility: hidden; }
 
 button.read-word, button.read-word:active:not(:disabled) {
   position: relative;
