@@ -745,7 +745,7 @@ public static partial class ReadingVersion
 
     private static bool IsLabel(string text)
     {
-        var joined = string.Concat(text.Where(c => !char.IsWhiteSpace(c) && c != '.')).ToLowerInvariant();
+        var joined = string.Concat(text.Trim().TrimEnd('.').Where(c => !char.IsWhiteSpace(c))).ToLowerInvariant();
         if (joined.Length is 0 or > LabelLength)
         {
             return false;

@@ -77,6 +77,7 @@ public class ReadingRuleTests
     [InlineData("<p>Volg ons voor meer. <input type=\"Email\"></p>")]
     [InlineData("<p>Wij gebruiken cookies. <textarea></textarea></p>")]
     [InlineData("<p>Sign up for updates <input type=\"tel\"></p>")]
+    [InlineData("<p>Sign up for updates <input type=\"text\"></p>")]
     [InlineData("<div><p>Sign up for updates</p><div role=\"form\"><p><input type=\"search\"></p></div></div>")]
     [InlineData("<p>Lees ook: <a href=\"/compost\">zo maak je goede compost</a></p>")]
     [InlineData("<p><a href=\"/next\">Read next: the beekeepers</a></p>")]
@@ -112,6 +113,7 @@ public class ReadingRuleTests
     [InlineData("<p><a href=\"/a\">The official installation guide</a></p>")]
     [InlineData("<div><button>Like</button><p>Log in to the server.</p><p>The planner keeps every bed of the garden in one small file that you can read on the train and change in the shed without any account at all, and it warns you early when two plants compete twice.</p></div>")]
     [InlineData("<p>Read next</p>")]
+    [InlineData("<p>Read more about <a href=\"#closures\">closures</a></p>")]
     [InlineData("<p>Read more about how we grow beans and peas in the long beds behind our <a href=\"/shed\">old shed</a></p>")]
     [InlineData("<h2>Read next</h2>")]
     [InlineData("<h2>Read next</h2><p>The beans come after the peas in my beds.</p>")]
@@ -128,11 +130,12 @@ public class ReadingRuleTests
     [InlineData("div")]
     [InlineData("article")]
     [InlineData("main")]
-    public void A_button_in_a_large_box_or_in_the_article_says_nothing_about_a_sentence(string box)
+    [InlineData("body")]
+    public void A_field_in_a_large_box_or_in_the_article_says_nothing_about_a_sentence(string box)
     {
         var filler = box == "div" ? Filler + " " + Filler : "Short.";
 
-        var result = Build($"<{box}><button>Like</button><p>Log in to the server.</p><p>{filler}</p></{box}>");
+        var result = Build($"<{box}><input><p>Log in to the server.</p><p>{filler}</p></{box}>");
 
         Assert.Contains("paragraph: Log in to the server.", Lines(result));
     }
@@ -180,6 +183,8 @@ public class ReadingRuleTests
     [InlineData("<p>Install</p><pre>npm i</pre>")]
     [InlineData("<div><span>API key name</span><button>Copy</button><pre>abc</pre></div>")]
     [InlineData("<div>garden.toml</div><pre>beds</pre>")]
+    [InlineData("<div>output.json</div><pre>beds</pre>")]
+    [InlineData("<div><span>input.txt</span><button>Copy</button><pre>beds</pre></div>")]
     [InlineData("<div>code code code code code code code</div><pre>run</pre>")]
     public void Only_a_known_word_outside_a_heading_a_list_and_a_table_is_a_label(string html)
     {
@@ -238,9 +243,9 @@ public class ReadingRuleTests
     [Fact]
     public void A_long_block_with_a_button_in_a_small_box_stays()
     {
-        var result = Build($"<p>{Filler} Sign up for news. <span><input></span></p>");
+        var result = Build($"<p>{Filler} Sign up for news. <span>Now <input></span></p>");
 
-        Assert.Equal(["paragraph: " + Filler + " Sign up for news."], Lines(result));
+        Assert.Equal(["paragraph: " + Filler + " Sign up for news. Now"], Lines(result));
     }
 
     [Fact]
@@ -648,6 +653,7 @@ public class ReadingRuleTests
     [Theory]
     [InlineData("<input type=\"checkbox\">")]
     [InlineData("<input type=\"submit\">")]
+    [InlineData("<input type=\"date\">")]
     [InlineData("<select><option>One</option></select>")]
     [InlineData("<button>Go</button>")]
     [InlineData("<span role=\"button\">Go</span>")]
