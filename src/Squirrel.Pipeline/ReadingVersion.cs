@@ -38,7 +38,7 @@ public sealed record ReadingResult(Reading Version, IReadOnlyDictionary<string, 
 /// <summary>Makes the reading version of an article from the HTML that Readability leaves.</summary>
 public static partial class ReadingVersion
 {
-    public const int Format = 1;
+    public const int Format = 2;
 
     public const string Controls = "controls";
     public const string CodeLabels = "codeLabels";
@@ -182,10 +182,18 @@ public static partial class ReadingVersion
                 node = node.ParentElement!;
             }
 
-            if (PreviousContent(node) is IElement head && head.Closest(NeverALabel) is null && head.QuerySelector("pre,h1,h2,h3,h4,h5,h6,li,td,th,dt,dd") is null)
+            var head = PreviousContent(node);
+            var holder = head switch
             {
-                var line = LineEndingWith(head);
-                if (IsLabel(string.Concat(line.Select(n => n.TextContent))))
+                IElement element when element.QuerySelector("pre,h1,h2,h3,h4,h5,h6,li,td,th,dt,dd") is null => element,
+                IText text => text.ParentElement,
+                _ => null,
+            };
+            if (holder is not null && holder.Closest(NeverALabel) is null)
+            {
+                var line = LineEndingWith(head!);
+                // The text of a comment is not a part of the line.
+                if (IsLabel(string.Concat(line.Where(n => n is not IComment).Select(n => n.TextContent))))
                 {
                     marks += line.SelectMany(TextsOf).Where(t => t.ParentElement!.Closest(NeverALabel) is null).ToList().Sum(text => SetMark(document, text, Label));
                 }
@@ -274,13 +282,13 @@ public static partial class ReadingVersion
         return element;
     }
 
-    // An inline element before a code block can be the end of a sentence: the text and inline elements before it are the same line.
-    private static List<INode> LineEndingWith(IElement head)
+    // A text or an inline element before a code block can be the end of a sentence: the text and inline elements before it are the same line.
+    private static List<INode> LineEndingWith(INode head)
     {
         var line = new List<INode> { head };
-        if (IsInline(head))
+        if (head is not IElement element || IsInline(element))
         {
-            for (var node = head.PreviousSibling; node is IText || node is IElement e && IsInline(e); node = node.PreviousSibling)
+            for (var node = head.PreviousSibling; node is IText or IComment || node is IElement e && IsInline(e); node = node.PreviousSibling)
             {
                 line.Insert(0, node);
             }
@@ -578,8 +586,7 @@ public static partial class ReadingVersion
             Flush(kind);
             if (tag == "pre")
             {
-                var code = string.Join('\n', CodeText(element).Replace("\r", "", StringComparison.Ordinal).Split('\n').Select(l => l.TrimEnd())).Trim('\n');
-                Keep("code", code);
+                Keep("code", CodeLines(element));
             }
             else if (tag is "figcaption" or "caption")
             {
@@ -605,6 +612,10 @@ public static partial class ReadingVersion
                 Children(element, "heading");
                 Flush("heading", tag[1] - '0');
             }
+            else if (OnlyCode(element) is { } written)
+            {
+                Keep("code", CodeLines(written));
+            }
             else
             {
                 var inner = tag switch
@@ -626,11 +637,17 @@ public static partial class ReadingVersion
         // A table with one cell in each row holds the page, not data.
         private static bool IsLayout(IElement table) => table.QuerySelectorAll("tr").All(row => row.ChildElementCount <= 1);
 
-        private static string CodeText(IElement pre)
+        // A code element that holds all the text of its block is a code block that was written without pre.
+        private static IElement? OnlyCode(IElement block) =>
+            IsLeaf(block) && block.QuerySelector("code") is { } code && block.Descendants<IText>().All(t => string.IsNullOrWhiteSpace(t.Data) || code.Contains(t))
+                ? code
+                : null;
+
+        private static string CodeLines(IElement code)
         {
             var text = new StringBuilder();
-            AppendCode(pre, text);
-            return text.ToString();
+            AppendCode(code, text);
+            return string.Join('\n', text.ToString().Replace("\r", "", StringComparison.Ordinal).Split('\n').Select(l => l.TrimEnd())).Trim('\n');
         }
 
         private static void AppendCode(IElement element, StringBuilder text)

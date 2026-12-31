@@ -18,6 +18,8 @@ public class ReadingBackfillTests
     private static readonly ProcessingMessage Message = new(JobKinds.ReadingBackfill, ProcessingReason.Sweep, Kind: JobKinds.ReadingBackfill);
     private static readonly ReadabilityExtract Extract = new(new ExtractOptions());
 
+    private const string Newer = """{"version":2,"words":0,"blocks":[]}""";
+
     private readonly InMemoryCaptureStore store = new();
     private readonly InMemoryProcessingQueue queue = new();
 
@@ -130,6 +132,25 @@ public class ReadingBackfillTests
         Assert.Single(queue.Messages);
     }
 
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(3, false)]
+    public async Task Only_a_reading_version_of_an_older_format_is_made_again(int version, bool again)
+    {
+        var stored = $"""{"{"}"version":{version},"words":0,"blocks":[]{"}"}""";
+        await SaveAsync(store, store, Items.New("a", status: CaptureStatus.Summarised));
+        await store.SaveAsync("a", Artifacts.Reading, stored, Ct);
+
+        await CheckAsync(Starter());
+        await Job(store, store).RunAsync(Message, false, Ct);
+
+        Assert.Equal(again ? 1 : 0, queue.Messages.Count);
+        var reading = await store.ReadAsync("a", Artifacts.Reading, Ct);
+        Assert.Equal(again, reading!.Contains("Dibber", StringComparison.Ordinal));
+        Assert.Equal(again, reading != stored);
+    }
+
     [Fact]
     public async Task A_failed_check_at_start_does_not_stop_the_worker()
     {
@@ -177,13 +198,13 @@ public class ReadingBackfillTests
             }
             else
             {
-                await store.SaveAsync("a", Artifacts.Reading, "newer", Ct);
+                await store.SaveAsync("a", Artifacts.Reading, Newer, Ct);
             }
         });
 
         await Job(store, content).RunAsync(Message, false, Ct);
 
-        Assert.Equal(starts ? null : "newer", await store.ReadAsync("a", Artifacts.Reading, Ct));
+        Assert.Equal(starts ? null : Newer, await store.ReadAsync("a", Artifacts.Reading, Ct));
     }
 
     [Fact]

@@ -443,7 +443,7 @@ public sealed class KnowledgeMoveStarter(IKnowledgeStore knowledge, ILogger<Know
 }
 
 /// <summary>
-/// Queues one <c>reading-backfill</c> job at start while a saved item has a page and no reading version. The check runs in the background: it reads
+/// Queues one <c>reading-backfill</c> job at start while a saved item has a page and no reading version of this format. The check runs in the background: it reads
 /// the artifacts of the items one by one. A failed check is logged.
 /// </summary>
 public sealed class ReadingBackfillStarter(ICaptureStore store, IContentStore content, ReadabilityExtract extract, IProcessingQueue queue, WorkerOptions options,

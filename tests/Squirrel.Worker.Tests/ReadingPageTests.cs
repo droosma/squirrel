@@ -50,7 +50,7 @@ public class ReadingPageTests
             Lines(reading));
         Assert.Equal("controls=0 codeLabels=4 promotions=0 headerAndRepeats=0 setApart=5 footnoteMarks=0", Counts(result));
         Assert.Equal((173, 173, 12, false), (reading.Words, result.GetProperty("words").GetInt32(), result.GetProperty("blocks").GetInt32(), result.GetProperty("rough").GetBoolean()));
-        Assert.Equal((1, "en", "Planning a garden with a text file", false), (reading.Version, reading.Language, reading.Title, reading.Rough));
+        Assert.Equal((2, "en", "Planning a garden with a text file", false), (reading.Version, reading.Language, reading.Title, reading.Rough));
         Assert.Contains("CODEJSON", text);
         Assert.Contains("PROMPT", text);
     }
