@@ -131,6 +131,7 @@ public abstract class StepStoreContract
         await items.CreateIfAbsentAsync(Item("a"), CancellationToken.None);
         await items.CreateIfAbsentAsync(Item("b"), CancellationToken.None);
         await steps.AddAsync("a", Step("fetch", "done"), CancellationToken.None);
+        await steps.AddAsync("b", Step("fetch", "done"), CancellationToken.None);
 
         Assert.False(await steps.AddIfCountAsync("a", Step("answers", "done"), 1, CancellationToken.None));
         Assert.True(await steps.AddIfCountAsync("a", Step("answers", "done", "first"), 0, CancellationToken.None));

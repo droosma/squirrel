@@ -98,7 +98,7 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
         if (skipped.Contains(FoundSkips.DailyLimit))
         {
             // The limit is over at midnight: then the thing waits for the job again.
-            var today = found!.FinishedAt is { } at && CaptureValidator.ParseTimestamp(at)?.UtcDateTime.Date == now.UtcDateTime.Date;
+            var today = CaptureValidator.ParseTimestamp(found!.FinishedAt ?? string.Empty).GetValueOrDefault().UtcDateTime.Date == now.UtcDateTime.Date;
             return new ThingWait(yes, today);
         }
 

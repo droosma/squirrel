@@ -190,11 +190,13 @@ public class ThingAnswerRetryTests
         Assert.Equal(0, await sweeper.SweepAsync(Ct));
     }
 
-    [Fact]
-    public async Task An_answer_of_an_earlier_release_without_an_item_is_repaired_by_the_sweep()
+    [Theory]
+    [InlineData("2026-12-28T10:00:00.000Z")]
+    [InlineData(null)]
+    public async Task An_answer_of_an_earlier_release_without_an_item_is_repaired_by_the_sweep(string? storedAt)
     {
         await GuessAsync("reel", "Dune");
-        await items.AddAsync("reel", new CaptureStep(PipelineSteps.Answers, "User", "1", StepStatus.Done, null, "2026-12-28T10:00:00.000Z",
+        await items.AddAsync("reel", new CaptureStep(PipelineSteps.Answers, "User", "1", StepStatus.Done, null, storedAt,
             JsonSerializer.SerializeToElement(new { answers = new[] { new { kind = "book", name = "Dune", url = Url("Dune"), answer = "yes" } } }), null), Ct);
 
         await AssertPendingAsync("reel", "Dune");
