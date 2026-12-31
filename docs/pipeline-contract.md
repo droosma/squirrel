@@ -2327,7 +2327,8 @@ One Claude Code call per run, through the same path as `summarise`: no tools (D2
   A citation is valid when it is an item id of the evidence: `items[].id` or `claims[].itemId`.
   The job removes each marker that points to another id or to no entry.
   It numbers the ids of the other markers from 1 in the order of their first marker (the same id keeps one number), rewrites those markers, and makes `citations` that list; an id without a marker is dropped.
-  When no marker is left and the text is not blank, the job puts a marker for each valid id of `citations` (each id once, in their order) at the end of the text, after a space and before the `.`, `!`, `?` or `…` that ends it, and these ids are the citations: `... to the model [1][2].` A text that is too long with these markers is cut before them, and its end sign goes.
+  When no marker is left and the text is not blank, the job puts a marker for each valid id of `citations` (each id once, in their order) at the end of the text, after a space and before the `.`, `!`, `?` or `…` that ends it, and these ids are the citations: `... to the model [1][2].`
+  A text that is too long with these markers is cut before them, and its end sign goes.
   The job never adds an id that the model did not give.
   Then it cuts the answer to at most 1500 characters; a cut inside a marker moves to before its `[`.
   Last, it drops the ids whose markers were all cut off, which are the last ones of the list.

@@ -3248,8 +3248,7 @@ The Azure host has no `/api/live` (DESIGN.md D47).
 
 - **Handshake.**
   The same caller check as `/api`: 401 (not logged in) or 403 (not on the allow-list).
-  The `Origin` header must be this site, else 403
-  (cross-site WebSocket hijacking).
+  The `Origin` header must be this site, else 403 (cross-site WebSocket hijacking).
   A request without `Origin` is not from a browser and passes.
   The server refuses before the upgrade.
 - **Messages** (server to client, JSON text frames).
@@ -3267,8 +3266,7 @@ The Azure host has no `/api/live` (DESIGN.md D47).
 - `progress` is sent when an item is in status `processing` and its `progress` is new or changed.
   `progress` is `null` when the item has none yet.
   The first message after a connect also reports the items that already run.
-  A client that connects later learns only of later changes,
-  so it reads `GET /api/captures?status=processing` first.
+  A client that connects later learns only of later changes, so it reads `GET /api/captures?status=processing` first.
 - `settled` is sent when an id is no longer in status `processing`.
   The client then reads the item with `GET /api/captures/{id}`.
 - `created` is sent once for a capture that appears after the host first read the store for this socket (any client: share target, extension, PWA form).

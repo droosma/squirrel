@@ -31,6 +31,11 @@ const cases = {
   'a sentence that ends in code': ['It is `a. B`. `c` follows.', 'It is `a. B`.\n`c` follows.'],
   'a sentence that ends in a bracket': ['It waits (see above.) Then it goes (D47). Then it stops.', 'It waits (see above.)\nThen it goes (D47).\nThen it stops.'],
   'bold that ends a sentence': ['**Failure.** The step stops. **(v8)** The host reads.', '**Failure.**\nThe step stops.\n**(v8)** The host reads.'],
+  'a sentence that ends inside a code span': ['- Cite `the model [1][2].` A long text is cut.', '- Cite `the model [1][2].`\n  A long text is cut.'],
+  'a wrapped sentence': ['The header must be this site\n(else 403).\n- It learns later, \n  so it reads. Then\n  it stops.', 'The header must be this site (else 403).\n- It learns later, so it reads.\n  Then it stops.'],
+  'a wrapped sentence in a quote': ['> One\n> two.', '> One two.'],
+  'a file with CRLF line ends': ['One. Two\r\nthree.\r\n```\r\nFour. Five.\r\n```\r\n', 'One.\r\nTwo three.\r\n```\r\nFour. Five.\r\n```\r\n'],
+  'a paragraph of a list item after a nested list': ['- a.\n  - b.\n\n    One. Two.', '- a.\n  - b.\n\n    One.\n    Two.'],
   'a name with a dot or a digit': ['It stops. v29 adds it. whisper.cpp reads it.', 'It stops.\nv29 adds it.\nwhisper.cpp reads it.'],
 };
 
@@ -46,18 +51,33 @@ const unchanged = {
   'a code block': '```text\nOne. Two.\n```\n- item\n\n  ~~~\n  One. Two.\n  ~~~\n> ```\n> One. Two.\n> ```',
   'a longer fence with a shorter one inside': '````\n```\nOne. Two.\n````',
   'an indented code block': 'Text\n\n    One. Two.\n    Three. Four.',
+  'an indented code block in a list item': '- Item.\n\n      One. Two.\n      Three\n      four.',
+  'code that ends in a sign before a lowercase word': '`Extract.` is here and `…` or `...` was cut.',
+  'lines that end in a hard break': 'One  \ntwo\\\nthree.',
   'a heading': '## One. Two.',
   'an abbreviation': 'Some, e.g. `Node.js`, i.e. One, or A vs. B, cf. Contract.',
   'a version number and a file name': 'Version 0.29.0 of docs/capture-contract.md and CLAUDE.md, etc. and more.',
   'code that holds two sentences': 'It says `One. Two.` here and ``a ` b. C.`` there.',
   'a link': 'See [the. Text](docs/a.md "One. Two.") and <https://example.com/a. B>.',
-  'a next line that would become a block': 'The steps are done. 2. Next. - Not a list. # Not a heading. > Not a quote.',
 };
 
 for (const [name, text] of Object.entries(unchanged)) {
   test(`${name} stays as it is`, () => {
     assert.equal(split(text), text);
     assert.deepEqual(longLines(text), []);
+  });
+}
+
+const unsafe = {
+  'a next line that would become a block': 'The steps are done. 2. Next. - Not a list. # Not a heading. > Not a quote.',
+  'a sentence that starts with a lowercase word': 'The job stops. npm runs it.',
+  'a sentence that starts with a placeholder': 'It stops. <word> is the kind.',
+};
+
+for (const [name, text] of Object.entries(unsafe)) {
+  test(`${name} is not split, and --check names its line`, () => {
+    assert.equal(split(text), text);
+    assert.deepEqual(longLines(text), [1]);
   });
 }
 
