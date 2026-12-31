@@ -638,13 +638,13 @@ The step `extract` (handler `Readability`) stores, next to `text`, the artifact 
 
 The blocks come from the HTML that Readability leaves, not from its text. Readability removes forms and buttons itself, so the labels of `codeLabels` and the boxes that ask something (`promotions`) are marked in a second parse of the page before Readability runs. That parse does not change `text`.
 
-**Questions.** A `button` can be the heading above a block of text, such as a question above its answer. It keeps its text as a heading when it has `aria-expanded` or is in `h2` to `h6` or in `summary`, that element has no other words, a block of text comes directly after it, and it is not a copy button. In `h2` to `h6` the heading keeps its level; else the level is 3.
+**Questions.** A `button` can be the heading above a block of text, such as a question above its answer. It keeps its text as a heading when it has `aria-expanded` or is in `h2` to `h6` or in `summary`, that element has no other words, a block of text comes directly after it, and it is not a copy control. In `h2` to `h6` the heading keeps its level; else the level is 3.
 
 The step result has `reading`: `{ "words", "blocks" (count), "rough", "removedSentences", "rules": { <name>: <count> } }`. `removedSentences` counts the sentences of the HTML of Readability that are not in the blocks. A sentence here ends as a sentence and has at least 5 words. The rules:
 
 | Rule name | What it does |
 |---|---|
-| `controls` | Removes `button`, `form`, `nav`, `aside`, `svg`, `script`, hidden elements (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`) and elements with the role of one of these. |
+| `controls` | Removes `button`, `form`, `nav`, `aside`, `svg`, `script`, hidden elements (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`), elements with the role of one of these except `button`, and copy controls with the role `button`. "Controls" below says what keeps its words. |
 | `codeLabels` | Removes the label of a code block. "Labels" below gives the only conditions. |
 | `promotions` | Removes one block to subscribe, share, sign in, follow, accept cookies or read more, and a list of related articles. "Promotions" below gives the only conditions. |
 | `headerAndRepeats` | Removes the title and the lines with author, date and reading time at the start, and a repeat. "Bylines" and "Repeats" below give the only conditions. |
@@ -653,11 +653,13 @@ The step result has `reading`: `{ "words", "blocks" (count), "rough", "removedSe
 
 **A rule removes only what it knows.** It does not remove a text because the text looks short or has many links.
 
+**Controls.** Of the buttons, only two go out: a real `button` that is not the heading of a text ("Questions"), and a copy control. Any other element with the role `button` (such as a link, a `span`, a `div`, a `summary` or a heading) keeps its words where they are, and a heading stays a heading. A `summary` keeps its words too. A copy control is a button with the word copy (or `kopieer`, `kopiëren`, `copied`, `gekopieerd`) in its short text, its `aria-label` or its `title`, or an element with `copy` in its class that is a button or has that word. A control with `aria-expanded`, or with a text that ends with a question mark, is never a copy control.
+
 **Labels.** A label is a text that is made completely of words of this list, without spaces, case and a dot at the end, and that has at most 24 characters: `code`, `copy`, `copied`, `copycode`, `prompt`, `output`, `input`, `result`, `terminal`, `console`, `shell`, `bash`, `sh`, `zsh`, `powershell`, `cmd`, `json`, `jsonc`, `yaml`, `yml`, `toml`, `xml`, `html`, `css`, `scss`, `sql`, `js`, `javascript`, `jsx`, `ts`, `typescript`, `tsx`, `python`, `py`, `ruby`, `go`, `golang`, `rust`, `java`, `kotlin`, `swift`, `c`, `cpp`, `csharp`, `cs`, `php`, `dockerfile`, `docker`, `diff`, `text`, `plaintext`, `txt`, `markdown`, `md`, `kopieer`, `kopieren`, `kopiëren`, `gekopieerd`, `uitvoer`, `invoer`. So `CODEJSON`, `PROMPT`, `CODEShell`, `Copy code` and `bash` are labels. `Install`, `API key name`, `npm start`, a file name and a sentence are not.
 
-A label goes only in one of two places: in the same small box as a copy button, or directly before a `pre`. The text is that of the whole block that holds it, not of one part of its markup. A text in `h1` to `h6`, `li`, `td`, `th`, `dt`, `dd`, `pre` or `code` is never a label.
+A label goes only in one of two places: in the same small box as a copy control, or directly before a `pre`. The text is that of the whole block that holds it, not of one part of its markup. A text in `h1` to `h6`, `li`, `td`, `th`, `dt`, `dd`, `pre` or `code` is never a label.
 
-**Bylines.** A paragraph among the first blocks is a byline only when it has the name of the author, a date or a reading time, and nothing is left after these are taken out: the name of the author, `by`, `door`, `written by`, `geschreven door`, `published`, `updated`, `gepubliceerd`, `bijgewerkt`, `on`, `op`, a date, a time, a reading time, and the signs `· • | — – - , :`. A list item is never a byline.
+**Bylines.** The search for the title and the bylines starts at the first block, stops at the first block that is neither, and takes at most 5 blocks. So a date later in the article stays. A paragraph is a byline only when it has the name of the author, a date or a reading time, and nothing is left after these are taken out: the name of the author, `by`, `door`, `written by`, `geschreven door`, `published`, `updated`, `gepubliceerd`, `bijgewerkt`, `on`, `op`, a date, a time, a reading time, and the signs `· • | — – - , :`. A list item is never a byline.
 
 **Repeats.** A block of at least 5 words goes out as a repeat only when one of these is true:
 
@@ -670,7 +672,7 @@ All other repeats stay, such as a sentence that comes back later, the same step 
 
 - The box directly around the block had a field in which a person types (an `input` of the type `text`, `email`, `tel` or `search` or without a type, or a `textarea`), or a form with such a field, and the block has a phrase of the list. A button, an element with the role `button`, a checkbox, a radio button and a `select` do not count. The block has at most 40 words. The box has at most 40 words and is not the page, `main` or `article`.
 - Its complete text is a short line of at most 8 words such as `Subscribe` or `Share this article`.
-- It is a paragraph that starts with a phrase for other articles (such as `Related articles`, `Read next`, `Read more`, `More from`, `Lees ook` or `Gerelateerd`), has a link to another page with no words after that link, and has at most 12 words.
+- It is a paragraph that starts with a phrase for other articles (such as `Related articles`, `Read next`, `Read more`, `More from`, `Lees ook` or `Gerelateerd`), has a link to another page with no words after that link, and has at most 12 words. It stays when its text ends as a sentence and has words outside the links, apart from the phrase at its start.
 - It is a list (`ul` or `ol`) in which each item is one link to another page and no other words, directly below a heading with such a phrase. The heading goes with the list.
 
 **Rough version.** When all blocks together have less than half of the words of `text`, the rules took too much. Then the blocks are the lines of `text` as paragraphs, and `rough` is `true`.

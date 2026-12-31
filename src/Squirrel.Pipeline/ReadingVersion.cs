@@ -51,6 +51,7 @@ public static partial class ReadingVersion
     private const string Asked = "data-squirrel-asks";
     private const int ShortWords = 4;
     private const int BoxElements = 8;
+    private const int HeaderBlocks = 5;
     private const int LabelLength = 24;
     private const int PromotionWords = 40;
     private const int LineWords = 8;
@@ -62,7 +63,7 @@ public static partial class ReadingVersion
 
     private const string ControlSelector =
         "button,form,nav,aside,svg,script,style,noscript,template,input,select,textarea,[hidden],[aria-hidden=true]," +
-        "[role=button],[role=form],[role=search],[role=navigation],[role=complementary],[role=img]";
+        "[role=form],[role=search],[role=navigation],[role=complementary],[role=img]";
 
     private static readonly HashSet<string> BlockElements = new(StringComparer.Ordinal)
     {
@@ -299,7 +300,10 @@ public static partial class ReadingVersion
             }
         }
 
-        foreach (var element in body.QuerySelectorAll(ControlSelector).Concat(body.QuerySelectorAll("[style]").Where(IsStyledAway)).Distinct().ToList())
+        var controls = body.QuerySelectorAll(ControlSelector)
+            .Concat(body.QuerySelectorAll("[style]").Where(IsStyledAway))
+            .Concat(body.QuerySelectorAll("[role=button]").Where(IsCopyControl));
+        foreach (var element in controls.Distinct().ToList())
         {
             if (element.ParentElement is not null)
             {
@@ -394,7 +398,14 @@ public static partial class ReadingVersion
         var text = Prose(element);
         return Words(text) <= LinkParagraphWords && ListPhraseStart().IsMatch(text)
             && element.QuerySelectorAll("a[href]").LastOrDefault(a => LeavesPage(a) && HasWords(a.TextContent)) is { } link
-            && !element.Descendants<IText>().SkipWhile(t => !link.Contains(t)).Any(t => !link.Contains(t) && HasWords(t.Data));
+            && !element.Descendants<IText>().SkipWhile(t => !link.Contains(t)).Any(t => !link.Contains(t) && HasWords(t.Data))
+            && !(IsSentence(text) && HasWordsBesideLinks(element));
+    }
+
+    private static bool HasWordsBesideLinks(IElement element)
+    {
+        var beside = string.Join(' ', element.Descendants<IText>().Where(t => t.ParentElement!.Closest("a[href]") is null).Select(t => t.Data));
+        return HasWords(ListPhraseStart().Replace(Spaces().Replace(beside, " ").Trim(), ""));
     }
 
     private static bool IsSentence(string text) => SentenceMarks.Contains(text.LastOrDefault());
@@ -423,34 +434,22 @@ public static partial class ReadingVersion
 
     private static List<ReadingBlock> WithoutHeader(List<ReadingBlock> blocks, string? title, string? author, Dictionary<string, int> rules)
     {
-        var result = new List<ReadingBlock>(blocks);
         var name = Normal(title);
         var by = Normal(author);
-        for (int index = 0, seen = 0; index < result.Count && seen < 5; seen++)
-        {
-            var block = result[index];
-            var line = Normal(block.Text);
-            var isTitle = block.Kind is "heading" or "paragraph" && line.Length > 0 && name.Length > 0
-                && (line == name || name.StartsWith(line + " | ", StringComparison.Ordinal) || name.StartsWith(line + " - ", StringComparison.Ordinal)
-                    || name.StartsWith(line + " — ", StringComparison.Ordinal) || name.StartsWith(line + " – ", StringComparison.Ordinal));
-            var isByline = block.Kind == "paragraph" && IsByline(line, by);
-            if (isTitle || isByline)
-            {
-                result.RemoveAt(index);
-                rules[HeaderAndRepeats]++;
-            }
-            else if (block.Kind == "paragraph" && Words(block.Text) > 20)
-            {
-                break;
-            }
-            else
-            {
-                index++;
-            }
-        }
-
-        return result;
+        var header = blocks.Take(HeaderBlocks).TakeWhile(block => IsTitle(block, name) || IsByline(block, by)).Count();
+        rules[HeaderAndRepeats] += header;
+        return blocks.Skip(header).ToList();
     }
+
+    private static bool IsTitle(ReadingBlock block, string name)
+    {
+        var line = Normal(block.Text);
+        return block.Kind is "heading" or "paragraph" && line.Length > 0 && name.Length > 0
+            && (line == name || name.StartsWith(line + " | ", StringComparison.Ordinal) || name.StartsWith(line + " - ", StringComparison.Ordinal)
+                || name.StartsWith(line + " — ", StringComparison.Ordinal) || name.StartsWith(line + " – ", StringComparison.Ordinal));
+    }
+
+    private static bool IsByline(ReadingBlock block, string author) => block.Kind == "paragraph" && IsByline(Normal(block.Text), author);
 
     // Nothing else may be left: a sentence that starts with "By" or has a date is not a byline.
     private static bool IsByline(string line, string author)
@@ -768,6 +767,11 @@ public static partial class ReadingVersion
 
     private static bool IsCopyControl(IElement element)
     {
+        if (element.HasAttribute("aria-expanded") || element.TextContent.TrimEnd() is [.., '?' or '？'])
+        {
+            return false;
+        }
+
         var classes = element.ClassName?.Replace("copyright", "", StringComparison.OrdinalIgnoreCase) ?? "";
         var named = $"{element.GetAttribute("aria-label")} {element.GetAttribute("title")} {(element.TextContent.Length <= 40 ? element.TextContent : "")}";
         var isButton = element.LocalName == "button" || element.GetAttribute("role") == "button";

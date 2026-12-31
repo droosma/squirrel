@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -150,6 +149,9 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
     /// <summary>Makes the reading version. Tests replace it.</summary>
     public Func<FetchedPage, Article, string?, string?, string, ReadingResult> Read { get; init; } = ReadingVersion.Make;
 
+    /// <summary>The clock of <c>Extract:Timeout</c>. Tests replace it.</summary>
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
     public bool CanHandle(CaptureItem item) => true;
 
     private static readonly HashSet<string> NoDepth = new(StringComparer.OrdinalIgnoreCase)
@@ -201,7 +203,7 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
         }
 
         // SmartReader and AngleSharp take no cancellation token: parse on a thread we can abandon on timeout.
-        var clock = Stopwatch.StartNew();
+        var start = Time.GetTimestamp();
         var parse = new TaskCompletionSource<(PageMetadata, Article)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reading = new TaskCompletionSource<ReadingResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var web = context.Item.SourceType == SourceTypes.Web;
@@ -232,7 +234,7 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
         thread.Start();
         try
         {
-            await parse.Task.WaitAsync(options.Timeout, cancellationToken);
+            await parse.Task.WaitAsync(options.Timeout, Time, cancellationToken);
         }
         catch (TimeoutException)
         {
@@ -270,7 +272,7 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
         context.Text = text;
         if (web)
         {
-            result["reading"] = await ReadingAsync(context, reading.Task, options.Timeout - clock.Elapsed, cancellationToken);
+            result["reading"] = await ReadingAsync(context, reading.Task, options.Timeout - Time.GetElapsedTime(start), cancellationToken);
         }
 
         result["contentRef"] = Artifacts.Text;
@@ -282,7 +284,7 @@ public sealed class ReadabilityExtract(ExtractOptions options) : IHandler
     {
         try
         {
-            var made = await reading.WaitAsync(TimeSpan.FromTicks(Math.Max(0, left.Ticks)), cancellationToken);
+            var made = await reading.WaitAsync(TimeSpan.FromTicks(Math.Max(0, left.Ticks)), Time, cancellationToken);
             context.Set(Artifacts.Reading, JsonSerializer.Serialize(made.Version, SquirrelJson.Options));
             return made.Summary();
         }
