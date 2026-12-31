@@ -1,13 +1,19 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using Microsoft.AspNetCore.HostFiltering;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Squirrel.Core;
 
 namespace Squirrel.Api.Web;
 
-/// <summary>The IP addresses of this server, read on each call.</summary>
+/// <summary>
+/// The IP addresses of this server, read on each call. It throws <see cref="NetworkInformationException"/> when they cannot be read.
+/// </summary>
 public delegate IReadOnlyCollection<IPAddress> OwnAddresses();
+
+/// <summary>The addresses of the network interfaces, as the system gives them.</summary>
+public delegate IEnumerable<IPAddress> InterfaceAddresses();
 
 /// <summary>
 /// Who sees setup (capture contract v16, DESIGN.md D125). The gate runs before the forwarded headers are applied,
@@ -85,6 +91,7 @@ public static class SetupGate
         var unlock = app.Services.GetRequiredService<SetupUnlock>();
         var tickets = app.Services.GetRequiredService<SetupTickets>();
         var imports = app.Services.GetRequiredService<ImportEndpoints>();
+        var own = app.Services.GetRequiredService<OwnAddresses>();
         var proxies = HostSetup.KnownProxies(app.Configuration);
         var allowedHosts = app.Configuration["AllowedHosts"]?.Split(';', StringSplitOptions.RemoveEmptyEntries);
         var hostOptions = new FixedOptions(new HostFilteringOptions { AllowedHosts = allowedHosts is { Length: > 0 } ? allowedHosts : ["*"] });
@@ -111,7 +118,7 @@ public static class SetupGate
                     return;
                 }
 
-                var direct = IsDirect(context.Request, context.Connection.RemoteIpAddress, OwnAddresses, proxies);
+                var direct = IsDirect(context.Request, context.Connection.RemoteIpAddress, () => own(), proxies);
                 // A good import ends setup and replaces its session, so the state has the cookie of the import.
                 if (direct && IsImportState(context.Request) && imports.HasSession(context.Request))
                 {
@@ -184,6 +191,19 @@ public static class SetupGate
         services.AddSingleton<TransferDisk>();
         services.AddSingleton<ImportEndpoints>();
         services.PostConfigure<HostFilteringOptions>(options => options.AllowedHosts = ["*"]);
+        services.AddSquirrelOwnAddresses();
+    }
+
+    /// <summary>The one reader of the own addresses, for the gate and the settings.</summary>
+    public static void AddSquirrelOwnAddresses(this IServiceCollection services)
+    {
+        services.TryAddSingleton<InterfaceAddresses>(ReadInterfaces);
+        services.TryAddSingleton<OwnAddresses>(provider =>
+        {
+            var read = provider.GetRequiredService<InterfaceAddresses>();
+            var logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SetupGate));
+            return () => ReadOwn(read, logger);
+        });
     }
 
     private static bool IsImportState(HttpRequest request) =>
@@ -202,9 +222,31 @@ public static class SetupGate
         return Task.CompletedTask;
     }
 
-    /// <summary>Read on each request: the address of the server can change (DHCP).</summary>
-    internal static IPAddress[] OwnAddresses() =>
-        [.. NetworkInterface.GetAllNetworkInterfaces().SelectMany(i => i.GetIPProperties().UnicastAddresses).Select(a => Unmapped(a.Address))];
+    private static IEnumerable<IPAddress> ReadInterfaces() =>
+        NetworkInterface.GetAllNetworkInterfaces().SelectMany(i => i.GetIPProperties().UnicastAddresses).Select(a => a.Address);
+
+    /// <summary>
+    /// Read on each request: the address of the server can change (DHCP). A list that changes during the read, for example when a
+    /// container stops, gives an error; .NET on Linux then also throws <see cref="ArgumentException"/>.
+    /// </summary>
+    private static IPAddress[] ReadOwn(InterfaceAddresses read, ILogger logger)
+    {
+        Exception? first = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                return [.. read().Select(Unmapped)];
+            }
+            catch (Exception error) when (error is NetworkInformationException or ArgumentException)
+            {
+                first ??= error;
+            }
+        }
+
+        logger.LogWarning(first, "Cannot read the addresses of this server.");
+        throw new NetworkInformationException();
+    }
 
     private static bool IsForwardingHeader(string name) =>
         name.Equals("Forwarded", StringComparison.OrdinalIgnoreCase)
