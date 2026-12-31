@@ -99,6 +99,15 @@ public interface IStepStore
     /// <summary>Adds a result to the item's history. False when no item has this id, and then nothing is stored.</summary>
     Task<bool> AddAsync(string itemId, CaptureStep step, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Like <see cref="AddAsync"/>, but only when the item has exactly <paramref name="count"/> results of the step of <paramref name="step"/>, in one atomic step.
+    /// So of two writers that read the same history, one stores and one gets false.
+    /// </summary>
+    Task<bool> AddIfCountAsync(string itemId, CaptureStep step, int count, CancellationToken cancellationToken);
+
+    /// <summary>The ids of the items that have a result of the step.</summary>
+    Task<IReadOnlyList<string>> ListItemIdsAsync(string step, CancellationToken cancellationToken);
+
     /// <summary>The item's results, oldest first. Empty when there are none or the item is gone.</summary>
     Task<IReadOnlyList<CaptureStep>> ListAsync(string itemId, CancellationToken cancellationToken);
 
@@ -227,7 +236,7 @@ public interface IJobQueries
 {
     Task<bool> HasWaitingAsync(string kind, string itemId, CancellationToken cancellationToken);
 
-    Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, string exceptKind, CancellationToken cancellationToken);
+    Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, IReadOnlyCollection<string> exceptKinds, CancellationToken cancellationToken);
 }
 
 /// <summary>A claimed job. Attempts counts the claims, this one included. LeaseToken identifies this claim.</summary>

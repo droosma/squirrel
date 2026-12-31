@@ -9,7 +9,7 @@ import { displayUrl, isProblem, problemLine, showsRetry, suggestionPatch, toneFo
 import { forgetTagsToCheck, suggestionsFor } from './lib/suggestions.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { mountAir } from './lib/scene.js';
-import { factsOf, siteOf, thingsOf } from './lib/things.js';
+import { factsOf, isMaking, siteOf, thingsOf } from './lib/things.js';
 import { focusRow, linksList, thingsSection } from './lib/things-view.js';
 
 const ITEM_DELAY_MS = 2000;
@@ -86,6 +86,8 @@ async function show(item) {
   if (summary && learningsOf(item)?.length) foldSummary(summary);
   heading.focus();
   showTopics(item.id);
+  drawnThings = thingsOf(item);
+  watchPending(item.id);
 
   const several = (learningsOf(item) ?? []).filter((l) => l.links > 1);
   const cards = sharedOf(item, await Promise.all(several.map((l) => getLearning(l.id))));
@@ -282,6 +284,8 @@ function sawSection(item) {
 }
 
 const openKinds = new Set();
+let drawnThings = [];
+let triesLeft = 0;
 
 function thingActions(item) {
   return { open: openKinds, onAnswer: (thing, answer, li) => sendAnswer(item, thing, answer, li) };
@@ -289,8 +293,10 @@ function thingActions(item) {
 
 function drawThings(item, focusIndex = null) {
   const shown = $('link').querySelector('.in-post');
-  const fresh = thingsSection(thingsOf(item), thingActions(item));
+  const things = thingsOf(item);
+  const fresh = thingsSection(things, thingActions(item));
   if (!shown || !fresh) return;
+  drawnThings = things;
   const focused = shown.contains(document.activeElement) ? document.activeElement.closest('li')?.dataset.index : null;
   shown.replaceWith(fresh);
   const index = focusIndex ?? focused;
@@ -325,15 +331,21 @@ async function sendAnswer(item, thing, answer, li) {
   drawThings(fresh, index);
   if (res.status === 409) return;
   $('link-status').textContent = answer === 'yes' ? `Saved. Squirrel makes a link of ${thing.name}.` : `Saved. Squirrel keeps that address of ${thing.name} away.`;
-  if (answer === 'yes') await waitForItem(item.id, thing);
+  if (answer === 'yes') await watchPending(item.id);
 }
 
-async function waitForItem(itemId, thing) {
-  for (let tries = 0; tries < ITEM_TRIES; tries++) {
+/** Reads the item again while a link of a thing is being made, and draws the things anew when they changed. */
+async function watchPending(itemId) {
+  const running = triesLeft > 0;
+  triesLeft = ITEM_TRIES;
+  if (running) return;
+  while (triesLeft > 0 && isMaking(drawnThings)) {
     const item = await getItem(itemId);
-    if (item && thingsOf(item).some((t) => t.itemId && t.kind === thing.kind && t.name === thing.name && t.maker === thing.maker)) return drawThings(item);
-    await new Promise((resolve) => setTimeout(resolve, ITEM_DELAY_MS));
+    if (item && JSON.stringify(thingsOf(item)) !== JSON.stringify(drawnThings)) drawThings(item);
+    triesLeft--;
+    if (isMaking(drawnThings)) await new Promise((resolve) => setTimeout(resolve, ITEM_DELAY_MS));
   }
+  triesLeft = 0;
 }
 
 async function getItem(itemId) {

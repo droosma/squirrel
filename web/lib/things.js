@@ -33,11 +33,21 @@ export function thingsOf(item) {
         url,
         title: textOr(t.title, null),
         guess,
+        pending: t.pending === true && textOr(t.itemId, null) === null,
+        waits: textOr(t.waits, null),
         opens: url && openWords(t.status, t.name, siteOf(url)),
         answer: guess ? { kind: t.kind, name: t.name, maker, url } : null,
       };
     });
 }
+
+export function pendingWords(thing) {
+  if (!thing.pending) return null;
+  return thing.waits === 'daily-limit' ? "Tomorrow: today's limit is reached" : 'Making a link of it…';
+}
+
+/** True while a job can still make an item now, so the page asks again. */
+export const isMaking = (things) => things.some((t) => t.pending && !t.waits);
 
 function openWords(status, name, site) {
   if (status === 'guess') return `Open the guess for ${name} at ${site}`;

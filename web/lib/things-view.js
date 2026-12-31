@@ -1,6 +1,6 @@
 import { anchor, el } from './page.js';
 import { linkHref } from './learnings.js';
-import { groupsOf, SHOWN } from './things.js';
+import { groupsOf, pendingWords, SHOWN } from './things.js';
 import { linksBesideThings } from './found.js';
 
 /** CaptureItem.links (D59): a confirmed link is shown as found, a guess is labeled as a guess. Text only; only https links become anchors. */
@@ -74,7 +74,8 @@ function row(thing, index, onAnswer) {
   const li = el('li', '', head,
     thing.maker ? el('p', 'quiet-text', thing.maker) : null,
     thing.said ? el('blockquote', '', thing.said) : null,
-    thing.rating ? el('p', 'quiet-text', `Their rating: ${thing.rating}`) : null);
+    thing.rating ? el('p', 'quiet-text', `Their rating: ${thing.rating}`) : null,
+    thing.pending ? el('p', 'quiet-text thing-pending', pendingWords(thing)) : null);
   li.dataset.index = index;
   if (thing.guess) {
     const keys = [['yes', 'Yes, this is it', 'key'], ['no', 'No', 'key quiet']].map(([answer, words, className]) => {

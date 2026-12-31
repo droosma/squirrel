@@ -32,7 +32,6 @@ public sealed class FoundItems(
     public const string Client = CaptureClients.Found;
 
     private const string Limit = "limit";
-    private const string DailyLimit = "daily-limit";
     private const string Deleted = "deleted";
     private readonly AutomaticTags automaticTags = new(items, steps, knowledge, kinds);
 
@@ -61,7 +60,10 @@ public sealed class FoundItems(
         var source = context.Item;
         var results = new JsonArray();
         var finds = options.Enabled && source.SourceType is SourceTypes.Instagram or SourceTypes.YouTube;
-        var wanted = finds ? await WantedAsync(context, cancellationToken) : [];
+        // Read once: the result names the last answer that this run saw.
+        var answers = (await steps.LatestStepsAsync([source.Id], PipelineSteps.Answers, cancellationToken)).GetValueOrDefault(source.Id);
+        var seen = ThingAnswer.Of(answers).Select(a => (long?)a.Seq).Max();
+        var wanted = finds ? await WantedAsync(context, answers, cancellationToken) : [];
         var earlier = await EarlierAsync(source.Id, cancellationToken);
         var made = earlier.Made;
         var tagsApplied = earlier.TagsApplied;
@@ -98,7 +100,7 @@ public sealed class FoundItems(
                 {
                     skipped = earlier.Known.Contains(address.Key) || (thingId is not null && earlier.Known.Contains(thingId)) ? Deleted
                         : made.Count >= options.MaxPerItem ? Limit
-                        : MadeToday() >= options.MaxPerDay ? DailyLimit
+                        : MadeToday() >= options.MaxPerDay ? FoundSkips.DailyLimit
                         : null;
                     if (skipped is null)
                     {
@@ -154,11 +156,11 @@ public sealed class FoundItems(
         }
         catch (Exception ex)
         {
-            await KeepProgressAsync(source.Id, Result(results, tagsApplied), results.Count, ex);
+            await KeepProgressAsync(source.Id, Result(results, tagsApplied, seen), results.Count, ex);
             throw;
         }
 
-        return StepOutcome.Done(Result(results, tagsApplied));
+        return StepOutcome.Done(Result(results, tagsApplied, seen));
     }
 
     /// <summary>A merge of users can move the item before its update, which then changes nothing: the tags are applied for the new owner.</summary>
@@ -192,9 +194,14 @@ public sealed class FoundItems(
         return (knowledgeOwner, owner, new OwnerScope(owner, IncludeUnowned: knowledgeOwner == fallback));
     }
 
-    private static JsonObject Result(JsonArray found, bool tagsApplied)
+    private static JsonObject Result(JsonArray found, bool tagsApplied, long? answersSeen)
     {
         var result = new JsonObject { ["found"] = found };
+        if (answersSeen is { } seen)
+        {
+            result[FoundSkips.AnswersSeen] = seen;
+        }
+
         if (tagsApplied)
         {
             result["tagsApplied"] = true;
@@ -318,13 +325,12 @@ public sealed class FoundItems(
     private static string? TitleOf(StoredThing thing) => CaptureValidator.Truncate(thing.Title ?? thing.Name, CaptureValidator.MaxTitleLength);
 
     /// <summary>The things of the post that get an item ("Items of things"), in the order of the post.</summary>
-    private async Task<(List<Wanted> Wanted, bool ReplacesArticles)> ThingsAsync(string itemId, CancellationToken cancellationToken)
+    private async Task<(List<Wanted> Wanted, bool ReplacesArticles)> ThingsAsync(string itemId, CaptureStep? answers, CancellationToken cancellationToken)
     {
         var things = await steps.LatestStepsAsync([itemId], PipelineSteps.Things, cancellationToken);
         var repos = await steps.LatestStepsAsync([itemId], PipelineSteps.Repos, cancellationToken);
         var wanted = new List<Wanted>();
-        var answers = await steps.LatestStepsAsync([itemId], PipelineSteps.Answers, cancellationToken);
-        foreach (var thing in StoredThing.Of(things.GetValueOrDefault(itemId), repos.GetValueOrDefault(itemId), answers.GetValueOrDefault(itemId)))
+        foreach (var thing in StoredThing.Of(things.GetValueOrDefault(itemId), repos.GetValueOrDefault(itemId), answers))
         {
             var kind = kinds.FirstOrDefault(k => k.Name == thing.Kind);
             var address = kind is null ? null
@@ -341,11 +347,11 @@ public sealed class FoundItems(
     }
 
     /// <summary>What gets an item, each address once: the things, then confirmed links and the URLs of the text, then the confirmed articles of an earlier release.</summary>
-    private async Task<List<Wanted>> WantedAsync(PipelineContext context, CancellationToken cancellationToken)
+    private async Task<List<Wanted>> WantedAsync(PipelineContext context, CaptureStep? answers, CancellationToken cancellationToken)
     {
         var item = context.Item;
         var found = new List<string>();
-        var (things, replacesArticles) = await ThingsAsync(item.Id, cancellationToken);
+        var (things, replacesArticles) = await ThingsAsync(item.Id, answers, cancellationToken);
 
         if (item.SourceType == SourceTypes.Instagram)
         {

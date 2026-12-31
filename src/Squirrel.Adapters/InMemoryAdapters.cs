@@ -238,6 +238,27 @@ public sealed class InMemoryCaptureStore : ICaptureStore, IContentStore, IStepSt
         }
     }
 
+    public Task<bool> AddIfCountAsync(string itemId, CaptureStep step, int count, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            if ((steps.GetValueOrDefault(itemId)?.Count(s => s.Step == step.Step) ?? 0) != count)
+            {
+                return Task.FromResult(false);
+            }
+
+            return AddAsync(itemId, step, cancellationToken);
+        }
+    }
+
+    public Task<IReadOnlyList<string>> ListItemIdsAsync(string step, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return Task.FromResult<IReadOnlyList<string>>(steps.Where(h => h.Value.Any(s => s.Step == step)).Select(h => h.Key).ToList());
+        }
+    }
+
     Task<IReadOnlyList<CaptureStep>> IStepStore.ListAsync(string itemId, CancellationToken cancellationToken)
     {
         lock (gate)
@@ -1048,11 +1069,11 @@ public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueu
         }
     }
 
-    public Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, string exceptKind, CancellationToken cancellationToken)
+    public Task<bool> IsEmptyExceptAsync(IReadOnlyList<string?> lanes, IReadOnlyCollection<string> exceptKinds, CancellationToken cancellationToken)
     {
         lock (gate)
         {
-            return Task.FromResult(!jobs.Any(j => lanes.Contains(j.Message.Lane) && j.Message.Kind != exceptKind));
+            return Task.FromResult(!jobs.Any(j => lanes.Contains(j.Message.Lane) && !exceptKinds.Contains(j.Message.Kind)));
         }
     }
 

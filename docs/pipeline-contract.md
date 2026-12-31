@@ -79,7 +79,7 @@ The lease is lost when a later claim or an abandon, release or poison has the jo
 The PostgreSQL and in-memory queues answer them; the Storage Queue cannot (D47).
 `HasWaiting(kind, itemId)` is true when a job of this kind and item id is visible or delayed and not poisoned.
 A leased job does not count; a job whose lease time has ended is visible again and counts.
-`IsEmptyExcept(lanes, kind)` is `IsEmpty(lanes)` without the jobs of that kind.
+`IsEmptyExcept(lanes, kinds)` is `IsEmpty(lanes)` without the jobs of those kinds.
 
 ### Adapters
 
@@ -143,12 +143,13 @@ A transient failure leaves `progress` as it is; the retry sets it again.
 - Complete, abandon, release and poison respect a lost lease: when one returns false, the worker logs it and changes nothing else.
   On poison the worker sets the item to `failed` before it calls the queue, so a poison that finds the lease lost still leaves the item `failed`.
   The reason: a poison that throws leaves the job in the queue, and the next claim poisons it again (CQ-6).
-- The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`; `vault-sync` jobs do not count: `IsEmptyExcept(lanes, vault-sync)`).
+- The sweep (D19) runs only when the queue is empty for the lanes in `Worker:Lanes` (`IsEmpty(lanes)`; `vault-sync` and `thing-answer` jobs do not count, because they can wait for hours: `IsEmptyExcept(lanes, kinds)`).
   A job in a lane the worker does not serve does not stop the sweep, and the sweep skips items of such a lane (no other worker is known to claim them).
   Then it queues a `sweep` job for every item that stays in `captured` longer than `Worker:StuckAfter` after `receivedAt`.
   So it never queues a second job for an item that has one.
   Items stuck during a backlog wait until the backlog is done.
   The same sweep queues the research runs and chat messages that have no job ("Research", "Run state") and the looks of `looking` questions ("New sources").
+  It also queues the answers on a guess that still wait ("Answers on a guess").
 
 `formal/Jobs.tla` is a model of the queue, the lease, the retries, the follow-up job and the sweep.
 It checks these rules:
@@ -1815,12 +1816,16 @@ The entries of the `found` result are `{ "url", "itemId", "kind", "name", "maker
 ### Answers on a guess
 
 The user can say yes or no to a guess (capture contract "Answer a guess").
-The web host adds a result of the step `answers` to the history of the post: `{ "answers": [{ "kind", "name", "maker", "url", "title", "answer" }] }`.
+The web host adds a result of the step `answers` to the history of the post: `{ "answers": [{ "kind", "name", "maker", "url", "title", "answer", "seq", "at" }] }`.
 Each result holds all answers of the post, so the latest one is the whole list.
 A later answer for the same thing and address takes the place of the earlier one.
+`seq` goes up by one with each answer of the post, and `at` is the time of the answer.
+An answer of an earlier release has neither: it counts as `seq` 0 with the time of its result.
+The store takes the result only when the post still has as many `answers` results as the web host read, in one atomic step.
+Else the web host reads again and adds its answer to the new list, so two answers at the same moment both stay, also from two processes.
 `answers` is not a step of a run: no run writes or removes it.
 
-Each reader of the things of a post applies the answers to the stored things, by the rule of "Merge" for "the same thing": the API, and the step `found`.
+Each reader of the things of a post applies the answers to the stored things, by the rule of "Merge" for "the same thing": the API, the step `found` and the sweep.
 An answer on an `article` is also for the article with the address of the answer, whatever its name is ("Same thing").
 A `yes` makes a thing that is not `confirmed` the `confirmed` one with the address and title of the answer; a thing that had another address loses its `details` and `text`.
 A `no` makes a thing with that address `none`, with its search address, without `title`, `details` and `text`.
@@ -1831,7 +1836,26 @@ The answer stays stored, and it applies again when a run gives that name or addr
 After a `yes` the web host queues a job of kind `thing-answer`.
 The worker runs the step `found` for the post and stores its result.
 It runs no other step, so it makes no call to Claude and the status of the post stays.
-A worker that does not know the kind (a roll-back) poisons the job: the answer stays stored.
+The result of `found` names in `answersSeen` the highest `seq` that the run read.
+
+**A yes that waits.**
+A thing with a `yes` waits until one of these is true for the latest `found` result of the post:
+
+- An entry of the thing has an `itemId`: the item was made.
+  It is shown, or the user deleted it.
+- The result is `done`, its `answersSeen` is at least the `seq` of the `yes`, and no entry of the thing has `skipped` `daily-limit`: no run makes this item, for example because of `skipped` `limit` or `deleted`, or `Found:Enabled` `false`.
+
+A `no` on the same address ends the `yes`.
+
+**Who tries again.**
+The outcome of `found` decides.
+When the step fails, the job fails, and the queue tries it again as any other job ("Worker rules").
+When a thing that waits has `skipped` `daily-limit`, the job is released until the next UTC day, and the release does not count as an attempt.
+The sweep queues the job of a post with a `yes` that still waits one hour after its `at`, and that has no waiting job of kind `thing-answer`.
+It does so at most once a day for each post; the worker keeps that time in memory, so after a restart it can queue once more.
+So a poisoned job, a job that the web host did not queue and a job that an older worker did not know (a roll-back) are all repaired.
+
+`formal/Answers.tla` is a model of the two writers, the job, the limit of the day and the sweep.
 
 ### A new kind
 

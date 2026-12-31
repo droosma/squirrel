@@ -453,8 +453,17 @@ internal sealed class LeaseKeeper
 
 /// <summary>The sweep (D19): queues items that stay in captured too long, for example after a failed enqueue, and research runs and chat messages that have no job.</summary>
 public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProcessingQueue queue, TimeProvider time, WorkerOptions options, ILogger<Sweeper> logger,
-    IJobQueries? jobs = null)
+    IJobQueries? jobs = null, IStepStore? steps = null, IEnumerable<IKindJob>? kindJobs = null)
 {
+    private static readonly TimeSpan AnswerGrace = TimeSpan.FromHours(1);
+
+    private static readonly TimeSpan AnswerAgain = TimeSpan.FromDays(1);
+
+    private readonly bool answers = kindJobs?.Any(k => k.Kind == JobKinds.ThingAnswer) == true;
+
+    // When the sweep last queued the answer job of a post. In memory: after a restart the sweep queues once more, which is safe.
+    private readonly Dictionary<string, DateTimeOffset> answerQueued = [];
+
     private readonly IReadOnlyList<string?> lanes = QueueLanes.Parse(options.Lanes);
 
     /// <summary>
@@ -467,7 +476,7 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
     public async Task<int> SweepAsync(CancellationToken cancellationToken)
     {
         if (!await queue.IsEmptyAsync(lanes, cancellationToken)
-            && (jobs is null || !await jobs.IsEmptyExceptAsync(lanes, JobKinds.VaultSync, cancellationToken)))
+            && (jobs is null || !await jobs.IsEmptyExceptAsync(lanes, JobKinds.MayWaitLong, cancellationToken)))
         {
             logger.LogDebug("Sweep skipped: the queue has jobs.");
             return 0;
@@ -495,7 +504,55 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
             logger.LogInformation("Sweep: {Count} items in captured queued again.", count);
         }
 
-        return count + await SweepResearchAsync(cancellationToken) + await SweepChatAsync(cutoff, cancellationToken);
+        return count + await SweepResearchAsync(cancellationToken) + await SweepChatAsync(cutoff, cancellationToken) + await SweepAnswersAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// A yes on a guess whose item is not there one hour later (a poisoned or lost job): its job is queued again, at most once a day for each post.
+    /// </summary>
+    private async Task<int> SweepAnswersAsync(CancellationToken cancellationToken)
+    {
+        if (!answers || steps is null || jobs is null || !lanes.Contains(QueueLanes.Knowledge))
+        {
+            return 0;
+        }
+
+        var ids = await steps.ListItemIdsAsync(PipelineSteps.Answers, cancellationToken);
+        if (ids.Count == 0)
+        {
+            return 0;
+        }
+
+        var things = await steps.LatestStepsAsync(ids, PipelineSteps.Things, cancellationToken);
+        var repos = await steps.LatestStepsAsync(ids, PipelineSteps.Repos, cancellationToken);
+        var given = await steps.LatestStepsAsync(ids, PipelineSteps.Answers, cancellationToken);
+        var found = await steps.LatestStepsAsync(ids, PipelineSteps.Found, cancellationToken);
+        var now = time.GetUtcNow();
+        var count = 0;
+        foreach (var id in ids)
+        {
+            var step = given.GetValueOrDefault(id);
+            var stored = ThingAnswer.Of(step);
+            var due = StoredThing.Of(things.GetValueOrDefault(id), repos.GetValueOrDefault(id), step)
+                .Select(t => t.Waiting(stored, found.GetValueOrDefault(id), now))
+                .Any(w => w is { Answer.At: { } at } && now - CaptureValidator.ParseTimestamp(at) >= AnswerGrace);
+            if (!due || (answerQueued.TryGetValue(id, out var last) && now - last < AnswerAgain)
+                || await jobs.HasWaitingAsync(JobKinds.ThingAnswer, id, cancellationToken))
+            {
+                continue;
+            }
+
+            await queue.EnqueueAsync(new ProcessingMessage(id, ProcessingReason.Sweep, Kind: JobKinds.ThingAnswer, Lane: QueueLanes.Knowledge), cancellationToken);
+            answerQueued[id] = now;
+            count++;
+        }
+
+        if (count > 0)
+        {
+            logger.LogInformation("Sweep: {Count} answers on a guess queued again.", count);
+        }
+
+        return count;
     }
 
     private async Task<int> SweepResearchAsync(CancellationToken cancellationToken)

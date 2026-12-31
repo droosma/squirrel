@@ -245,6 +245,11 @@ public class JobProcessorTests
         public Task<bool> AddAsync(string itemId, CaptureStep step, CancellationToken cancellationToken) =>
             Fail && step.Handler == "Worker" ? throw new IOException("store down") : inner.AddAsync(itemId, step, cancellationToken);
 
+        public Task<bool> AddIfCountAsync(string itemId, CaptureStep step, int count, CancellationToken cancellationToken) =>
+            inner.AddIfCountAsync(itemId, step, count, cancellationToken);
+
+        public Task<IReadOnlyList<string>> ListItemIdsAsync(string step, CancellationToken cancellationToken) => inner.ListItemIdsAsync(step, cancellationToken);
+
         public Task<IReadOnlyList<CaptureStep>> ListAsync(string itemId, CancellationToken cancellationToken) => inner.ListAsync(itemId, cancellationToken);
 
         public Task<IReadOnlyDictionary<string, CaptureStep>> LatestStepsAsync(IReadOnlyCollection<string> itemIds, string step, CancellationToken cancellationToken) =>

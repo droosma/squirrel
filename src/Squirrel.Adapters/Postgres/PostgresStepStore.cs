@@ -28,6 +28,30 @@ public sealed class PostgresStepStore(IDbContextFactory<SquirrelDbContext> conte
         }
     }
 
+    public async Task<bool> AddIfCountAsync(string itemId, CaptureStep step, int count, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var result = step.Result is { } json ? json.GetRawText() : null;
+        // The row lock makes writers take turns: the second one counts after the first one committed. A delete of the item waits too.
+        await db.Database.ExecuteSqlAsync($"SELECT 1 FROM captures WHERE id = {itemId} FOR NO KEY UPDATE", cancellationToken);
+        var added = await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO capture_steps (item_id, run_id, step, handler, version, config_hash, status, started_at, finished_at, result, error)
+            SELECT {itemId}, {step.RunId}, {step.Step}, {step.Handler}, {step.Version}, {step.ConfigHash}, {step.Status},
+                   {Timestamp(step.StartedAt)}, {Timestamp(step.FinishedAt)}, {result}::json, {step.Error}
+            WHERE EXISTS (SELECT 1 FROM captures WHERE id = {itemId})
+              AND (SELECT count(*) FROM capture_steps WHERE item_id = {itemId} AND step = {step.Step}) = {count}
+            """, cancellationToken) == 1;
+        await transaction.CommitAsync(cancellationToken);
+        return added;
+    }
+
+    public async Task<IReadOnlyList<string>> ListItemIdsAsync(string step, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await db.CaptureSteps.AsNoTracking().Where(s => s.Step == step).Select(s => s.ItemId).Distinct().ToListAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<CaptureStep>> ListAsync(string itemId, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);

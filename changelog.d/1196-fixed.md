@@ -1,0 +1,1 @@
+- A "Yes, this is it" on a guess now always leads to the item: when the first try fails, Squirrel tries again, and the page says "Making a link of it…" or, when the limit of the day is used up, "Tomorrow: today's limit is reached" (#1196).
