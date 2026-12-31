@@ -58,8 +58,10 @@ public static partial class ReadingVersion
     private const int LinkParagraphWords = 12;
     private const string SentenceMarks = ".!?…。！？";
     private const string NeverALabel = "h1,h2,h3,h4,h5,h6,li,td,th,dt,dd,pre,code";
-    private const string NeverACopyControl = "h1,h2,h3,h4,h5,h6,summary,li,td,th,dt,dd";
-    private const string ReadingTime = @"(\b(reading time|leestijd)\b\W*)?\b\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\b\.?(\s+(read|lezen|leestijd)\b)?";
+    private const string NeverACopyControl = "h1,h2,h3,h4,h5,h6,summary,li,td,th,dt,dd,pre,code,kbd,samp";
+    private const string Duration = @"\b\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\b\.?";
+    private const string ReadingWord = @"(read|lezen|leestijd)\b";
+    private const string ReadingTime = @"(\b(reading time|leestijd)\b\W*" + Duration + @"(\s+" + ReadingWord + ")?|" + Duration + @"\s+" + ReadingWord + ")";
     private const string Month = "(january|february|march|april|may|june|july|august|september|october|november|december|januari|februari|maart|mei|juni|juli|augustus|oktober|jan|feb|mar|mrt|apr|jun|jul|aug|sept|sep|oct|okt|nov|dec)";
     private const string ListPhrases = @"related (articles|posts|stories)|read (next|more)|you (may|might) also like|lees (ook|meer|verder)|gerelateerde (artikelen|berichten)|gerelateerd";
 

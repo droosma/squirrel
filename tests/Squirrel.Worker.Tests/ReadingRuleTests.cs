@@ -173,6 +173,7 @@ public class ReadingRuleTests
 
     [Theory]
     [InlineData("<p>Run <code role=\"button\" title=\"Click to copy\">npm install</code> and then start the app.</p>", "paragraph: Run npm install and then start the app.")]
+    [InlineData("<p>Write it in <code role=\"button\" title=\"Click to copy\">python</code> or in another language.</p>", "paragraph: Write it in python or in another language.")]
     [InlineData("<h2 role=\"button\" title=\"Copy link to this section\">Move the shed</h2>", "heading: Move the shed")]
     [InlineData("<details><summary role=\"button\">How to copy a file</summary></details>", "paragraph: How to copy a file")]
     [InlineData("<div role=\"button\" aria-label=\"Copy\">Press here</div>", "paragraph: Press here")]
@@ -186,6 +187,7 @@ public class ReadingRuleTests
     [InlineData("<p>A garden in one file</p><p>By Sam Field</p>", "paragraph: A garden in one file")]
     [InlineData("<p>A garden in one file</p><p>1 May 2024</p>", "paragraph: A garden in one file||paragraph: 1 May 2024")]
     [InlineData("<p>A garden in one file</p><p>All about beans</p><p>5 min read</p>", "paragraph: A garden in one file||paragraph: All about beans||paragraph: 5 min read")]
+    [InlineData("<h2>Preparation time</h2><p>15 minutes</p>", "heading: Preparation time||paragraph: 15 minutes")]
     public void Words_of_the_article_near_a_copy_control_or_a_byline_stay(string html, string blocks)
     {
         var result = Build($"{html}<p>{Filler}</p>", "Planning a garden", "Sam Field");
@@ -629,8 +631,10 @@ public class ReadingRuleTests
     [Theory]
     [InlineData("<ul><li>Simmer for 20 minutes</li></ul>", 2)]
     [InlineData("<p>Wait 5 minutes first</p>", 2)]
-    [InlineData("<p>4 min</p>", 1)]
-    [InlineData("<p>Sam · 4 min</p>", 1)]
+    [InlineData("<p>4 min</p>", 2)]
+    [InlineData("<p>Sam · 4 min</p>", 2)]
+    [InlineData("<p>4 min read</p>", 1)]
+    [InlineData("<p>Sam · 4 min lezen</p>", 1)]
     [InlineData("<p>Leestijd: 4 minuten</p>", 1)]
     public void Only_a_reading_time_is_a_byline(string line, int blocks)
     {
