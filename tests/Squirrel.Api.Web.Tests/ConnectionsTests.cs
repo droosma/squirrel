@@ -142,7 +142,7 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         log.WriteLine(book.GetRawText());
 
         Assert.Equal(ids, post.GetProperty("things").EnumerateArray().Select(t => t.GetProperty("itemId").GetString()!));
-        Assert.Equal($$"""{"kind":"book","label":"Books","name":"Book 1","maker":"Author 1","said":"Said 1","rating":"10/10","seen":["screen"],"status":"confirmed","url":"{{books[0].Url}}","title":"Book 1","details":{"year":2021},"itemId":"{{ids[0]}}"}""",
+        Assert.Equal($$"""{"kind":"book","label":"Books","name":"Book 1","maker":"Author 1","said":"Said 1","rating":"10/10","seen":["screen"],"status":"confirmed","url":"{{books[0].Url}}","title":"Book 1","details":{"year":2021},"itemId":"{{ids[0]}}","pending":false,"waits":null}""",
             post.GetProperty("things")[0].GetRawText());
         Assert.Equal(Raw(post, "things"), Raw(await Listed(reel), "things"));
         Assert.Equal("""{"kind":"book","label":"Books","name":"Book 1","maker":"Author 1","details":{"year":2021}}""", Raw(book, "thing"));
@@ -165,7 +165,7 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
         var item = await Get(id);
 
         Assert.Equal("""[{"name":"CLI","status":"confirmed","url":"https://github.com/octo/cli","title":"octo/cli"}]""", Raw(item, "tools"));
-        Assert.Equal("""[{"kind":"tool","label":"Tools","name":"CLI","maker":null,"said":null,"rating":null,"seen":[],"status":"confirmed","url":"https://github.com/octo/cli","title":"octo/cli","details":{},"itemId":null}]""",
+        Assert.Equal("""[{"kind":"tool","label":"Tools","name":"CLI","maker":null,"said":null,"rating":null,"seen":[],"status":"confirmed","url":"https://github.com/octo/cli","title":"octo/cli","details":{},"itemId":null,"pending":false,"waits":null}]""",
             Raw(item, "things"));
         Assert.Equal("null", Raw(item, "thing"));
     }
