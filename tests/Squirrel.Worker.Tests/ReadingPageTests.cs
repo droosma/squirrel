@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Time.Testing;
 using Squirrel.Core;
 using Squirrel.Pipeline;
 
@@ -132,7 +133,7 @@ public class ReadingPageTests
     [InlineData("<div><h2><button>How do I move my data?</button></h2><div><p>Log in to the old account, and export it.</p></div></div>", "heading2: How do I move my data?", "paragraph: Log in to the old account, and export it.")]
     [InlineData("<details><summary><button>How do I move my data?</button></summary><p>Log in to the old account, and export it.</p></details>", "heading3: How do I move my data?", "paragraph: Log in to the old account, and export it.")]
     [InlineData("<div><p>Volg ons voor meer. <button>Go</button></p></div>", "paragraph: Volg ons voor meer.")]
-    [InlineData("<div><p>Sign up for updates <span role=\"button\">Go</span></p></div>", "paragraph: Sign up for updates")]
+    [InlineData("<div><p>Sign up for updates <span role=\"button\">Go</span></p></div>", "paragraph: Sign up for updates Go")]
     [InlineData("<p>By then, she said, “it was over.”</p>", "paragraph: By then, she said, “it was over.”")]
     [InlineData("<p>By the shores of Gitche Gumee,<br>By the shining Big-Sea-Water,</p>", "paragraph: By the shores of Gitche Gumee,", "paragraph: By the shining Big-Sea-Water,")]
     [InlineData("<p><b>2 May 2024</b> – The first server goes down</p>", "paragraph: 2 May 2024 – The first server goes down")]
@@ -171,6 +172,15 @@ public class ReadingPageTests
     [InlineData("<figure><img src=\"/g.png\"><figcaption>A gauge.<br>Photo: Sam</figcaption></figure>", "caption: A gauge. Photo: Sam")]
     [InlineData("<p>Then run the following command:</p><pre>a</pre><p>Then run the following command:</p><pre>b</pre>", "paragraph: Then run the following command:", "code: a", "paragraph: Then run the following command:", "code: b")]
     [InlineData("<div><div>output.json</div><pre>beds</pre></div>", "paragraph: output.json", "code: beds")]
+    [InlineData("<p>Open the <a role=\"button\" href=\"/settings\">settings page</a> and turn the sync off.</p>", "paragraph: Open the settings page and turn the sync off.")]
+    [InlineData("<div class=\"panel panel-default\"><div class=\"panel-heading\"><h4 class=\"panel-title\"><a role=\"button\" data-toggle=\"collapse\" href=\"#c1\">Can I bring my dog?</a></h4></div><div id=\"c1\" class=\"panel-collapse collapse\"><div class=\"panel-body\">Yes, a dog on a lead is welcome in the whole garden.</div></div></div>", "heading4: Can I bring my dog?", "paragraph: Yes, a dog on a lead is welcome in the whole garden.")]
+    [InlineData("<details><summary role=\"button\">How do I reset the planner</summary><p>Delete the file and start the planner again.</p></details>", "paragraph: How do I reset the planner", "paragraph: Delete the file and start the planner again.")]
+    [InlineData("<div><h3 role=\"button\" aria-expanded=\"false\">Where is my file</h3><p>It is in the folder of the planner.</p></div>", "heading3: Where is my file", "paragraph: It is in the folder of the planner.")]
+    [InlineData("<div><button aria-expanded=\"false\">How do I copy my data?</button><p>Take the file with you to the new machine.</p></div>", "heading3: How do I copy my data?", "paragraph: Take the file with you to the new machine.")]
+    [InlineData("<div><div role=\"button\" class=\"copy-question\">How do I copy my data?</div><p>Take the file with you to the new machine.</p></div>", "paragraph: How do I copy my data?", "paragraph: Take the file with you to the new machine.")]
+    [InlineData("<div><h3 role=\"button\" aria-expanded=\"false\">Copy my data to a new machine</h3><p>Take the file with you.</p></div>", "heading3: Copy my data to a new machine", "paragraph: Take the file with you.")]
+    [InlineData("<p>You might also like to turn off <a href=\"/telemetry\">telemetry</a>.</p>", "paragraph: You might also like to turn off telemetry.")]
+    [InlineData("<p>3 March 2026</p><p>The first beans are up.</p>", "paragraph: 3 March 2026", "paragraph: The first beans are up.")]
     public async Task A_piece_that_a_review_found_stays(string piece, params string[] blocks)
     {
         var html = $"<html lang=\"en\"><head><title>Notes</title></head><body><article><p>Notes from the shed.</p>{piece}<p>{Beds}</p><p>{Rebuilt}</p><p>{Garden}</p></article></body></html>";
@@ -190,10 +200,43 @@ public class ReadingPageTests
         var html = $"<html><body><article>{string.Concat(Enumerable.Repeat(box, 2 * 1024 * 1024 / box.Length))}</article></body></html>";
         var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/big"), "text/html", html) };
 
-        var outcome = await new ReadabilityExtract(new ExtractOptions()).RunAsync(context, CancellationToken.None);
+        var outcome = await new ReadabilityExtract(new ExtractOptions { Timeout = TimeSpan.FromMinutes(5) }).RunAsync(context, CancellationToken.None);
 
         Assert.Equal(StepStatus.Done, outcome.Status);
         Assert.NotEmpty(context.Get(Artifacts.Reading) ?? "");
+    }
+
+    [Fact]
+    public async Task A_reading_version_over_the_limit_of_the_clock_is_left_out()
+    {
+        var time = new FakeTimeProvider();
+        using var release = new ManualResetEventSlim();
+        using var entered = new ManualResetEventSlim();
+        var context = new PipelineContext(Items.New("a")) { Page = new FetchedPage(new Uri("https://example.com/post"), "text/html", Page("list")) };
+        var extract = new ReadabilityExtract(new ExtractOptions { Timeout = TimeSpan.FromMinutes(5) })
+        {
+            Time = time,
+            Read = (_, _, _, _, _) =>
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromMinutes(1));
+                return new ReadingResult(new Reading(1, null, null, 0, []), new Dictionary<string, int>());
+            },
+        };
+
+        var run = extract.RunAsync(context, CancellationToken.None);
+        Assert.True(entered.Wait(TimeSpan.FromMinutes(1)));
+        while (!run.IsCompleted)
+        {
+            time.Advance(TimeSpan.FromMinutes(5));
+            await Task.Delay(10);
+        }
+
+        var outcome = await run;
+        release.Set();
+
+        Assert.Equal("", context.Get(Artifacts.Reading));
+        Assert.Equal("extract-timeout: no result in 300 s", outcome.Result!["reading"]!["error"]!.GetValue<string>());
     }
 
     [Fact]
