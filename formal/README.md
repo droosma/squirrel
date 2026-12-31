@@ -171,6 +171,7 @@ The tables name each event of a model that is no event of its own in the random 
 | A request checks that a login stays, and removes it in a second step | The model has these two steps only for a planted fault. |
 | A browser starts a request, and the host lets it in | It is the first part of each request that stops. |
 | A user adds the account `a` (Microsoft) | The test signs in for a new login only at the stand-in of GitHub. |
-| The host finds that the user is now the instance owner, and does not delete | The instance owner moves only when a user adds the account `a`. |
+| The host finds that the user is now the instance owner, and does not delete | It needs items with no owner, and the world of the test has none. So the instance owner is an ordinary user. |
+| The events of the account `d` | The test has no second account for `p2`. A user who can be deleted adds a login also without it: the user of `a`. |
 
 An order comes from its number. `SQUIRREL_ORDERS` sets how many numbers run (default 200; the nightly workflow `orders` runs 5000). A failure prints its number and the shortest order that still fails. `SQUIRREL_ORDER=<number>` runs that one again. The runner is [EventOrders.cs](../tests/Squirrel.Adapters.Tests/EventOrders.cs).

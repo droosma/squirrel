@@ -270,10 +270,6 @@ public class LoginOrderTests
             world.host.Server.PreserveExecutionContext = true;
             world.queues = new Queues(world.host.Services);
             await Reload(world.host);
-            var at = "2026-12-01T00:00:00.000Z";
-            var unowned = new CaptureItem(Guid.NewGuid().ToString(), 2, "https://example.com/p1/old", "Old", null, null, "web",
-                CaptureStatus.Processed, at, at, "web", null, [], [], null, at);
-            await world.host.Services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(unowned, default);
             // Each order starts with both browsers signed in, so more of its events can happen.
             await world.SignInAsync("a");
             await world.SignInAsync("c");
@@ -533,6 +529,14 @@ public class LoginOrderTests
             }
 
             gone = removed;
+
+            foreach (var (_, key) in Accounts.Values)
+            {
+                if (await Logins.StoredAsync(key.Provider, key.UserId, default) is { } login)
+                {
+                    RuleBrokenException.Unless(keys.Contains(login.User), "NothingWithoutUser", "A login of a user that is gone stays.");
+                }
+            }
 
             var captures = host.Services.GetRequiredService<ICaptureStore>();
             foreach (var id in saved.Keys)
