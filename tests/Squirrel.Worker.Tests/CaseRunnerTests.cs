@@ -41,6 +41,8 @@ public sealed class CaseRunnerTests : IDisposable
 
         public bool Limit { get; set; }
 
+        public int LimitAfter { get; set; } = int.MaxValue;
+
         public Action? Cancel { get; set; }
 
         public string? Broken { get; set; }
@@ -70,7 +72,7 @@ public sealed class CaseRunnerTests : IDisposable
                 return Task.FromResult(LearningCli.Success(new { wrong = true }));
             }
 
-            return Task.FromResult(Limit ? new ClaudeCliResult(1, """{"is_error":true,"result":"Claude usage limit reached"}""", "") : Answer(schema, stdin));
+            return Task.FromResult(Limit || Calls > LimitAfter ? new ClaudeCliResult(1, """{"is_error":true,"result":"Claude usage limit reached"}""", "") : Answer(schema, stdin));
         }
 
         private ClaudeCliResult Answer(string schema, string stdin)
@@ -197,7 +199,7 @@ public sealed class CaseRunnerTests : IDisposable
     private void Case(string name, object content) => File.WriteAllText(Path.Combine(folder, name + ".json"), JsonSerializer.Serialize(content));
 
     private async Task<(int Exit, string Output)> RunAsync(string command = "--cases --yes", string? cases = null, IHandler? extract = null,
-        CancellationToken ct = default, bool warnings = false)
+        CancellationToken ct = default, bool warnings = false, string? token = null)
     {
         var services = new ServiceCollection();
         if (warnings)
@@ -231,6 +233,7 @@ public sealed class CaseRunnerTests : IDisposable
         {
             Web = Web,
             Cases = settings,
+            GitHub = new GitHubOptions { Token = token },
             Prompts = warnings ? Warnings.Prompts() : PromptFile.LoadAll(),
         };
         var exit = await TryCommand.RunAsync(command.Split(' '), storage, environment, ct);
@@ -444,6 +447,8 @@ public sealed class CaseRunnerTests : IDisposable
     [Theory]
     [InlineData("""{"why":"x"}""", "has no url")]
     [InlineData("""{"url":"https://example.com/","apart":[["one"]]}""", "two texts")]
+    [InlineData("""{"url":"https://example.com/","tools":["a"],"same":{"b":["c"]}}""", "each entry of same")]
+    [InlineData("""{"url":"https://example.com/","tools":["a"],"same":{"a":null}}""", "each entry of same")]
     public async Task A_case_file_that_is_not_right_is_refused(string content, string reason)
     {
         await File.WriteAllTextAsync(Path.Combine(folder, "wrong.json"), content);
@@ -458,6 +463,7 @@ public sealed class CaseRunnerTests : IDisposable
     [InlineData("learnings --cases")]
     [InlineData("--cases --item a")]
     [InlineData("learnings --item a --fetch")]
+    [InlineData("learnings --item a --resume b")]
     public async Task Cases_do_not_mix_with_the_try_of_one_step(string command)
     {
         var (exit, output) = await RunAsync(command);
@@ -677,15 +683,183 @@ public sealed class CaseRunnerTests : IDisposable
     }
 
     [Fact]
-    public async Task Too_many_runs_are_refused_before_a_call()
+    public async Task A_run_above_200_calls_asks_once_and_goes_in_batches()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce, Short } });
+
+        var (exit, output) = await RunAsync("--cases --runs 20");
+
+        Assert.Equal(1, exit);
+        Assert.Contains("20 run(s), at most 260 calls to Claude, in 2 batches.", output, StringComparison.Ordinal);
+        Assert.Single(output.Split("Go on?").Skip(1));
+        Assert.Equal(0, claude.Calls);
+
+        (exit, output) = await RunAsync("--cases --runs 20 --yes");
+
+        Assert.True(exit == 0, output);
+        Assert.Contains("batch 1 of 2: at most 195 calls.", output, StringComparison.Ordinal);
+        Assert.Contains("batch 2 of 2: at most 65 calls.", output, StringComparison.Ordinal);
+        Assert.StartsWith("40 of 40", Row(output, "a", "learnings"), StringComparison.Ordinal);
+    }
+
+    private void TwoCasesOfTwoLinks()
+    {
+        Case("a", new { url = Reel, learnings = new[] { Enforce, Short }, together = new[] { new[] { Article, Enforce } } });
+        Case("b", new { url = Article, learnings = new[] { Enforce, Short } });
+    }
+
+    private int Extractions() => claude.Prompts.Count(p => p.Contains("\"learnings\"", StringComparison.Ordinal));
+
+    private static string Table(string output) => output[output.IndexOf("case  ", StringComparison.Ordinal)..output.IndexOf("total: ", StringComparison.Ordinal)];
+
+    private string[] Unfinished() => Directory.Exists(Path.Combine(folder, "kept")) ? Directory.GetFiles(Path.Combine(folder, "kept"), "unfinished-*") : [];
+
+    [Theory]
+    [InlineData(9)]
+    [InlineData(14)]
+    [InlineData(20)]
+    public async Task A_run_that_a_limit_stops_goes_on_without_doing_a_link_twice(int after)
+    {
+        TwoCasesOfTwoLinks();
+        var (_, whole) = await RunAsync("--cases --runs 2 --yes");
+        var extractions = Extractions();
+        claude.Prompts.Clear();
+        var file = Path.Combine(folder, "progress.out");
+        var start = claude.Calls;
+        claude.LimitAfter = start + after;
+
+        var (stopped, first) = await RunAsync($"--cases --runs 2 --yes --resume {file}");
+        claude.LimitAfter = int.MaxValue;
+        var cut = claude.Prompts.Count(p => p.Contains("\"learnings\"", StringComparison.Ordinal));
+        var (exit, second) = await RunAsync($"--cases --runs 2 --yes --resume {file}");
+
+        Assert.Equal(1, stopped);
+        Assert.Contains("run the same command again", first, StringComparison.Ordinal);
+        Assert.DoesNotContain("row for docs", first, StringComparison.Ordinal);
+        Assert.True(exit == 0, second);
+        Assert.Equal(Table(whole).Split('\n').Select(Scored), Table(second).Split('\n').Select(Scored));
+        Assert.InRange(Extractions(), extractions, extractions + (cut > 0 ? 1 : 0));
+        Assert.Contains($"| dev | 2 | 10 | 10 | 0 | {claude.Calls - start} |", second, StringComparison.Ordinal);
+        Assert.False(File.Exists(file));
+
+        static string Scored(string line) => string.Join(' ', line.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(7));
+    }
+
+    [Fact]
+    public async Task A_stop_without_resume_names_the_file_to_go_on_with()
+    {
+        TwoCasesOfTwoLinks();
+        Case("b", new { url = Article, apart = new[] { new[] { Deny, Enforce } } });
+        await RunAsync();
+        claude.LimitAfter = 2 * claude.Calls - 1;
+
+        var (_, first) = await RunAsync();
+        var file = Assert.Single(Unfinished());
+        claude.LimitAfter = int.MaxValue;
+        var (exit, second) = await RunAsync($"--cases --yes --resume {file}");
+
+        Assert.Contains($"add --resume {file} to the same command", first, StringComparison.Ordinal);
+        Assert.True(exit == 0, second);
+        Assert.Contains("Going on: 1 of 2 case run(s) are done.", second, StringComparison.Ordinal);
+        Assert.Empty(Unfinished());
+    }
+
+    [Fact]
+    public async Task A_stop_before_anything_was_kept_leaves_no_file()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce } });
+        claude.Limit = true;
+
+        var (_, output) = await RunAsync();
+
+        Assert.DoesNotContain("progress is kept", output, StringComparison.Ordinal);
+        Assert.Empty(Unfinished());
+    }
+
+    [Fact]
+    public async Task A_case_that_could_not_be_read_runs_again()
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce, Short } });
+        Case("b", new { url = Reel, learnings = new[] { Enforce, Short } });
+        var file = Path.Combine(folder, "progress.out");
+        gone.Add(Reel);
+        await RunAsync($"--cases --yes --resume {file}");
+        var extractions = Extractions();
+        gone.Clear();
+
+        var (exit, output) = await RunAsync($"--cases --yes --resume {file}");
+
+        Assert.True(exit == 0, output);
+        Assert.Equal(extractions + 1, Extractions());
+        Assert.StartsWith("2 of 2 0 0", Row(output, "b", "learnings"), StringComparison.Ordinal);
+        Assert.Contains("row for docs/extraction-scores.md: | dev | 1 | 4 | 4 | 0 |", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--runs 3", "is of another version, number of runs")]
+    [InlineData("--runs 2 --fetch", "--fetch does not go with")]
+    public async Task Progress_of_another_command_is_refused(string other, string reason)
+    {
+        TwoCasesOfTwoLinks();
+        var file = Path.Combine(folder, "progress.out");
+        claude.LimitAfter = 14;
+        await RunAsync($"--cases --runs 2 --yes --resume {file}");
+        var calls = claude.Calls;
+
+        var (exit, output) = await RunAsync($"--cases {other} --yes --resume {file}");
+
+        Assert.Equal(2, exit);
+        Assert.Contains(reason, output, StringComparison.Ordinal);
+        Assert.Equal(calls, claude.Calls);
+        Assert.True(File.Exists(file));
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{}")]
+    public async Task A_file_that_is_not_progress_is_refused_and_not_touched(string content)
+    {
+        Case("a", new { url = Article, learnings = new[] { Enforce } });
+        var file = Path.Combine(folder, "progress.out");
+        await File.WriteAllTextAsync(file, content);
+
+        var (exit, output) = await RunAsync($"--cases --yes --resume {file}");
+
+        Assert.Equal(2, exit);
+        Assert.Contains("is not a progress file of the cases.", output, StringComparison.Ordinal);
+        Assert.Equal(content, await File.ReadAllTextAsync(file));
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("token", false)]
+    public async Task A_missing_GitHub_token_is_said(string? token, bool said)
     {
         Case("a", new { url = Article, learnings = new[] { Enforce } });
 
-        var (exit, output) = await RunAsync("--cases --yes --runs 100");
+        var (_, output) = await RunAsync("--cases", token: token);
 
-        Assert.Equal(2, exit);
-        Assert.Contains("above the limit of 200 calls", output, StringComparison.Ordinal);
-        Assert.Equal(0, claude.Calls);
+        Assert.Equal(said, output.Contains("There is no GitHub token (GitHub__Token)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Other_names_of_a_case_count_as_the_same()
+    {
+        captions["https://www.instagram.com/p/DhQYMHcvjAz/"] = "FOURTOOLS are the four tools that this long made-up caption presents.";
+        claude.LearningsOf["FOURTOOLS"] = [];
+        Case("a", new
+        {
+            url = "https://www.instagram.com/p/DhQYMHcvjAz/",
+            tools = new[] { "EGM (Elephant-Goldfish Model)", "Workspace CLI", "Stitch Skills", "Agent Skills" },
+            things = new { tool = new[] { "Workspace CLI" } },
+            same = new Dictionary<string, string[]> { ["EGM (Elephant-Goldfish Model)"] = ["Elephant Goldfish Model"], ["Workspace CLI"] = ["gws", "Google Workspace CLI"] },
+        });
+
+        var (exit, output) = await RunAsync();
+
+        Assert.True(exit == 0, output);
+        Assert.StartsWith("4 of 4 0 0", Row(output, "a", "tools"), StringComparison.Ordinal);
+        Assert.StartsWith("1 of 1 0 3", Row(output, "a", "things.tool"), StringComparison.Ordinal);
     }
 
     [Theory]

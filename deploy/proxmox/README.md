@@ -512,7 +512,7 @@ squirrel-try learnings --items topic:agentic-os --against stored
 | `--yes` | Do not ask before the first call |
 | `--no-wait` | Do not wait for the jobs of the worker (also with `--cases`) |
 
-- It first says the most calls to Claude Code that it can make, and asks to go on. It refuses a command that can make more than 200 calls.
+- It first says the most calls to Claude Code that it can make, and asks to go on. It refuses a command of a step that can make more than 200 calls.
   These calls use your Claude plan.
 - It makes one call at a time. Before a call it waits while a job of the worker is due or running. It does not wait for a job that is planned for later, such as a new try after a failure.
 - After 10 minutes of one wait it tells you about `--no-wait`. With `--no-wait` the calls run at the same time as those of the worker on your Claude plan: a usage limit can come sooner, and the jobs of the worker then wait for it.
@@ -529,6 +529,13 @@ squirrel-try learnings --items topic:agentic-os --against stored
 ```sh
 squirrel-try --cases
 squirrel-try --cases --runs 3 --prompt /root/learnings.extract.md
+```
+
+The command says how many calls the whole run needs and asks once; above 200 calls it runs in batches. A usage limit, a refused login or Ctrl-C stops it, and it says how to go on: `--resume <file>` runs only what is left. Without a GitHub token GitHub allows few requests, so give one in the environment:
+
+```sh
+read -rs GitHub__Token && export GitHub__Token
+squirrel-try --cases --runs 5 --resume /root/cases-progress.json
 ```
 
 The first run reads the texts of the links and keeps them in `/var/lib/squirrel/cases/`. Later runs use them again; `--fetch` reads them again. The last lines compare the score with the last score of `docs/extraction-scores.md` and give the row to add there (no row with `--prompt`). The fields of a case file and the rules of the score are in `docs/pipeline-contract.md` ("Score the extraction").

@@ -2042,7 +2042,7 @@ EOF
 }
 
 cmd_try() {
-    local rc=0 json="" cases="" step="" args=()
+    local rc=0 json="" resume="" had_resume="" cases="" step="" args=()
     [ "$(id -u)" = 0 ] || die "only root can run squirrel-try"
     [ -r "$WORKER_ENV" ] || die "$WORKER_ENV is missing. Run squirrel-install.sh first."
     TRY_DIR="$(mktemp -d "${SQUIRREL_TRY_TMP:-/run}/squirrel-try.XXXXXX")"
@@ -2060,6 +2060,14 @@ cmd_try() {
                 if [ -d "$json" ]; then die "--json needs a file, $2 is a folder"; fi
                 if [ ! -d "$(dirname -- "$json")" ] || [ ! -w "$(dirname -- "$json")" ]; then die "cannot write $2: the folder $(dirname -- "$json") is missing or not writable"; fi
                 args+=("$1" "$TRY_DIR/result.json")
+                shift 2
+                ;;
+            --resume)
+                resume="$(realpath -ms -- "${2:?--resume needs a file}")"
+                if [ -d "$resume" ]; then die "--resume needs a file, $2 is a folder"; fi
+                if [ ! -d "$(dirname -- "$resume")" ] || [ ! -w "$(dirname -- "$resume")" ]; then die "cannot write $2: the folder $(dirname -- "$resume") is missing or not writable"; fi
+                if [ -f "$resume" ]; then cp -- "$resume" "$TRY_DIR/resume.json"; had_resume=1; fi
+                args+=("$1" "$TRY_DIR/resume.json")
                 shift 2
                 ;;
             --cases) cases=1; args+=("$1"); shift ;;
@@ -2085,6 +2093,13 @@ cmd_try() {
         cd "$ROOT/current/worker" && runuser -u squirrel-worker -- dotnet Squirrel.Worker.dll try "${args[@]}"
     ) || rc=$?
     if [ -n "$json" ] && [ -f "$TRY_DIR/result.json" ]; then install -m 0600 -- "$TRY_DIR/result.json" "$json"; fi
+    if [ -n "$resume" ]; then
+        if [ -f "$TRY_DIR/resume.json" ]; then
+            install -m 0600 -- "$TRY_DIR/resume.json" "$resume"
+        elif [ -n "$had_resume" ]; then
+            rm -f -- "$resume"
+        fi
+    fi
     return "$rc"
 }
 

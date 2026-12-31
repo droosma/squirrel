@@ -45,6 +45,7 @@ public class TryScriptTests
                     case "$1" in
                         --prompt) cat "$2" ;;
                         --json) echo '{"ok":true}' > "$2" ;;
+                        --resume) if [ -f "$2" ]; then echo "had $(cat "$2")"; if [ -e '{{folder}}/complete' ]; then rm "$2"; else echo more > "$2"; fi; else echo first > "$2"; fi ;;
                     esac
                     shift
                 done
@@ -113,6 +114,56 @@ public class TryScriptTests
             Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(folder, "tmp")));
         }
 
+        Directory.Delete(folder, true);
+    }
+
+    [Fact]
+    public async Task The_progress_of_the_cases_goes_to_the_worker_and_comes_back()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var folder = Folder();
+        var file = Path.Combine(folder, "progress.out");
+        var seen = new List<string>();
+        foreach (var complete in new[] { false, false, true })
+        {
+            if (complete)
+            {
+                await File.WriteAllTextAsync(Path.Combine(folder, "complete"), "");
+            }
+
+            var (exit, output, errors) = await BashAsync(folder, 0, "cmd_try --cases --resume progress.out");
+            Assert.True(exit == 7, errors + output);
+            seen.Add(File.Exists(file) ? (await File.ReadAllTextAsync(file)).Trim() : "gone");
+            if (complete)
+            {
+                Assert.Contains("had more", output, StringComparison.Ordinal);
+            }
+        }
+
+        Assert.Equal(["first", "more", "gone"], seen);
+        Directory.Delete(folder, true);
+    }
+
+    [Theory]
+    [InlineData("missing/progress", "is missing or not writable")]
+    [InlineData("tmp", "is a folder")]
+    public async Task A_resume_file_that_cannot_be_written_is_refused(string target, string reason)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var folder = Folder();
+        var (exit, output, errors) = await BashAsync(folder, 0, $"cmd_try --cases --resume {target}");
+
+        Assert.Equal(1, exit);
+        Assert.Contains(reason, errors, StringComparison.Ordinal);
+        Assert.DoesNotContain("as squirrel-worker", output, StringComparison.Ordinal);
         Directory.Delete(folder, true);
     }
 

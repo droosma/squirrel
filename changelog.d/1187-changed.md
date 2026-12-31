@@ -1,0 +1,1 @@
+- `squirrel-try --cases` can now make more than 200 calls: it asks once and runs them in batches. After a usage limit, `--resume <file>` runs only what is left, a case file can name other names that count as the same, and the command says when there is no GitHub token (#1187)
