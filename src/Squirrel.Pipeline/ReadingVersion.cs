@@ -58,6 +58,8 @@ public static partial class ReadingVersion
     private const int LinkParagraphWords = 12;
     private const string SentenceMarks = ".!?…。！？";
     private const string NeverALabel = "h1,h2,h3,h4,h5,h6,li,td,th,dt,dd,pre,code";
+    private const string NeverACopyControl = "h1,h2,h3,h4,h5,h6,summary,li,td,th,dt,dd";
+    private const string ReadingTime = @"(\b(reading time|leestijd)\b\W*)?\b\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\b\.?(\s+(read|lezen|leestijd)\b)?";
     private const string Month = "(january|february|march|april|may|june|july|august|september|october|november|december|januari|februari|maart|mei|juni|juli|augustus|oktober|jan|feb|mar|mrt|apr|jun|jul|aug|sept|sep|oct|okt|nov|dec)";
     private const string ListPhrases = @"related (articles|posts|stories)|read (next|more)|you (may|might) also like|lees (ook|meer|verder)|gerelateerde (artikelen|berichten)|gerelateerd";
 
@@ -110,8 +112,11 @@ public static partial class ReadingVersion
     private static partial Regex PromotionLine();
 
     // A date or a reading time: what makes a line a byline, next to the name of the author.
-    [GeneratedRegex(@"(\b(reading time|leestijd)\b\W*)?\b\d+\s*(-\s*)?(min|mins|minute|minutes|minuten)\b\.?(\s+(read|lezen|leestijd)\b)?|\b\d{1,2}(st|nd|rd|th|e)?\s+" + Month + @"\.?,?\s+\d{4}\b|\b" + Month + @"\.?\s+\d{1,2}(st|nd|rd|th)?,?\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(ReadingTime + @"|\b\d{1,2}(st|nd|rd|th|e)?\s+" + Month + @"\.?,?\s+\d{4}\b|\b" + Month + @"\.?\s+\d{1,2}(st|nd|rd|th)?,?\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b", RegexOptions.IgnoreCase)]
     private static partial Regex DateOrReadingTime();
+
+    [GeneratedRegex(ReadingTime, RegexOptions.IgnoreCase)]
+    private static partial Regex TimeToRead();
 
     [GeneratedRegex(@"\b\d{1,2}:\d{2}(:\d{2})?(\s*(am|pm|uur|utc|cet|cest)\b)?|\b(written by|geschreven door|by|door|published|updated|gepubliceerd|bijgewerkt|on|op)\b|[·•|—–\-,:]|\s", RegexOptions.IgnoreCase)]
     private static partial Regex BylineFiller();
@@ -437,8 +442,10 @@ public static partial class ReadingVersion
         var name = Normal(title);
         var by = Normal(author);
         var header = blocks.Take(HeaderBlocks).TakeWhile(block => IsTitle(block, name) || IsByline(block, by)).Count();
-        rules[HeaderAndRepeats] += header;
-        return blocks.Skip(header).ToList();
+        // One other block can be a subtitle. After it a date alone says too little.
+        var signed = blocks.Take(HeaderBlocks).Skip(header + 1).TakeWhile(block => IsSignedByline(block, by)).Count();
+        rules[HeaderAndRepeats] += header + signed;
+        return blocks.Skip(header).Take(1).Concat(blocks.Skip(header + 1 + signed)).ToList();
     }
 
     private static bool IsTitle(ReadingBlock block, string name)
@@ -450,6 +457,9 @@ public static partial class ReadingVersion
     }
 
     private static bool IsByline(ReadingBlock block, string author) => block.Kind == "paragraph" && IsByline(Normal(block.Text), author);
+
+    private static bool IsSignedByline(ReadingBlock block, string author) =>
+        IsByline(block, author) && (TimeToRead().IsMatch(block.Text) || author.Length > 0 && Normal(block.Text).Contains(author, StringComparison.Ordinal));
 
     // Nothing else may be left: a sentence that starts with "By" or has a date is not a byline.
     private static bool IsByline(string line, string author)
@@ -767,16 +777,21 @@ public static partial class ReadingVersion
 
     private static bool IsCopyControl(IElement element)
     {
-        if (element.HasAttribute("aria-expanded") || element.TextContent.TrimEnd() is [.., '?' or '？'])
+        var text = element.TextContent;
+        if ((element.HasAttribute("aria-expanded") || text.TrimEnd() is [.., '?' or '？']) && HasWords(text) && !IsLabel(text))
         {
             return false;
         }
 
         var classes = element.ClassName?.Replace("copyright", "", StringComparison.OrdinalIgnoreCase) ?? "";
-        var named = $"{element.GetAttribute("aria-label")} {element.GetAttribute("title")} {(element.TextContent.Length <= 40 ? element.TextContent : "")}";
+        var named = $"{element.GetAttribute("aria-label")} {element.GetAttribute("title")} {(text.Length <= 40 ? text : "")}";
         var isButton = element.LocalName == "button" || element.GetAttribute("role") == "button";
-        return CopyWord().IsMatch(named) && (isButton || classes.Contains("copy", StringComparison.OrdinalIgnoreCase))
+        var copies = CopyWord().IsMatch(named) && (isButton || classes.Contains("copy", StringComparison.OrdinalIgnoreCase))
             || isButton && classes.Contains("copy", StringComparison.OrdinalIgnoreCase);
+
+        // Only a real button goes with its words: another element can hold words of the article.
+        return copies && (element.LocalName == "button"
+            || element.Closest(NeverACopyControl) is null && (!HasWords(text) || IsLabel(string.Concat(text.Where(char.IsLetterOrDigit)))));
     }
 
     /// <summary>The text of a box without its code and its controls.</summary>
