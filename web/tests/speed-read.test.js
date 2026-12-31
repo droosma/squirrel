@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addSeen, beatsOf, createPlayer, hashOf, nextSentence, previousSentence, readLabel, readPlace, readSettings, readingOf, secondsLeft, secondsOf, sentenceStart,
+  addSeen, beatsOf, createPlayer, hashOf, nextSentence, previousSentence, readLabel, readPlace, readSentence, readSettings, readingOf, secondsLeft, secondsOf, sentenceStart,
   speedFor, splitWord, wordsSeen, writePlace, writeSettings,
 } from '../lib/speed-read.js';
 
@@ -196,4 +196,14 @@ test('the hash changes with the text, and only the words that were shown are cou
   for (const at of [0, 1, 2, 1, 5]) seen = addSeen(seen, at);
   assert.deepEqual(seen, [[0, 3], [5, 6]]);
   assert.equal(wordsSeen(plain(10), seen), 4);
+});
+
+test('the sentence at the end has a time only from one minute on, in whole minutes', () => {
+  assert.equal(readSentence(1, 0), 'You read 1 word');
+  assert.equal(readSentence(6, 4), 'You read 6 words');
+  assert.equal(readSentence(200, 59), 'You read 200 words');
+  assert.equal(readSentence(200, 60), 'You read 200 words in 1 minute');
+  assert.equal(readSentence(400, 89), 'You read 400 words in 1 minute');
+  assert.equal(readSentence(400, 91), 'You read 400 words in 2 minutes');
+  assert.equal(readSentence(12000, 2400), 'You read 12,000 words in 40 minutes');
 });

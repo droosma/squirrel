@@ -248,6 +248,12 @@ export function writePlace(storage, id, place) {
 export const minutesOf = (seconds) => Math.max(1, Math.round(seconds / 60));
 export const minuteWords = (seconds) => `${minutesOf(seconds).toLocaleString('en-US')} ${minutesOf(seconds) === 1 ? 'minute' : 'minutes'}`;
 
+/** The sentence at the end: the words that were seen, and the time from one minute on. */
+export function readSentence(words, seconds) {
+  const count = `${words.toLocaleString('en-US')} ${words === 1 ? 'word' : 'words'}`;
+  return seconds < 60 ? `You read ${count}` : `You read ${count} in ${minuteWords(seconds)}`;
+}
+
 /** The text of the button on the page of a link and in the queue. */
 export function readLabel(storage, id) {
   const place = readPlace(storage, id);
