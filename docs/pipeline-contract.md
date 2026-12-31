@@ -1905,7 +1905,7 @@ At its end the run with the lock looks once more for changes.
 
 **Run.**
 Without a connection, or with `signed-out` or `refused`, complete the job and do no work.
-Else read the graph of the user (only that user's), make the notes (`VaultWriter`).
+Else read the graph of the user (only that user's), with the latest `found`, `things` and `repos` results of the posts for the items of books and tools (vault contract, "Books and tools that Squirrel found"), and make the notes (`VaultWriter`).
 A note is due when its part above the line differs from that of its last confirmed write, when it has a pending write, or when it is there and its file has to be renamed, in each state; a note that is not there, whose node is there and that has no present format version, is due too; a note with a delete that waits is due too; a stored note whose node is gone is due too, until a run finds it `gone`, `yours` or not there.
 A note that was `yours` before its node went is looked at once more (vault contract, "States"): the run stores with the note that it looked, after that it is not due again, and a run that finds the node back clears the mark.
 A note that is **not there** (the user deleted it, or moved it out of the folder of Squirrel) while its node is there is stored as not there.

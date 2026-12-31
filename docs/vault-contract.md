@@ -9,7 +9,7 @@ The database is the source.
 Squirrel reads a note only to keep the text of the user.
 It never reads a note to change its own data: a change in Obsidian above the line is replaced at the next write.
 
-The format version is `1`.
+The format version is `2`.
 A change of the bytes that the same graph gives raises it, and each note is then written again.
 
 ## Accounts
@@ -34,7 +34,7 @@ Each user gets only their own graph.
 | `Learnings` | Each learning | `learning` | `learning`, the learning id |
 | `Topics` | Each topic with at least one link, in each state | `topic` | `topic`, the topic id |
 | `People` | Each creator | `creator` | `entity`, the entity id |
-| `Names` | Each other entity | `name` | `entity`, the entity id |
+| `Names` | Each other entity that no item was made for | `name` | `entity`, the entity id |
 
 - An entity gets a note only when it joins two links or made one.
 - Entities whose names are equal after step 1 of "Names of notes", without regard to case, are one note, with the links of all of them.
@@ -47,9 +47,42 @@ Each user gets only their own graph.
   It keeps its folder, name, OneDrive id and the text of the user: it is not `gone`, and no second note is made.
   When the new node has a note already, that note stays and the other one is a note whose node is gone.
   When more than one note can go over, the note of the oldest entity does.
+- A book or a tool that Squirrel found has no note of its own beside the note of its item ("Books and tools that Squirrel found").
 - Notes for research and asks are not written.
 - A note never moves: its folder and name are those of its first write (a merge of two users can add a number to a name that both have, also of a `yours` or `gone` note, whose file Squirrel then renames; pipeline contract "Merge two users"), also when an entity of `Names` becomes a creator.
   Its properties and text follow the graph.
+
+## Books and tools that Squirrel found
+
+A book or a tool that Squirrel found is one note: the note of its item, in `Links`.
+
+- **The item of an entity.**
+  The latest `found` result of a post lists the item that was made for a thing of kind `book` or `tool` (pipeline contract, "Items of things").
+  An entity is the entity of that thing when an `item-entity` edge goes to it from the post or from that item, and its name or an alias is the name of the thing or the `entityName` of the latest `things` result.
+  Names are compared without case.
+  For a book, `&` and `and` are one word and a curly apostrophe is `'`, and `<title> by <author>` and `<title> (<author>)` are names of the title too.
+  When the entity names an author in this way and the thing has one, the authors agree by the rule of "Books" 2.
+  A thing of another kind, such as an article, gives no item to an entity.
+- **The note of the item takes the place.**
+  When an entity of a note of "Folder and notes" has an item in the graph of the run, and no entity of that note made a link, the item gives the note and the entity gives none, also when the entity joins one link only.
+  A creator keeps its note in `People`.
+- **Two items or more** (two posts, two editions): the oldest item that is not archived gives the note, else the oldest (`capturedAt`, then id).
+  The other items keep their own note, with a link to that note in `**Names:**`.
+- **Links.**
+  Each other note has a link to the note of the item where it had one to the name, in `**Names:**` and the `names` property.
+  `**Names:**` leaves out a note that the same note already has in `## It talks about` or `## Found through`, and the note itself.
+- **Aliases.**
+  `aliases` of the item note has the present title first (as for each note), then the names and aliases of the entities, ordinal.
+  A name that equals the name of the note, or an earlier entry, without regard to case, is left out.
+  Obsidian offers the note when the user types a link with such a name, and then writes `[[name of the note|alias]]`.
+  A link that the user wrote before, with the bare name, is not one that Squirrel changes.
+- **You saw this in.**
+  The other posts that name the entity and that are not in `## It talks about` or `## Found through` of the item note are in `## You saw this in` and the property `seen_in`, after `found_through`.
+  With none, the note has neither.
+- **What was there already.**
+  The note of the name is a note whose node is gone ("States"): Squirrel deletes it when the user did not write in it, else it stays as `gone`.
+  When the item goes (deleted, or no longer in the latest `found` result), the entity gets its note again by the same rules as each node that comes back.
+  An item that waits for its learnings (pipeline contract, "Vault sync") is not in the graph yet, so the entity keeps its note until then.
 
 ## Bytes
 
@@ -99,7 +132,7 @@ A new note also takes the next number while any folder of the vault (the folder 
 When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place.
 `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 8 made the difference.
 So a text that is cut or changed in the name is whole in the note.
-Else `aliases` is `[]`.
+Else `aliases` is `[]`, but see "Books and tools that Squirrel found".
 
 A note that the user renames, or moves inside the folder of Squirrel, is found by its id in OneDrive.
 Its new name is stored as it is.
@@ -155,7 +188,7 @@ A block with no entry is left out.
 
 | Kind | Blocks, in order |
 |---|---|
-| `link` | The note of the user on the item as a quote (`> `); the summary, else `Not read yet.`; `## It talks about` (the items that this one mentions); `## Found through` (the items that mention this one); `## What you can learn` (`- [[learning]]: why`); the extract kinds; `**Creator:**`; `**Topics:**`; `**Names:**` (the entities with a note, without the creator of this item; of more than one creator, `**Creator:**` holds the first by name and the others are here) |
+| `link` | The note of the user on the item as a quote (`> `); the summary, else `Not read yet.`; `## It talks about` (the items that this one mentions); `## Found through` (the items that mention this one); `## You saw this in` ("Books and tools that Squirrel found"); `## What you can learn` (`- [[learning]]: why`); the extract kinds; `**Creator:**`; `**Topics:**`; `**Names:**` (the entities with a note, without the creator of this item; of more than one creator, `**Creator:**` holds the first by name and the others are here; for a book or a tool, the note of its item) |
 | `learning` | `why`; `## How`; `## Who says it` (the original first, then by name; under a link its quote as `  > `, when there is one) |
 | `topic` | The digest; `## Links`; `## What they teach` (the learnings with a link in the topic, `- [[learning]] (n)`) |
 | `creator`, `name` | `## In your links` (the links that it made or that name it) |

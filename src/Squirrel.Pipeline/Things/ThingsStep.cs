@@ -741,7 +741,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         return await knowledge.UpsertEntityAsync(owner, BookEntity, name, aliases, ct);
     }
 
-    private static string? AuthorAfter(string key, string title) =>
+    internal static string? AuthorAfter(string key, string title) =>
         key.StartsWith($"{title} by ", StringComparison.Ordinal) ? key[(title.Length + 4)..]
         : key.StartsWith($"{title} (", StringComparison.Ordinal) && key.EndsWith(')') ? key[(title.Length + 2)..^1]
         : null;

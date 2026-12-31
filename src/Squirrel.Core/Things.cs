@@ -45,6 +45,11 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
 {
     public const int MaxThings = 20;
 
+    /// <summary>The name of the entity of the thing, when its finder gives one.</summary>
+    public string? EntityName { get; init; }
+
+    public string? EntityMaker { get; init; }
+
     private const int MaxDetails = 12;
 
     internal const string ToolKind = "tool";
@@ -121,7 +126,11 @@ public sealed record StoredThing(string Kind, string Name, string? Maker, string
                 .Take(MaxDetails).ToDictionary(p => p.Name, p => p.Value.Clone())
             : [];
         return new StoredThing(kind, name, String(element, "maker"), String(element, "said"), String(element, "rating"), seen, status, url,
-            String(element, "title"), details, Https(String(element, "search")), String(element, "text"));
+            String(element, "title"), details, Https(String(element, "search")), String(element, "text"))
+        {
+            EntityName = String(element, "entityName"),
+            EntityMaker = String(element, "entityMaker"),
+        };
     }
 
     private static string? Https(string? url) =>
