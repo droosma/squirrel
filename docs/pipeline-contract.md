@@ -2096,11 +2096,19 @@ Else the run first reads the present names (below), makes the notes again with t
   A rename alone queues no run: Squirrel sees it in the next run that has a due note.
 
 - **Rename.**
-  A row with a stored file name ("Merge two users") is renamed with `If-Match` before its part is written or its `gone` line is added.
+  A row with a stored file name ("Merge two users", or a new name that Squirrel gives) is renamed with `If-Match` before its part is written or its `gone` line is added.
   A `yours` note is renamed too, and its bytes stay.
   A file with another name than the stored file name and the name of the note was renamed by the user: Squirrel does not rename it.
   A name that is taken in the folder is `changed`: the write starts again.
   A new note never has a stored file name.
+- **A new name that Squirrel gives** (vault contract, "Books and tools that Squirrel found", "The name").
+  A run that has a due note first reads the present names.
+  Then it stores the new name of each such row, with the old name as its stored file name, before it writes a note.
+  Only a row that is `synced`, has a OneDrive id, has no stored file name and is in the folder gets one.
+  When that rename is free only after this run, because a note that had the name left the list in it, the run queues the next one.
+  No row gets a new name that a file of the folder of Squirrel or under it holds.
+  Such a file is seen only when the folder is read, so while it is there, each run finds the note due, reads the folder and renames nothing.
+  A rename that waits is dropped when the file of another note holds its name (the user gave it that name): the row takes the stored file name again, when no other row has it.
 - A run writes at most 200 notes, then queues the next run, also when single notes were `out-of-reach`.
   So a long first fill lets other jobs pass, and a restart goes on where it was.
   No note is made twice.

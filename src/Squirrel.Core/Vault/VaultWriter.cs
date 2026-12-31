@@ -7,8 +7,9 @@ public static class VaultWriter
 {
     public const int FormatVersion = 2;
 
-    public static IReadOnlyList<VaultNote> Write(VaultGraph graph, IReadOnlyDictionary<string, string> keptNames) =>
-        new Writing(graph, keptNames).Notes();
+    public static IReadOnlyList<VaultNote> Write(VaultGraph graph, IReadOnlyDictionary<string, string> keptNames,
+        IReadOnlySet<string>? renamable = null) =>
+        new Writing(graph, keptNames, renamable).Notes();
 
     private static DateTimeOffset Time(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
 
@@ -32,6 +33,7 @@ public static class VaultWriter
         private readonly Dictionary<string, string> _groupOfEntity = [];
         private readonly Dictionary<string, HashSet<string>> _namesOfItem = [];
         private readonly Dictionary<string, HashSet<string>> _postsOfItem = [];
+        private readonly Dictionary<string, VaultEntity> _titleOfItem = [];
         private readonly List<(string Item, string Target)> _toItem = [];
         private readonly ILookup<string, string> _mentions;
         private readonly ILookup<string, string> _mentionedBy;
@@ -42,7 +44,7 @@ public static class VaultWriter
         private readonly Dictionary<string, string> _names = [];
         private readonly List<Node> _nodes = [];
 
-        public Writing(VaultGraph graph, IReadOnlyDictionary<string, string> keptNames)
+        public Writing(VaultGraph graph, IReadOnlyDictionary<string, string> keptNames, IReadOnlySet<string>? renamable)
         {
             _graph = graph;
             _items = graph.Items.ToDictionary(i => i.Id);
@@ -70,7 +72,7 @@ public static class VaultWriter
             _nodes.AddRange(_topics.Values.Select(t => new Node(VaultNodes.Topic, t.Id, "Topics", 2, Time(t.CreatedAt), t.Name, [])));
             _nodes.AddRange(_groups.Values.Select(g => new Node(VaultNodes.Entity, g.Entity.Entity.Id, g.Creator ? "People" : "Names", g.Creator ? 3 : 4,
                 g.Entity.CreatedAt, g.Entity.Entity.Name, g.Ids)));
-            Name(keptNames);
+            Name(keptNames, renamable);
         }
 
         public IReadOnlyList<VaultNote> Notes() => [Home(), .. _nodes.Select(Compose)];
@@ -143,6 +145,13 @@ public static class VaultWriter
                 _postsOfItem[item] = new HashSet<string>(StringComparer.Ordinal);
             }
 
+            var first = entities[0];
+            if (!_titleOfItem.TryGetValue(item, out var title) || first.CreatedAt < title.CreatedAt
+                || (first.CreatedAt == title.CreatedAt && string.CompareOrdinal(first.Entity.Id, title.Entity.Id) < 0))
+            {
+                _titleOfItem[item] = first;
+            }
+
             names.UnionWith(entities.SelectMany(e => e.Entity.Aliases.Prepend(e.Entity.Name))
                 .Select(n => VaultNames.OneLine(n).Trim()).Where(n => n.Length > 0));
             _postsOfItem[item].UnionWith(namedBy.Except(made));
@@ -150,7 +159,7 @@ public static class VaultWriter
             return true;
         }
 
-        private void Name(IReadOnlyDictionary<string, string> keptNames)
+        private void Name(IReadOnlyDictionary<string, string> keptNames, IReadOnlySet<string>? renamable)
         {
             var taken = new HashSet<string>(keptNames.Values, VaultNames.Comparer);
             var home = VaultNames.Key(VaultNodes.Home, VaultNodes.Home);
@@ -163,8 +172,30 @@ public static class VaultWriter
             {
                 var kept = keptNames.GetValueOrDefault(node.Key)
                     ?? node.EarlierIds.Select(id => keptNames.GetValueOrDefault(VaultNames.Key(node.Type, id))).FirstOrDefault(n => n is not null);
+                var title = TitleName(node);
+                if (title is not null && (kept is null || (renamable?.Contains(node.Key) == true && IsOwnName(kept, node.Title)))
+                    && taken.Add(title))
+                {
+                    _names[node.Key] = title;
+                    continue;
+                }
+
                 _names[node.Key] = kept ?? VaultNames.Take(VaultNames.Clean(node.Title), taken);
             }
+        }
+
+        private string? TitleName(Node node) => node.Type switch
+        {
+            VaultNodes.Link => _titleOfItem.TryGetValue(node.Id, out var entity) ? VaultNames.Clean(entity.Entity.Name) : null,
+            VaultNodes.Entity when node.Folder == "Names" => VaultNames.Clean(node.Title),
+            _ => null,
+        };
+
+        /// <summary>A name that Squirrel gave from this title, with or without a number; not one that the user chose.</summary>
+        private static bool IsOwnName(string name, string title)
+        {
+            var clean = VaultNames.Clean(title);
+            return VaultNames.Comparer.Equals(name, clean) || VaultNames.Comparer.Equals(VaultNames.WithoutNumber(name), clean);
         }
 
         private string NameOf(string type, string id) => _names[VaultNames.Key(type, id)];
@@ -333,10 +364,14 @@ public static class VaultWriter
             var present = VaultNames.OneLine(title).Trim();
             var differs = present.Length > 0 && present != name && present != VaultNames.WithoutNumber(name);
             List<string> aliases = differs ? [present] : [];
-            aliases.AddRange((others ?? []).Order(StringComparer.Ordinal)
-                .Where(o => !VaultNames.Comparer.Equals(o, name))
-                .Where(o => !aliases.Contains(o, VaultNames.Comparer))
-                .ToList());
+            foreach (var other in (others ?? []).Order(StringComparer.Ordinal))
+            {
+                if (!VaultNames.Comparer.Equals(other, name) && !aliases.Contains(other, VaultNames.Comparer))
+                {
+                    aliases.Add(other);
+                }
+            }
+
             var identity = new PropertySection(
                 new NoteProperty("aliases", VaultText.List(aliases.Select(VaultText.Quoted))),
                 Text("squirrel_id", node.Id));

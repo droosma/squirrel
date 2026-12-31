@@ -51,6 +51,7 @@ Each user gets only their own graph.
 - Notes for research and asks are not written.
 - A note never moves: its folder and name are those of its first write (a merge of two users can add a number to a name that both have, also of a `yours` or `gone` note, whose file Squirrel then renames; pipeline contract "Merge two users"), also when an entity of `Names` becomes a creator.
   Its properties and text follow the graph.
+  The one case in which Squirrel gives a note another name is "The name" in "Books and tools that Squirrel found".
 
 ## Books and tools that Squirrel found
 
@@ -66,6 +67,15 @@ A book or a tool that Squirrel found is one note: the note of its item, in `Link
 - **The note of the item takes the place.**
   When an entity of a note of "Folder and notes" has an item in the graph of the run, and no entity of that note made a link, the item gives the note and the entity gives none, also when the entity joins one link only.
   A creator keeps its note in `People`.
+- **The name.**
+  The title of the book or tool is the name of the entity, of more than one the oldest (`created_at`, then id), after steps 1 to 8 of "Names of notes".
+  Obsidian finds a bare link `[[title]]` by the file name, not by an alias, so the title is the name of the item note.
+  A new item note takes the title when no note and no file of the user has it, else its name is made from its own title as for each link.
+  An item note that is there takes the title, and Squirrel renames its file (pipeline contract, "Vault sync"), when all of these hold: the note is `synced` and in the folder, its name is the one that Squirrel made from the present title of the item (with or without a number), and no other note and no file of the user has the title.
+  So a note that the user renamed keeps its name, and so does the note of an item whose title changed after its first write.
+  A link that the user wrote with the earlier, long name of the item note finds no note after this.
+  A note of `Names` with a number takes its name without the number in the same way, so a name note that comes back gets its bare name once the item note that had it is gone.
+  While the user wrote in the name note of the title, that note keeps the title: it is `gone`, a bare link goes to it, and the item note keeps its long name.
 - **Two items or more** (two posts, two editions): the oldest item that is not archived gives the note, else the oldest (`capturedAt`, then id).
   The other items keep their own note, with a link to that note in `**Names:**`.
 - **Links.**
@@ -75,7 +85,6 @@ A book or a tool that Squirrel found is one note: the note of its item, in `Link
   `aliases` of the item note has the present title first (as for each note), then the names and aliases of the entities, ordinal.
   A name that equals the name of the note, or an earlier entry, without regard to case, is left out.
   Obsidian offers the note when the user types a link with such a name, and then writes `[[name of the note|alias]]`.
-  A link that the user wrote before, with the bare name, is not one that Squirrel changes.
 - **You saw this in.**
   The other posts that name the entity and that are not in `## It talks about` or `## Found through` of the item note are in `## You saw this in` and the property `seen_in`, after `found_through`.
   With none, the note has neither.
@@ -128,7 +137,7 @@ Names that notes have already are taken first.
 New notes then get names folder by folder (`Links`, `Learnings`, `Topics`, `People`, `Names`), and in a folder the oldest node first (`capturedAt` of a link, else `created_at`), then by id.
 A new note also takes the next number while any folder of the vault (the folder of Squirrel and every folder under it) has a file of this name that Squirrel did not write, without regard to case.
 
-**The first name stays.**
+**The first name stays**, but see "The name" in "Books and tools that Squirrel found".
 When the title, text or name of a node changes, its note keeps its name, so that links and the text of the user stay in place.
 `aliases` holds the present title, text or name (step 1 applied) when it differs from the name of the note without its number, also when only steps 2 to 8 made the difference.
 So a text that is cut or changed in the name is whole in the note.
