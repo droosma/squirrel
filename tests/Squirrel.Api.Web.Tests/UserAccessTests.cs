@@ -172,7 +172,7 @@ public sealed class UserAccessTests
 
         var reload = access.ReloadAsync(default);
         time.Advance(UserAccess.Interval);
-        await reload.WaitAsync(TimeSpan.FromSeconds(5));
+        await reload.WaitAsync(TestWait.Hang);
 
         Assert.Equal(Access.Forbidden, access.Check(Caller("1")));
     }
@@ -231,7 +231,7 @@ public sealed class UserAccessTests
 
         // The socket closes after the next read of the users: advance the clock until it does.
         var closed = socket.ReceiveAsync(new byte[4096], default);
-        using var limit = new CancellationTokenSource(10000);
+        using var limit = TestWait.Limit();
         while (!closed.IsCompleted)
         {
             time.Advance(LiveProgressHub.Interval);

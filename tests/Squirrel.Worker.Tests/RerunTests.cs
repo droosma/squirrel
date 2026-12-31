@@ -47,7 +47,7 @@ public partial class RerunTests : IAsyncLifetime
     private const string Rules = "Put rules in code";
     private const string Reviews = "Let a fresh reader review each change";
     private static readonly KnowledgeOwner Owner = new("github", "42");
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan Limit = TestWait.Hang;
 
     private readonly FakeClaude claude = new();
     private readonly FakeMicrosoft cloud = new();

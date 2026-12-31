@@ -7,8 +7,6 @@ public sealed class UserRequestsTests
 {
     private static readonly ItemOwner First = new("github", "1");
     private static readonly ItemOwner Second = new("github", "2");
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
-
     [Fact]
     public async Task A_second_close_waits_until_the_first_one_is_disposed()
     {
@@ -20,7 +18,7 @@ public sealed class UserRequestsTests
         Assert.NotSame(second, await Task.WhenAny(second, Task.Delay(200)));
         Assert.Null(requests.Enter(First));
         first.Dispose();
-        using var closed = await second.WaitAsync(Limit);
+        using var closed = await second.WaitAsync(TestWait.Hang);
         Assert.Null(requests.Enter(Second));
         Assert.NotNull(requests.Enter(First));
     }
@@ -39,6 +37,6 @@ public sealed class UserRequestsTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
         using var entry = requests.Enter(First);
         Assert.NotNull(entry);
-        using var closed = await requests.CloseAsync(Second, default).WaitAsync(Limit);
+        using var closed = await requests.CloseAsync(Second, default).WaitAsync(TestWait.Hang);
     }
 }

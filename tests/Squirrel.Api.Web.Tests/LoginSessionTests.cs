@@ -75,7 +75,7 @@ public sealed class LoginSessionTests : LoginHost
 
         // The next read of the users and logins: advance the clock until the socket closes.
         var closed = socket.ReceiveAsync(new byte[4096], default);
-        using var limit = new CancellationTokenSource(10000);
+        using var limit = TestWait.Limit();
         while (!closed.IsCompleted)
         {
             time.Advance(LiveProgressHub.Interval);

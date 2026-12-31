@@ -410,15 +410,7 @@ public class ResearchLookJobTests
 
     private ResearchLookCheck Check(IProcessingQueue jobs) => new(research, jobs, options, time, NullLogger<ResearchLookCheck>.Instance);
 
-    private async Task WaitForAsync(Func<bool> done)
-    {
-        for (var i = 0; i < 500 && !done(); i++)
-        {
-            await Task.Delay(10);
-        }
-
-        Assert.True(done());
-    }
+    private static Task WaitForAsync(Func<bool> done) => TestWait.UntilAsync(done);
 
     [Fact]
     public async Task ResearchLookCheck_queues_two_due_looks_at_start_and_the_rest_an_hour_later()

@@ -304,7 +304,7 @@ public class PublicAddressProxyTests
 
         var all = new StringBuilder();
         var buffer = new byte[256];
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var timeout = new CancellationTokenSource(TestWait.Hang);
         while (!all.ToString().EndsWith("ping"))
         {
             all.Append(Encoding.ASCII.GetString(buffer, 0, await stream.ReadAsync(buffer, timeout.Token)));

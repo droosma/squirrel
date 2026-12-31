@@ -27,19 +27,16 @@ public class HeartbeatWriterTests
             (await heartbeats.LastBeatAsync(WorkerHeartbeat.Pipeline, CancellationToken.None))?.Server;
 
         await writer.StartAsync(CancellationToken.None);
-        for (var i = 0; i < 100 && await Server() is null; i++)
-        {
-            await Task.Delay(20);
-        }
+        await TestWait.UntilAsync(async () => await Server() is not null);
 
         Assert.Equal(new ServerSettings(false, true, false, true), await Server());
 
         config["CLAUDE_CODE_OAUTH_TOKEN"] = "token";
-        for (var i = 0; i < 100 && (await Server())?.ClaudeToken != true; i++)
+        await TestWait.UntilAsync(async () =>
         {
             time.Advance(HeartbeatWriter.ReportInterval);
-            await Task.Delay(20);
-        }
+            return (await Server())?.ClaudeToken == true;
+        });
 
         Assert.Equal(new ServerSettings(true, true, false, true), await Server());
         await writer.StopAsync(CancellationToken.None);

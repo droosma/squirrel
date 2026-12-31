@@ -42,7 +42,7 @@ public sealed class YtDlpRunnerTests : IDisposable
             echo "out:$*"; echo "err" >&2; exit 2
             """);
 
-        var result = await runner.RunAsync(["a", "b c"], TimeSpan.FromSeconds(30), CancellationToken.None);
+        var result = await runner.RunAsync(["a", "b c"], TestWait.Hang, CancellationToken.None);
         var first = await runner.VersionAsync(CancellationToken.None);
         var second = await runner.VersionAsync(CancellationToken.None);
 
@@ -63,7 +63,7 @@ public sealed class YtDlpRunnerTests : IDisposable
         Environment.SetEnvironmentVariable(name, "secret");
         try
         {
-            var result = await Script("env; pwd").RunAsync([], TimeSpan.FromSeconds(30), CancellationToken.None);
+            var result = await Script("env; pwd").RunAsync([], TestWait.Hang, CancellationToken.None);
 
             Assert.DoesNotContain(name, result.Stdout);
             Assert.Contains("PATH=", result.Stdout);
@@ -95,7 +95,7 @@ public sealed class YtDlpRunnerTests : IDisposable
         // The process itself is checked, not the time it needs: a loaded machine can run the kill seconds late.
         var stat = $"/proc/{(await File.ReadAllTextAsync(pidFile)).Trim()}/stat";
         var wait = Stopwatch.StartNew();
-        while (IsRunning(stat) && wait.Elapsed < TimeSpan.FromSeconds(10))
+        while (IsRunning(stat) && wait.Elapsed < TestWait.Hang)
         {
             await Task.Delay(50);
         }

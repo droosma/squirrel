@@ -17,7 +17,7 @@ public class ProcessClaudeCliTests
     {
         var (path, arguments) = Shell("echo Not logged in 1>&2 & exit 3", "echo 'Not logged in' >&2; exit 3");
 
-        var result = await new ProcessClaudeCli(path).RunAsync(arguments, LargeInput, TimeSpan.FromSeconds(30), CancellationToken.None);
+        var result = await new ProcessClaudeCli(path).RunAsync(arguments, LargeInput, TestWait.Hang, CancellationToken.None);
 
         Assert.Equal(3, result.ExitCode);
         Assert.Contains("Not logged in", result.Stderr);
@@ -61,7 +61,7 @@ public class ProcessClaudeCliTests
         {
             var (path, arguments) = Shell("set", "env");
 
-            var result = await new ProcessClaudeCli(path).RunAsync(arguments, "", TimeSpan.FromSeconds(30), CancellationToken.None);
+            var result = await new ProcessClaudeCli(path).RunAsync(arguments, "", TestWait.Hang, CancellationToken.None);
 
             Assert.Equal(0, result.ExitCode);
             Assert.Contains("CLAUDE_CODE_TEST_" + suffix + "=token", result.Stdout, StringComparison.OrdinalIgnoreCase);
@@ -114,7 +114,7 @@ public class ProcessClaudeCliTests
     {
         var (path, arguments) = Shell("findstr x", "cat");
 
-        var result = await new ProcessClaudeCli(path).RunAsync(arguments, "x1\nx2\n", TimeSpan.FromSeconds(30), CancellationToken.None);
+        var result = await new ProcessClaudeCli(path).RunAsync(arguments, "x1\nx2\n", TestWait.Hang, CancellationToken.None);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(["x1", "x2"], result.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));

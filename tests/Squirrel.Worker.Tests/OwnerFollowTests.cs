@@ -55,7 +55,7 @@ public class OwnerFollowTests
         Assert.Equal(Old, owners.InstanceOwner);
 
         await host.Services.GetRequiredService<IUserDataStore>().MergeAsync(Old, Kept, Ct);
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var limit = new CancellationTokenSource(TestWait.Hang);
         while (owners.InstanceOwner != Kept)
         {
             time.Advance(OwnerPolicy.FollowInterval);
@@ -106,7 +106,7 @@ public class OwnerFollowTests
         var held = fallback.HeldAsync(null, Ct);
         time.Advance(OwnerPolicy.FollowInterval);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => held.WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => held.WaitAsync(TestWait.Hang));
     }
 
     [Fact]
@@ -134,7 +134,7 @@ public class OwnerFollowTests
         Assert.Equal(Kept, owners.InstanceOwner);
 
         logins.User = null;
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var limit = new CancellationTokenSource(TestWait.Hang);
         while (logins.Failed < 2)
         {
             time.Advance(OwnerPolicy.FollowInterval);

@@ -47,17 +47,9 @@ public sealed class WorkerMediaTests : IDisposable
     private static async Task<MediaStatus?> BeatAsync(IHost host)
     {
         var heartbeats = host.Services.GetRequiredService<IHeartbeatStore>();
-        for (var i = 0; i < 100; i++)
-        {
-            if (await heartbeats.LastBeatAsync(WorkerHeartbeat.Pipeline, CancellationToken.None) is { } beat)
-            {
-                return beat.Media;
-            }
-
-            await Task.Delay(50);
-        }
-
-        return null;
+        Heartbeat? beat = null;
+        await TestWait.UntilAsync(async () => (beat = await heartbeats.LastBeatAsync(WorkerHeartbeat.Pipeline, CancellationToken.None)) is not null);
+        return beat!.Media;
     }
 
     [Theory]
@@ -103,11 +95,7 @@ public sealed class WorkerMediaTests : IDisposable
         await host.StartAsync();
 
         var status = "";
-        for (var i = 0; i < 200 && status != "summarised"; i++)
-        {
-            await Task.Delay(50);
-            status = (await store.GetAsync(id, CancellationToken.None))!.Status;
-        }
+        await TestWait.UntilAsync(async () => (status = (await store.GetAsync(id, CancellationToken.None))!.Status) == "summarised");
 
         Assert.Equal("summarised", status);
         Assert.False(lifetime.ApplicationStopping.IsCancellationRequested);
@@ -115,7 +103,7 @@ public sealed class WorkerMediaTests : IDisposable
         File.WriteAllText(Model, "model");
         var stopping = new TaskCompletionSource();
         using var registration = lifetime.ApplicationStopping.Register(stopping.SetResult);
-        await stopping.Task.WaitAsync(MediaModelWatcher.Interval * 4);
+        await stopping.Task.WaitAsync(TestWait.Hang);
         await host.StopAsync();
     }
 }

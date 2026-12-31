@@ -612,6 +612,7 @@ public sealed class OneDriveClientTests : IDisposable
         held.Hold();
 
         var both = new[] { slow.GetAppFolderAsync(connection, default), slow.GetAppFolderAsync(connection, default) };
+        await TestWait.UntilAsync(() => held.Waiting > 0);
         await Task.Delay(100);
 
         Assert.Equal(1, held.Waiting);

@@ -47,17 +47,9 @@ public class WorkerHostTests
 
     private static async Task<CaptureItem> WaitForFinalStatus(ICaptureStore store, string id)
     {
-        for (var i = 0; i < 200; i++)
-        {
-            if (await store.GetAsync(id, CancellationToken.None) is { Status: not ("captured" or "processing") } item)
-            {
-                return item;
-            }
-
-            await Task.Delay(50);
-        }
-
-        throw new TimeoutException($"Item {id} has no final status.");
+        CaptureItem? item = null;
+        await TestWait.UntilAsync(async () => (item = await store.GetAsync(id, CancellationToken.None)) is { Status: not ("captured" or "processing") });
+        return item!;
     }
 
     private static List<PlannedStep> WithoutExtracts(HandlerRegistry registry, CaptureItem item) =>
@@ -114,10 +106,7 @@ public class WorkerHostTests
         await host.StartAsync();
         var article = await WaitForFinalStatus(store, articleId);
         var reel = await WaitForFinalStatus(store, reelId);
-        for (var i = 0; i < 100 && ((InMemoryProcessingQueue)queue).Messages.Count > 0; i++)
-        {
-            await Task.Delay(50);
-        }
+        await TestWait.UntilAsync(() => ((InMemoryProcessingQueue)queue).Messages.Count == 0);
 
         await host.StopAsync();
 
@@ -146,7 +135,7 @@ public class WorkerHostTests
         var cli = new FakeClaudeCli(() =>
         {
             started.Set();
-            release.Wait(TimeSpan.FromSeconds(60));
+            release.Wait(TestWait.Hang);
             return FakeClaudeCli.Success("A page about Rust ownership.");
         });
         var builder = Host.CreateApplicationBuilder();
@@ -172,17 +161,14 @@ public class WorkerHostTests
         await store.CreateIfAbsentAsync(Items.New("waiting", url: "https://example.com/b"), CancellationToken.None);
         await queue.EnqueueAsync(new ProcessingMessage("running", ProcessingReason.Captured), CancellationToken.None);
         await host.StartAsync();
-        Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(started.Wait(TestWait.Hang));
 
         await host.Services.GetRequiredService<ISettingsStore>().WriteAsync(new Dictionary<string, StoredSetting?>(), CancellationToken.None);
         await queue.EnqueueAsync(new ProcessingMessage("waiting", ProcessingReason.Captured), CancellationToken.None);
         await Task.Delay(SettingsWatcher.Interval + TimeSpan.FromSeconds(1));
         Assert.False(stopping.IsCancellationRequested);
         release.Set();
-        for (var i = 0; i < 200 && !stopping.IsCancellationRequested; i++)
-        {
-            await Task.Delay(50);
-        }
+        await TestWait.UntilAsync(() => stopping.IsCancellationRequested);
 
         Assert.True(stopping.IsCancellationRequested);
         await host.StopAsync();
@@ -208,10 +194,7 @@ public class WorkerHostTests
         await WaitForFinalStatus(store, "a");
         async Task<QueueEntryView> Entry() =>
             Assert.Single((await readingQueue.ListAsync(owner, new QueueQuery(QueueQuery.Newest, null, null, null, 10), CancellationToken.None)).Items);
-        for (var i = 0; i < 100 && (await Entry()).Estimate is null; i++)
-        {
-            await Task.Delay(50);
-        }
+        await TestWait.UntilAsync(async () => (await Entry()).Estimate is not null);
 
         await host.StopAsync();
 
@@ -231,10 +214,7 @@ public class WorkerHostTests
 
         await host.StartAsync();
         async Task<string> Status() => (await asks.GetForWorkerAsync(ask.Id, CancellationToken.None))!.Status;
-        for (var i = 0; i < 100 && await Status() is AskStatus.Pending or AskStatus.Answering; i++)
-        {
-            await Task.Delay(50);
-        }
+        await TestWait.UntilAsync(async () => await Status() is not (AskStatus.Pending or AskStatus.Answering));
 
         await host.StopAsync();
 

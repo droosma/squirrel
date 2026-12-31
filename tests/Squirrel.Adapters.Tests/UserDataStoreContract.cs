@@ -195,7 +195,7 @@ public abstract class UserDataStoreContract
         Assert.True(await stores.Knowledge.AddLinkAsync(graph, new KnowledgeLink("item-topic", gone.ItemId, topic.Id, "model", gone.ItemId), Ct));
         Assert.NotNull(await stores.Knowledge.AddClaimAsync(graph, gone.ItemId, "A late claim.", null, entity.Id, Ct));
         await hold.DisposeAsync();
-        await delete.WaitAsync(TimeSpan.FromSeconds(30));
+        await delete.WaitAsync(TestWait.Hang);
 
         Assert.Empty(await stores.Knowledge.ListTopicsAsync(graph, null, Ct));
         Assert.Null(await stores.Knowledge.GetEntityAsync(graph, entity.Id, Ct));
@@ -607,7 +607,7 @@ public abstract class UserDataStoreContract
         var topic = (await stores.Knowledge.CreateTopicAsync(Graph(Gone), "late", "topic", "proposed", null, null, Ct))!;
         Assert.True(await stores.Knowledge.AddLinkAsync(Graph(Gone), new KnowledgeLink("item-topic", from.ItemId, topic.Id, "model", from.ItemId), Ct));
         await hold.DisposeAsync();
-        await merge.WaitAsync(TimeSpan.FromSeconds(30));
+        await merge.WaitAsync(TestWait.Hang);
 
         Assert.NotNull(await stores.Knowledge.GetTopicAsync(Graph(Stays), topic.Id, Ct));
         await using var next = await stores.Knowledge.HoldItemAsync(from.ItemId, Ct);

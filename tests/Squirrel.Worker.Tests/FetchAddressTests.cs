@@ -135,7 +135,7 @@ public class FetchAddressTests
     /// <summary>The real handler with a fake resolver. The test server is on 127.0.0.1, so this test treats 127.0.0.1 (only) as public.</summary>
     private static GenericHttpFetch Fetch(Func<string, IPAddress[]> resolve)
     {
-        var options = new FetchOptions { MinInterval = TimeSpan.Zero, Timeout = TimeSpan.FromSeconds(10) };
+        var options = new FetchOptions { MinInterval = TimeSpan.Zero, Timeout = TestWait.Hang };
         var connect = new SafeConnect((host, _) => Task.FromResult(resolve(host)), ip => ip.Equals(IPAddress.Loopback) || PublicAddress.IsPublic(ip));
         return new GenericHttpFetch(new HttpClient(GenericHttpFetch.CreateHttpHandler(options, connect)), options, TimeProvider.System);
     }

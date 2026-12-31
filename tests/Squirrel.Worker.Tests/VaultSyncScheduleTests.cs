@@ -49,7 +49,7 @@ public class VaultSyncScheduleTests
 
     private static async Task UntilAsync(Func<bool> met)
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var limit = new CancellationTokenSource(TestWait.Hang);
         while (!met())
         {
             await Task.Delay(5, limit.Token);
@@ -92,7 +92,7 @@ public class VaultSyncScheduleTests
         using var schedule = Schedule("default");
 
         await schedule.StartAsync(Ct);
-        await schedule.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+        await schedule.ExecuteTask!.WaitAsync(TestWait.Hang);
 
         Assert.Empty(queue.Messages);
     }

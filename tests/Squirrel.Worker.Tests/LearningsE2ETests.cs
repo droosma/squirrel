@@ -29,7 +29,7 @@ public class LearningsE2ETests : IAsyncLifetime
     private const string ReelElse = "https://www.instagram.com/reel/else2/";
     private const string OtherUrl = "https://example.com/other-gates";
     private const string Hostile = "<img src=x onerror=\"window.pwned=1\">";
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan Limit = TestWait.Hang;
 
     private string connectionString = null!;
 

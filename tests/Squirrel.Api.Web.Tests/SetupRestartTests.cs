@@ -121,11 +121,7 @@ public sealed class SetupRestartTests : IAsyncLifetime
 
         // A later change still restarts the host.
         await services.GetRequiredService<ISettingsStore>().WriteAsync(new Dictionary<string, StoredSetting?>(), default);
-        var deadline = Task.Delay(TimeSpan.FromSeconds(30));
-        while (!stopping.IsCancellationRequested && !deadline.IsCompleted)
-        {
-            await Task.Delay(100);
-        }
+        await TestWait.UntilAsync(() => stopping.IsCancellationRequested);
 
         Assert.True(stopping.IsCancellationRequested);
     }
@@ -149,7 +145,7 @@ public sealed class SetupRestartTests : IAsyncLifetime
         Assert.False(stopping.Task.IsCompleted);
 
         Assert.Equal(HttpStatusCode.Accepted, (await Send(client, "POST", "/setup/apply", cookie: session)).Status);
-        await stopping.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await stopping.Task.WaitAsync(TestWait.Hang);
 
         var (_, restarted) = Start();
         var state = await Send(restarted, "GET", "/setup/state", cookie: session);

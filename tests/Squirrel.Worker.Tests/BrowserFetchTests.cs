@@ -107,7 +107,7 @@ public class BrowserFetchTests
 
         // A killed process can take a while to go on a busy machine; a survivor would sleep for more than an hour.
         bool Alive() => Process.GetProcessesByName("sleep").Any(p => ArgsOf(p).Contains(duration));
-        for (var wait = Stopwatch.StartNew(); Alive() && wait.Elapsed < TimeSpan.FromSeconds(30);)
+        for (var wait = Stopwatch.StartNew(); Alive() && wait.Elapsed < TestWait.Hang;)
         {
             await Task.Delay(100);
         }

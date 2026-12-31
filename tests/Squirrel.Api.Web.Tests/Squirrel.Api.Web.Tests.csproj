@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="..\TestWait.cs" Link="TestWait.cs" />
     <Compile Include="..\Squirrel.Adapters.Tests\FakeMicrosoft.cs" Link="FakeMicrosoft.cs" />
     <Compile Include="..\Squirrel.Adapters.Tests\TestServers.cs" Link="TestServers.cs" />
     <Compile Include="..\Squirrel.Adapters.Tests\EventOrders.cs" Link="EventOrders.cs" />

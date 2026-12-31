@@ -57,6 +57,6 @@ public sealed class StoredSettingsWiringTests : IAsyncLifetime
         var stopping = new TaskCompletionSource();
         using var registration = factory.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(() => stopping.TrySetResult());
         await store.WriteAsync(new Dictionary<string, StoredSetting?> { [setting.Name] = null }, CancellationToken.None);
-        await stopping.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await stopping.Task.WaitAsync(TestWait.Hang);
     }
 }

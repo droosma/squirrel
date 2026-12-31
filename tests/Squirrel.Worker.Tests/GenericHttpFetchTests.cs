@@ -350,7 +350,7 @@ public class GenericHttpFetchTests
         Assert.False(second.IsCompleted);
 
         time.Advance(TimeSpan.FromMilliseconds(1));
-        await second.WaitAsync(TimeSpan.FromSeconds(10));
+        await second.WaitAsync(TestWait.Hang);
     }
 
     [Theory]

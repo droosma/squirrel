@@ -357,7 +357,7 @@ public class PostgresExtractStoreTests(PostgresDatabase database) : ExtractStore
         await stores.Items.CreateIfAbsentAsync(new CaptureItem("held", 2, "https://example.com/held", null, null, null, "web", CaptureStatus.Summarised,
             "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-12-01T00:00:00.000Z"), CancellationToken.None);
         await using var hold = await new PostgresKnowledgeStore(database.Contexts).HoldItemAsync("held", CancellationToken.None);
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var limit = new CancellationTokenSource(TestWait.Hang);
 
         Assert.True(await stores.Extracts.ReplaceAsync("held", "facts", [new ExtractEntry("x", null, null)], 1, limit.Token));
     }
@@ -405,7 +405,7 @@ public class PostgresLearningStoreTests(PostgresDatabase database, ITestOutputHe
             var joins = new[] { a, b }.Select(item => Task.Run(() => stores.Learnings.ReplaceForItemAsync(Me, item, [Entry("one", id)], Ct))).ToArray();
             Assert.NotSame(joins[0], await Task.WhenAny(joins[0], Task.Delay(TimeSpan.FromMilliseconds(100))));
             await transaction.CommitAsync();
-            var results = await Task.WhenAll(joins).WaitAsync(TimeSpan.FromSeconds(30));
+            var results = await Task.WhenAll(joins).WaitAsync(TestWait.Hang);
 
             Assert.All(results, result => Assert.Equal(id, Assert.Single(result.Ids)));
         }
@@ -431,7 +431,7 @@ public class PostgresLearningStoreTests(PostgresDatabase database, ITestOutputHe
                 Task.Run(() => stores.Learnings.AnswerAsync(Me, x, y, true, Ct)),
                 Task.Run(() => stores.Learnings.ReplaceForItemAsync(Me, joining, [Entry($"y{i}", y, x)], Ct)),
                 Task.Run(() => stores.Items.DeleteAsync(scope, $"y{i}", Ct)),
-                Task.Run(() => stores.Items.DeleteAsync(scope, $"x{i}", Ct))).WaitAsync(TimeSpan.FromSeconds(30));
+                Task.Run(() => stores.Items.DeleteAsync(scope, $"x{i}", Ct))).WaitAsync(TestWait.Hang);
         }
 
         await using var db = await database.Contexts.CreateDbContextAsync();
@@ -460,7 +460,7 @@ public class PostgresLearningStoreTests(PostgresDatabase database, ITestOutputHe
 
         await second.Database.ExecuteSqlAsync($"SELECT id FROM learnings WHERE id = {before} FOR UPDATE NOWAIT");
         await holder.CommitAsync();
-        Assert.True(await delete.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.True(await delete.WaitAsync(TestWait.Hang));
         Assert.Equal("two", (await stores.Learnings.GetAsync(Me, after, Ct))!.Learning.Text);
     }
 
@@ -782,7 +782,7 @@ public class PostgresResearchStoreTests(PostgresDatabase database) : ResearchSto
         await AssertBlockedAsync(second);
         await transaction.CommitAsync();
 
-        Assert.Null(await second.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Null(await second.WaitAsync(TestWait.Hang));
         Assert.Equal("first", Assert.Single(await store.ListAsync(Me, Ct)).Id);
     }
 
@@ -802,7 +802,7 @@ public class PostgresResearchStoreTests(PostgresDatabase database) : ResearchSto
         await AssertBlockedAsync(finish);
         await AssertBlockedAsync(request);
         await transaction.CommitAsync();
-        var jobs = await Task.WhenAll(finish, request).WaitAsync(TimeSpan.FromSeconds(30));
+        var jobs = await Task.WhenAll(finish, request).WaitAsync(TestWait.Hang);
 
         Assert.Single(jobs, queue => queue);
         Assert.Equal([id], await store.ListQueuedRunsAsync(Ct));
@@ -844,7 +844,7 @@ public class PostgresResearchStoreTests(PostgresDatabase database) : ResearchSto
         await AssertBlockedAsync(Task.WhenAny(begun));
         await transaction.CommitAsync();
 
-        var results = await Task.WhenAll(begun).WaitAsync(TimeSpan.FromSeconds(30));
+        var results = await Task.WhenAll(begun).WaitAsync(TestWait.Hang);
         Assert.Equal([LookStart.Started, LookStart.LimitReached], results.Order());
     }
 

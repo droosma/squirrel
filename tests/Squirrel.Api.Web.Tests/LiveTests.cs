@@ -143,9 +143,9 @@ public sealed class LiveTests : IDisposable
         return await client.ConnectAsync(new Uri("wss://localhost/api/live"), CancellationToken.None);
     }
 
-    private static async Task<string?> Receive(WebSocket socket, int milliseconds = 5000)
+    private static async Task<string?> Receive(WebSocket socket, int? milliseconds = null)
     {
-        using var cts = new CancellationTokenSource(milliseconds);
+        using var cts = new CancellationTokenSource(milliseconds is { } quiet ? TimeSpan.FromMilliseconds(quiet) : TestWait.Hang);
         var buffer = new byte[4096];
         try
         {
@@ -167,7 +167,7 @@ public sealed class LiveTests : IDisposable
 
     private async Task WaitForCalls(int calls)
     {
-        using var cts = new CancellationTokenSource(5000);
+        using var cts = TestWait.Limit();
         while (store.Calls < calls)
         {
             await Task.Delay(10, cts.Token);
@@ -183,7 +183,7 @@ public sealed class LiveTests : IDisposable
     /// <summary>Advances the clock until the condition holds. A socket joins the loop a moment after its handshake, so the first tick after a connect can miss it.</summary>
     private async Task AdvanceUntil(Func<bool> condition)
     {
-        using var cts = new CancellationTokenSource(5000);
+        using var cts = TestWait.Limit();
         while (!condition())
         {
             time.Advance(LiveProgressHub.Interval);
@@ -194,7 +194,7 @@ public sealed class LiveTests : IDisposable
     /// <summary>The calls once no tick is still due. <see cref="AdvanceUntil"/> can leave one behind, and only an idle loop gives an exact count.</summary>
     private async Task<int> IdleCalls()
     {
-        using var cts = new CancellationTokenSource(5000);
+        using var cts = TestWait.Limit();
         int calls;
         do
         {

@@ -303,10 +303,7 @@ public class BackfillWaitTests
         var writer = Assert.Single(services.GetServices<IHostedService>().OfType<HeartbeatWriter>());
         var beats = services.GetRequiredService<IHeartbeatStore>();
         await writer.StartAsync(Ct);
-        for (var i = 0; i < 500 && await beats.LastBeatAsync(WorkerHeartbeat.Pipeline, Ct) is null; i++)
-        {
-            await Task.Delay(20);
-        }
+        await TestWait.UntilAsync(async () => await beats.LastBeatAsync(WorkerHeartbeat.Pipeline, Ct) is not null);
 
         await writer.StopAsync(Ct);
         Assert.Equal(new BackfillWait(BackfillWait.Login), (await beats.LastBeatAsync(WorkerHeartbeat.Pipeline, Ct))!.BackfillWait);

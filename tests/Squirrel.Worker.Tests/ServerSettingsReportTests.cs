@@ -41,7 +41,7 @@ public class ServerSettingsReportTests
             return;
         }
 
-        var timeout = TimeSpan.FromSeconds(script.StartsWith("exec", StringComparison.Ordinal) ? 0.5 : 30);
+        var timeout = script.StartsWith("exec", StringComparison.Ordinal) ? TimeSpan.FromSeconds(0.5) : TestWait.Hang;
 
         Assert.Equal(expected, await ServerSettingsReport.RunAsync("/bin/sh", ["-c", script], timeout, CancellationToken.None));
     }
