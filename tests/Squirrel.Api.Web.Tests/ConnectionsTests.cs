@@ -15,7 +15,7 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
 {
     public sealed class Host : IDisposable
     {
-        public WebHostFactory Factory { get; } = new("Development", true, ("Auth:AllowedUsers", "github:42,github:43"));
+        public WebHostFactory Factory { get; } = new("Development", true, ("Auth:AllowedUsers", "github:42,github:43,github:44"));
 
         public void Dispose() => Factory.Dispose();
     }
@@ -308,8 +308,11 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
 
     private Task<JsonElement> Get(string id) => Send(HttpMethod.Get, "/api/captures/" + id);
 
-    private async Task<JsonElement> Listed(string id) =>
-        (await Send(HttpMethod.Get, "/api/captures?pageSize=100")).GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == id);
+    private async Task<JsonElement> Listed(string id)
+    {
+        var url = Uri.EscapeDataString((await Get(id)).GetProperty("url").GetString()!);
+        return (await Send(HttpMethod.Get, "/api/captures?q=" + url)).GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == id);
+    }
 
     private static string Raw(JsonElement element, string name) => element.GetProperty(name).GetRawText();
 
@@ -464,7 +467,7 @@ public class ConnectionsTests(ConnectionsTests.Host host, ITestOutputHelper log)
     [Fact]
     public async Task Another_users_items_never_appear()
     {
-        var theirs = await Reel("onlyhere", "github:43");
+        var theirs = await Reel("onlyhere", "github:44");
         var found = await FoundItem("onlyhere");
         Assert.False(await Service<IKnowledgeStore>().AddLinkAsync(Mine, new KnowledgeLink(KnowledgeModel.Mentions, theirs, found, "model", theirs), default));
         var (service, _) = ServiceWithEdges(new ItemEdge(theirs, found, DateTimeOffset.UnixEpoch));
