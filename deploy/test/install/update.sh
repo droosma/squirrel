@@ -51,9 +51,9 @@ server_state() { lxc "readlink /opt/squirrel/current; cat /opt/squirrel/previous
 server_commands="$(lxc "find /usr/local/bin /usr/bin -name 'squirrel-*' -printf '%f\\n' -o -path /usr/bin/update -printf '%f\\n' | sort -u")"
 helps() { local out; out="$(lxc "$1 $2")" || return 1; echo "$out"; [[ "$out" == "usage: $1"* ]]; }
 refuses() {
-    local out rc=0
+    local out rc=0 name="${1/#squirrel-update/update}"
     out="$(lxc "$1 --wrong </dev/null 2>&1")" || rc=$?
-    if [ "$rc" != 0 ] && [[ "$out" == *"usage: $1"* || "$out" == *"is not known"* ]]; then return 0; fi
+    if [ "$rc" != 0 ] && [[ "$out" == *"usage: $1"* || "$out" == *"usage: $name"* || "$out" == *"is not known"* ]]; then return 0; fi
     echo "$rc $out"; return 1
 }
 state_before="$(server_state)"
@@ -64,7 +64,7 @@ for command in $server_commands; do
 done
 echo "release after --help: $(lxc "readlink /opt/squirrel/current")"
 for command in $server_commands; do check "$command --wrong stops" refuses "$command"; done
-lxc "squirrel-rollback --wrong 2>&1" | sed 's/^/      /'
+{ lxc "squirrel-rollback --wrong 2>&1" || true; } | sed 's/^/      /'
 echo "release after --wrong: $(lxc "readlink /opt/squirrel/current")"
 check "--help and --wrong changed no release, state, backup, service or package" [ "$(server_state)" = "$state_before" ]
 # Both use the current release ($V2), which squirrel-update would accept as "already current" without the checks.
