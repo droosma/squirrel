@@ -93,7 +93,7 @@ async function show(item) {
 }
 
 /** The address, the note and the tags of the link, and the tags that Squirrel suggests. */
-function detailsPart(item) {
+function detailsPart(item, status) {
   const box = el('div', 'link-details');
   if (isHttpUrl(item.url)) {
     const address = anchor(item.url, 'url', displayUrl(item.url));
@@ -107,7 +107,7 @@ function detailsPart(item) {
   if (item.tags?.length) box.append(el('div', 'chips item-tags', ...item.tags.map((tag) => anchor(`/index.html?tag=${encodeURIComponent(tag)}`, 'chip tag', tag))));
   const suggestions = suggestionsFor(item);
   if (suggestions.length) {
-    const problem = el('p', 'status');
+    const problem = status ?? el('p', 'status');
     problem.setAttribute('role', 'status');
     const chips = el('div', 'chips item-suggestions', ...suggestions.map(({ tag, kind }) => {
       const b = el('button', `chip suggestion ${kind}`, kind === 'new' ? `+ ${tag} (new)` : `+ ${tag}`);
@@ -118,6 +118,8 @@ function detailsPart(item) {
     }));
     chips.setAttribute('aria-label', 'Suggested tags');
     box.append(chips, problem);
+  } else if (status) {
+    box.append(status);
   }
   return box;
 }
@@ -142,10 +144,11 @@ async function addTag(item, tag, box, problem) {
 }
 
 async function undoTag(before, tag, box, status, undo) {
-  undo.disabled = true;
+  const controls = [undo, ...box.querySelectorAll('.suggestion')];
+  controls.forEach((control) => { control.disabled = true; });
   const result = await patchCapture(before.id, { tags: before.tags ?? [] });
   if (!result.ok) {
-    undo.disabled = false;
+    controls.forEach((control) => { control.disabled = false; });
     status.replaceChildren(failureMessage(result), ' · ', undo);
     if (result.status === 401 || result.status === 403) await showAuthProblem($('banner'));
     return;
@@ -158,10 +161,7 @@ async function undoTag(before, tag, box, status, undo) {
 // The status element moves along, so a screen reader hears what changed in it.
 function redraw(box, item, status) {
   forgetTagsToCheck();
-  const fresh = detailsPart(item);
-  const next = fresh.querySelector('[role=status]');
-  if (next) next.replaceWith(status);
-  else fresh.append(status);
+  const fresh = detailsPart(item, status);
   const topics = box.querySelector('.item-topics');
   if (topics) fresh.append(topics);
   box.replaceWith(fresh);

@@ -624,7 +624,7 @@ async function onCreated({ id }) {
     return;
   }
   // The overview decides where it goes: a find of a post is no row of its own.
-  await loadServer(null, true);
+  await mergeCreated(item);
   refreshCount();
 }
 
@@ -714,8 +714,8 @@ async function pollOne(id, { li, baseline }) {
   return 'ok';
 }
 
-// Reads the overview up to the page that holds this row. It leaves loadSeq alone, so a "More" that runs is not dropped.
-async function refreshRow(li) {
+// The pages of the overview, for as long as the caller asks. It leaves loadSeq alone, so a "More" that runs is not dropped.
+async function* overviewPages() {
   let token = null;
   do {
     const query = buildQuery(filters, token);
@@ -728,14 +728,33 @@ async function refreshRow(li) {
     } catch {
       return;
     }
-    const entry = body.items.find((item) => item.id === li.dataset.id);
+    yield body.items;
+    token = body.continuationToken;
+  } while (token);
+}
+
+const sortKey = (item) => `${item.capturedAt}|${item.id}`;
+
+// Merges the pages up to the place of a new item, but not past the loaded rows when more pages exist.
+async function mergeCreated(created) {
+  for await (const items of overviewPages()) {
+    mergeRows(items);
+    const oldest = continuationToken === null ? '' : $('server-list').lastElementChild?.dataset.sort ?? '';
+    const end = sortKey(created) > oldest ? sortKey(created) : oldest;
+    if (items.some((item) => sortKey(item) <= end)) return;
+  }
+}
+
+// Reads the overview up to the page that holds this row.
+async function refreshRow(li) {
+  for await (const items of overviewPages()) {
+    const entry = items.find((item) => item.id === li.dataset.id);
     if (entry) {
       if (li.isConnected) updateRow(li, entry);
       return;
     }
-    const passed = body.items.some((item) => `${item.capturedAt}|${item.id}` < li.dataset.sort);
-    token = passed ? null : body.continuationToken;
-  } while (token && li.isConnected);
+    if (!li.isConnected || items.some((item) => sortKey(item) < li.dataset.sort)) return;
+  }
 }
 
 // Shows a message in the row message, unless the row shows something else (for example a save error).
@@ -1223,6 +1242,7 @@ async function callApi(method, id, body, message, { notFoundIsDone = false, busy
   const json = await res.json().catch(() => null);
   if (res.ok || (notFoundIsDone && status === 404)) {
     message.textContent = '';
+    if (method === 'PATCH' && body.tags) forgetTagsToCheck();
     refreshCount();
     return { body: json };
   }

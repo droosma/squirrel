@@ -327,6 +327,95 @@ test('two quick taps on suggested tags keep the topics and lose no tag', async (
   assert.equal(await q(`document.querySelector('#link .item-topics').textContent`), 'A topic');
 });
 
+// Holds the fetches that match, in the page, until window.release() is called.
+const holdFetch = (condition) => q(`(() => {
+  const real = window.fetch;
+  const gate = new Promise((resolve) => { window.release = resolve; });
+  window.held = 0;
+  window.fetch = async (url, init = {}) => {
+    if (${condition}) { window.held++; await gate; }
+    return real(url, init);
+  };
+})()`);
+
+async function addedRust() {
+  const suggestedTags = [{ tag: 'rust', kind: 'new' }, { tag: 'go', kind: 'new' }];
+  mock.seed([item('tagged', { steps: [{ step: 'summarise', status: 'done', result: { suggestedTags } }] })]);
+  await p.goto(`${base}/link.html?id=tagged`);
+  await p.waitFor(`document.querySelector('#link .item-suggestions button') !== null`, { what: 'the page' });
+  await q(`document.querySelector('#link .item-suggestions button').click()`);
+  await p.waitFor(`/^Added rust/.test(document.querySelector('#link .link-details [role=status]')?.textContent ?? '')`, { what: 'said' });
+}
+
+const said = `document.querySelector('#link .link-details [role=status]')`;
+
+for (const [name, breakApi, message] of [
+  ['offline', () => q(`window.fetch = async () => { throw new TypeError('offline'); }`), /offline/i],
+  ['a server error', () => q(`window.fetch = async () => new Response('{}', { status: 500 })`), /500/],
+]) {
+  test(`a second suggested tag that fails with ${name} says so and drops the old Undo`, async () => {
+    await addedRust();
+    await breakApi();
+    await q(`document.querySelector('#link .item-suggestions button').click()`);
+    await p.waitFor(`document.querySelector('#link .item-suggestions button').disabled === false && ${said}.textContent !== ''`, { what: 'the message' });
+    assert.match(await q(`${said}.textContent`), message);
+    assert.equal(await q(`${said}.querySelector('button')`), null);
+  });
+}
+
+test('a tap on another suggested tag during an undo sends nothing', async () => {
+  await addedRust();
+  await holdFetch(`init.method === 'PATCH'`);
+  await q(`${said}.querySelector('button').click()`);
+  await q(`document.querySelector('#link .item-suggestions button[aria-label$="tag go"]').click()`);
+  assert.equal(await q('window.held'), 1);
+  await q('window.release()');
+  await p.waitFor(`${said}.textContent === 'Removed rust.'`, { what: 'undone' });
+  assert.deepEqual(mock.state.items.get('tagged').tags, ['secret-tag']);
+});
+
+async function arrive(id) {
+  for (let i = 0; i < 50 && !(await q(`${row(id)} !== null`)); i++) {
+    mock.push({ type: 'created', id });
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await p.waitFor(`${row(id)} !== null`, { what: `the row of ${id}` });
+}
+
+test('a link that arrives while More is loading does not drop the More page', async () => {
+  mock.seed(Array.from({ length: 51 }, (_, i) => item(`n${i}`, { capturedAt: minutesAgo(i + 1) })));
+  mock.state.live = true;
+  await open(50);
+  await holdFetch(`String(url).includes('continuationToken')`);
+  await q(`document.getElementById('more').click()`);
+  mock.seed([item('new', { capturedAt: minutesAgo(0) })]);
+  await arrive('new');
+  await q('window.release()');
+  await p.waitFor(`${row('n50')} !== null`, { what: 'the second page' });
+  assert.equal(await q(`${row('new')} !== null`), true);
+});
+
+test('a created link with an older time takes its place between the rows of a later page', async () => {
+  mock.seed(Array.from({ length: 60 }, (_, i) => item(`n${i}`, { capturedAt: minutesAgo((i + 1) * 10) })));
+  mock.state.live = true;
+  await open(50);
+  await q(`document.getElementById('more').click()`);
+  await p.waitFor(`${row('n59')} !== null`, { what: 'the second page' });
+  mock.seed([item('old', { capturedAt: minutesAgo(555) })]);
+  await arrive('old');
+  assert.equal(await q(`${row('old')}.previousElementSibling.dataset.id`), 'n54');
+});
+
+test('a tag added in the list forgets the kept tags to check', async () => {
+  mock.seed([item('suggest', { steps: [{ step: 'summarise', status: 'done', result: { suggestedTags: [{ tag: 'rust', kind: 'new' }] } }] })]);
+  await p.goto(`${base}/index.html?item=suggest`);
+  await p.waitFor(`document.querySelector('#server-list .item-suggestions button') !== null`, { what: 'the card' });
+  await q(`sessionStorage.setItem('squirrel.tagsToCheck', JSON.stringify({ links: [], at: Date.now() }))`);
+  await q(`document.querySelector('#server-list .item-suggestions button').click()`);
+  await p.waitFor(`document.querySelector('#server-list .undo-toast') !== null`, { what: 'added' });
+  assert.equal(await q(`sessionStorage.getItem('squirrel.tagsToCheck')`), null);
+});
+
 test('each thing that left the row is on the page of the link', async () => {
   mock.seed([item('full', { title: 'Everything', note: 'my note', status: 'failed', links: [{ url: 'https://github.com/a/sure', title: 'Sure repo', status: 'confirmed' }, { url: 'https://example.org/maybe', title: 'Maybe page', status: 'guess' }], problem: { step: 'fetch', message: 'the page answered 403' }, archivedAt: '2026-01-02T00:00:00.000Z', foundVia: { id: 'other', title: 'The post' }, steps: [{ step: 'summarise', status: 'done', result: { suggestedTags: [{ tag: 'rust', kind: 'new' }] } }] }), item('other', { title: 'The post' })]);
   await p.goto(`${base}/link.html?id=full`);
