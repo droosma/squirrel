@@ -224,7 +224,7 @@ public class PromptFileTests
 
         Assert.Equal("5", PromptFile.HandlerVersion(Version(5), Version(1)));
         Assert.Equal("6", PromptFile.HandlerVersion(Version(5), Version(2)));
-        Assert.Equal(("7", "3"), (KnowledgeDistil.CurrentVersion, ItemLearnings.CurrentVersion));
+        Assert.Equal(("7", "5"), (KnowledgeDistil.CurrentVersion, ItemLearnings.CurrentVersion));
     }
 
     [Fact]
