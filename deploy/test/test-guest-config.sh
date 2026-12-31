@@ -63,4 +63,57 @@ install_claude_code >/dev/null; sum1="$(sha256sum /usr/local/bin/claude)"
 install_claude_code >/dev/null; sum2="$(sha256sum /usr/local/bin/claude)"
 check "claude runs as nobody" "su -s /bin/sh nobody -c '/usr/local/bin/claude --version'"
 check "second run keeps the binary" '[ "$sum1" = "$sum2" ]'
+
+# A download that breaks off is tried again (#1261): a fake curl, a fake script of claude.ai, no real waits.
+fake=/tmp/claude-fake
+mkdir -p "$fake/bin" "$fake/tmp"
+cat > "$fake/bin/curl" <<'STUB'
+#!/bin/sh
+out=
+while [ $# -gt 0 ]; do
+    if [ "$1" = -o ]; then out="$2"; shift; fi
+    shift
+done
+cp "$FAKE/script" "$out"
+exit "${CURL_RC:-0}"
+STUB
+cat > "$fake/script" <<'STUB'
+echo "$HOME $1" >> "$FAKE/runs"
+n=$(wc -l < "$FAKE/runs")
+if [ "$n" -le "${HANGS:-0}" ]; then sleep 30; fi
+if [ "$n" -le "${FAILS:-0}" ]; then echo "curl: (92) HTTP/2 stream 1 was not closed cleanly" >&2; exit 1; fi
+mkdir -p "$HOME/.local/bin"
+printf '#!/bin/sh\necho fake %s\n' "$1" > "$HOME/.local/bin/claude"
+STUB
+chmod +x "$fake/bin/curl"
+# claude_try <VAR=value>...: one run of install_claude_code against the fakes, with its output in $out and exit code in $rc.
+claude_try() {
+    rm -f "$fake/runs" "$fake/waits" /usr/local/bin/claude
+    rc=0
+    out="$(
+        export FAKE="$fake" PATH="$fake/bin:$PATH" TMPDIR="$fake/tmp" SQUIRREL_CLAUDE_VERSION=1.2.3
+        for v in "$@"; do export "${v?}"; done
+        sleep() { echo "$1" >> "$FAKE/waits"; }
+        timeout() { [ "$3" = 600 ] && command timeout "$1" "$2" 2 "${@:4}"; }
+        install_claude_code 2>&1
+    )" || rc=$?
+}
+runs() { wc -l 2>/dev/null < "$fake/runs" || echo 0; }
+installed() { [ "$rc" = 0 ] && [ "$(/usr/local/bin/claude)" = "fake 1.2.3" ]; }
+no_leftovers() { [ -z "$(ls -A "$fake/tmp")" ]; }
+homes() { cut -d ' ' -f 1 "$fake/runs" | sort -u | wc -l; }
+
+claude_try FAILS=1
+check "one failed download: installed" 'installed && [ "$(runs)" = 2 ] && no_leftovers'
+check "one failed download: says so" 'grep -qF "Claude Code: the download broke off, trying again (2 of 3)" <<<"$out"'
+claude_try FAILS=2
+check "two failed downloads: installed, waits 5 and 20" 'installed && [ "$(paste -sd " " "$fake/waits")" = "5 20" ]'
+check "each try has its own HOME and the same version" '[ "$(homes)" = 3 ] && [ "$(cut -d " " -f 2 "$fake/runs" | sort -u)" = 1.2.3 ]'
+claude_try FAILS=3
+check "three failures: stops" '[ "$rc" != 0 ] && [ "$(runs)" = 3 ] && [ ! -e /usr/local/bin/claude ] && no_leftovers'
+check "three failures: what failed and what to do" 'grep -qF "stream 1 was not closed cleanly" <<<"$out" && grep -qF "the Claude Code install failed 3 times" <<<"$out" && grep -qF "run the same command again" <<<"$out"'
+claude_try HANGS=1
+check "a script that hangs is stopped at its limit and tried again" 'installed && [ "$(runs)" = 2 ] && no_leftovers'
+claude_try CURL_RC=18
+check "half a script does not run" '[ "$rc" != 0 ] && [ "$(runs)" = 0 ] && no_leftovers'
 exit $fail

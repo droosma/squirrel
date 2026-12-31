@@ -160,15 +160,31 @@ install_packages() {
 
 # Claude Code from the native installer (D32), pinned, no self-update (D33). The worker runs it.
 # The installer writes to $HOME/.local: use a temporary HOME and copy the binary to /usr/local/bin, because root's home is 0700.
+# The script of claude.ai downloads the binary without a retry, so the whole step runs up to 3 times (#1261). The script
+# goes to a file first: a half download never runs.
 install_claude_code() {
-    local tmp bin
+    local version="${SQUIRREL_CLAUDE_VERSION:-stable}" work try rc wait=5 bin
     log "Installing Claude Code (pinned)"
     if [ ! -x /usr/local/bin/claude ] || [ -n "${SQUIRREL_CLAUDE_VERSION:-}" ]; then
-        tmp="$(mktemp -d)"
-        curl -fsSL https://claude.ai/install.sh | HOME="$tmp" bash -s -- "${SQUIRREL_CLAUDE_VERSION:-stable}" >/dev/null || { rm -rf "$tmp"; die "the Claude Code install failed"; }
-        bin="$(readlink -f "$tmp/.local/bin/claude")"
-        install -m 0755 -o root -g root "$bin" /usr/local/bin/claude || { rm -rf "$tmp"; die "the Claude Code binary is missing"; }
-        rm -rf "$tmp"
+        work="$(mktemp -d)"
+        for try in 1 2 3; do
+            rc=0
+            mkdir "$work/$try"
+            { curl -fsSL --retry 3 --max-time 60 -o "$work/$try/install.sh" https://claude.ai/install.sh \
+                && HOME="$work/$try" timeout -k 10 600 bash "$work/$try/install.sh" "$version"; } >"$work/$try/log" 2>&1 || rc=$?
+            [ "$rc" != 0 ] || break
+            if [ "$try" = 3 ]; then
+                tail -n 5 "$work/$try/log" >&2
+                rm -rf "$work"
+                die "the Claude Code install failed 3 times (last exit code $rc): check that this server reaches claude.ai, then run the same command again"
+            fi
+            log "Claude Code: the download broke off, trying again ($((try + 1)) of 3)"
+            sleep "$wait"
+            wait=20
+        done
+        bin="$(readlink -f "$work/$try/.local/bin/claude")"
+        install -m 0755 -o root -g root "$bin" /usr/local/bin/claude || { rm -rf "$work"; die "the Claude Code binary is missing"; }
+        rm -rf "$work"
     fi
     mkdir -p /etc/claude-code
     printf '{\n  "env": { "DISABLE_UPDATES": "1", "DISABLE_AUTOUPDATER": "1" }\n}\n' > /etc/claude-code/managed-settings.json
