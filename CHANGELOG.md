@@ -11,6 +11,24 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.29.0] - 2026-12-31
+
+A calmer overview of your links, each step of an update on your screen, and updates that no longer depend on a limit of GitHub.
+
+### Added
+
+- The API can give a short overview of the list (`GET /api/captures?view=overview`) that groups the tools and books of a post with that post; `?via=<id>` gives them. (#1157)
+- During an update from the app, Settings shows each step, how far the download is, and what is new when it is done. A failed update says at which step it stopped and which version runs. This works from the update after this one. (#1171)
+
+### Changed
+
+- The website tells that a reel or video with books gives you each book. The privacy statement says what happens to the frames of a video and what goes to Open Library. (#1079)
+- The overview is calmer: each link is a short row with an icon for its kind, its title, the minutes and what is new to learn. The finds of a post stand in a box that unfolds, days are headings, and summary, address, tags and status are on the page of the link. (#1158)
+
+### Fixed
+
+- An installation and an update no longer use the GitHub API, so its limit of requests for your address cannot stop them. An installation that cannot get the release makes no container, and a failed update tells the reason in the app. (#1176)
+
 ## [0.28.0] - 2026-12-30
 
 Squirrel now finds the tools, books and articles in a post and makes each a link of its own, shows how far your notes are, and waits with you while it restarts.

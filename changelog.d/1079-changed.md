@@ -1,1 +1,0 @@
-- The website tells that a reel or video with books gives you each book. The privacy statement says what happens to the frames of a video and what goes to Open Library. (#1079)

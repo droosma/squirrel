@@ -1,1 +1,0 @@
-- The API can give a short overview of the list (`GET /api/captures?view=overview`) that groups the tools and books of a post with that post; `?via=<id>` gives them. (#1157)
