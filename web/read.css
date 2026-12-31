@@ -39,7 +39,7 @@ button.read-word:focus-visible .mark { background: var(--fill); width: 4px; marg
 .read-word[data-size="small"] .line { font-size: clamp(1.6rem, 7vw, 2.6rem); }
 .read-word[data-size="large"] .line { font-size: clamp(2.4rem, 12vw, 4.8rem); }
 .read-word .line.long { font-size: clamp(1.3rem, 6vw, 2.6rem); }
-.line.head { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 0.3em; }
+.line.head #before-text, .line.head #letter, .line.head #after-text { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 0.3em; }
 .pivot { position: absolute; top: 0; left: var(--anchor); white-space: pre; transform: translate(-50%, -50%); color: var(--pivot); }
 .part { position: absolute; top: 0; color: var(--fg); }
 .part.before { right: 100%; }
