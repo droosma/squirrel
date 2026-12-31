@@ -1,0 +1,1 @@
+- The installation tries again when the download of Claude Code breaks off (#1261)
