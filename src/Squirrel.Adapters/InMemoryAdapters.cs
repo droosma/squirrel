@@ -1077,6 +1077,15 @@ public sealed class InMemoryProcessingQueue(TimeProvider time) : IProcessingQueu
         }
     }
 
+    public Task<int> CountDueOrLeasedAsync(IReadOnlyList<string?> lanes, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            var now = time.GetUtcNow();
+            return Task.FromResult(jobs.Count(j => lanes.Contains(j.Message.Lane) && (j.LeaseToken is not null || j.VisibleAt <= now)));
+        }
+    }
+
     public Task<bool> PoisonAsync(QueueJob job, CancellationToken cancellationToken) =>
         Task.FromResult(WithLease(job, held =>
         {

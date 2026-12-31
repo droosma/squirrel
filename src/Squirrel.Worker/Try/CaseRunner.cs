@@ -7,7 +7,7 @@ namespace Squirrel.Worker;
 public sealed record CaseScore(string Case, string Step, int Run, int Expected, int Found, IReadOnlyList<string> Missing,
     IReadOnlyList<string> Unexpected, CaseCost Cost);
 
-public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment, ExtractKinds kinds, IProcessingQueue queue)
+public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment, ExtractKinds kinds, IJobQueries jobs)
 {
     private const string Learnings = "learnings";
     private const string Together = "together";
@@ -41,7 +41,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
             }
         }
 
-        var claude = new TryClaude(environment.Cli, ReadOnlyStore.Over(queue), QueueLanes.Parse(environment.Lanes), environment.Poll, output);
+        var claude = new TryClaude(environment, jobs);
         var texts = new Dictionary<string, CaseText>(StringComparer.Ordinal);
         var errors = new List<string>();
         foreach (var url in cases.SelectMany(c => (c.Together ?? []).Select(t => t[0]).Prepend(c.Url)).Distinct())
