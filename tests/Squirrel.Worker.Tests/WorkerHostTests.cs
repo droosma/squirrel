@@ -120,7 +120,7 @@ public class WorkerHostTests
         Assert.Equal(2, articleSteps[2].Result!.Value.GetProperty("suggestedTags").GetArrayLength()); // the fake also proposes a new tag
         Assert.Empty(article.Tags);
         Assert.NotNull(await host.Services.GetRequiredService<IContentStore>().ReadAsync(articleId, Artifacts.Text, CancellationToken.None));
-        Assert.NotNull(await host.Services.GetRequiredService<IContentStore>().ReadAsync(articleId, Artifacts.Reading, CancellationToken.None));
+        Assert.NotEmpty(await host.Services.GetRequiredService<IContentStore>().ReadAsync(articleId, Artifacts.Reading, CancellationToken.None) ?? "");
         Assert.Equal(("needs-extractor", (string?)null), (reel.Status, reel.Summary));
         Assert.StartsWith("No Instagram caption", reelSteps[^1].Error);
         Assert.Single(cli.Calls);
@@ -198,7 +198,7 @@ public class WorkerHostTests
 
         await host.StopAsync();
 
-        Assert.NotNull(await content.ReadAsync("old", Artifacts.Reading, CancellationToken.None));
+        Assert.NotEmpty(await content.ReadAsync("old", Artifacts.Reading, CancellationToken.None) ?? "");
     }
 
     [Fact]

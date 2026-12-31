@@ -65,17 +65,19 @@ public class ReadingRuleTests
     }
 
     [Theory]
-    [InlineData("<p>Share this with a friend. <button>Go</button></p>")]
-    [InlineData("<p>Please sign in to continue reading. <button>Go</button></p>")]
-    [InlineData("<p>Follow us on the network. <button>Go</button></p>")]
-    [InlineData("<p>We use cookies to count visits. <button>Go</button></p>")]
+    [InlineData("<p>Share this with a friend. <input></p>")]
+    [InlineData("<p>Please sign in to continue reading. <input></p>")]
+    [InlineData("<p>Follow us on the network. <input></p>")]
+    [InlineData("<p>We use cookies to count visits. <input></p>")]
     [InlineData("<div>Subscribe</div>")]
     [InlineData("<p>Share this article</p>")]
     [InlineData("<div>You may also like:</div>")]
     [InlineData("<p>Deel dit artikel</p>")]
     [InlineData("<p>Meld je aan voor de brief. <input></p>")]
-    [InlineData("<p>Volg ons voor meer. <button>Go</button></p>")]
-    [InlineData("<p>Wij gebruiken cookies. <span role=\"button\">Go</span></p>")]
+    [InlineData("<p>Volg ons voor meer. <input type=\"Email\"></p>")]
+    [InlineData("<p>Wij gebruiken cookies. <textarea></textarea></p>")]
+    [InlineData("<p>Sign up for updates <input type=\"tel\"></p>")]
+    [InlineData("<div><p>Sign up for updates</p><div role=\"form\"><p><input type=\"search\"></p></div></div>")]
     [InlineData("<p>Lees ook: <a href=\"/compost\">zo maak je goede compost</a></p>")]
     [InlineData("<p><a href=\"/next\">Read next: the beekeepers</a></p>")]
     [InlineData("<h2>Read next</h2><ul><li><a href=\"/a\">Another story about the garden</a></li><li><a href=\"/b\">A second one</a></li></ul>")]
@@ -236,7 +238,7 @@ public class ReadingRuleTests
     [Fact]
     public void A_long_block_with_a_button_in_a_small_box_stays()
     {
-        var result = Build($"<p>{Filler} Sign up for news. <span><button>Go</button></span></p>");
+        var result = Build($"<p>{Filler} Sign up for news. <span><input></span></p>");
 
         Assert.Equal(["paragraph: " + Filler + " Sign up for news."], Lines(result));
     }
@@ -260,21 +262,6 @@ public class ReadingRuleTests
         var result = Build($"<p>{Filler} See x{sup}.</p>");
 
         Assert.Equal(["paragraph: " + Filler + $" See {word}."], Lines(result));
-    }
-
-    [Theory]
-    [InlineData(".")]
-    [InlineData("!")]
-    [InlineData("?")]
-    [InlineData("…")]
-    [InlineData("。")]
-    [InlineData("！")]
-    [InlineData("？")]
-    [InlineData(":")]
-    [InlineData("：")]
-    public void A_dated_line_with_an_end_mark_is_no_byline(string mark)
-    {
-        Assert.Equal(2, Build($"<p>By Sam on 3 March 2026{mark}</p><p>{Filler}</p>").Version.Blocks.Count);
     }
 
     [Theory]
@@ -372,17 +359,17 @@ public class ReadingRuleTests
     }
 
     [Fact]
-    public void A_dated_line_of_a_list_stays_and_a_date_alone_goes()
+    public void A_list_item_is_never_a_byline()
     {
         var result = Build($"<ul><li>3 March 2026: the seeds arrive</li><li>4 March 2026</li></ul><p>{Filler}</p>");
 
-        Assert.Equal(["item: 3 March 2026: the seeds arrive", "paragraph: " + Filler], Lines(result));
+        Assert.Equal(["item: 3 March 2026: the seeds arrive", "item: 4 March 2026", "paragraph: " + Filler], Lines(result));
     }
 
     [Fact]
     public void The_sentences_that_a_rule_takes_out_are_counted()
     {
-        var result = Build($"<p>{Filler}<sup><a href=\"#n\">1</a></sup></p><aside><p>This side remark is gone now.</p></aside><p>Follow us on every network. <button>Go</button></p>");
+        var result = Build($"<p>{Filler}<sup><a href=\"#n\">1</a></sup></p><aside><p>This side remark is gone now.</p></aside><p>Follow us on every network. <input></p>");
 
         Assert.Equal(["This side remark is gone now.", "Follow us on every network."], result.RemovedSentences);
         Assert.Equal(2, result.Summary()["removedSentences"]!.GetValue<int>());
@@ -587,7 +574,6 @@ public class ReadingRuleTests
 
     [Theory]
     [InlineData("<p><a href=\"/next\">Read more</a></p>")]
-    [InlineData("<p>Sign up for updates <button>Go</button></p>")]
     [InlineData("<div><h3>Sign up for updates</h3><form><input></form></div>")]
     [InlineData("<div><p>Sign up for updates</p><form><input><button>Go</button></form></div>")]
     public void Words_that_are_also_in_an_article_count_with_a_link_a_form_or_a_button(string html)
@@ -614,7 +600,7 @@ public class ReadingRuleTests
     [InlineData("<p>Leestijd: 4 minuten</p>", 1)]
     public void Only_a_reading_time_is_a_byline(string line, int blocks)
     {
-        Assert.Equal(blocks, Build($"{line}<p>{Filler}</p>").Version.Blocks.Count);
+        Assert.Equal(blocks, Build($"{line}<p>{Filler}</p>", author: "Sam").Version.Blocks.Count);
     }
 
     [Theory]
@@ -641,8 +627,8 @@ public class ReadingRuleTests
     }
 
     [Theory]
-    [InlineData("<table><tr><td>North<br>South</td></tr></table>", "table: North South")]
-    [InlineData("<table><tr><td><div>41 mm</div><div>April</div></td></tr></table>", "table: 41 mm April")]
+    [InlineData("<table><tr><td>North<br>South</td><td>41</td></tr></table>", "table: North South | 41")]
+    [InlineData("<table><tr><td><div>41 mm</div><div>April</div></td><td>x</td></tr></table>", "table: 41 mm April | x")]
     [InlineData("<figure><figcaption>A gauge.<br><!-- by -->Photo: <em>Sam</em>[1]</figcaption></figure>", "caption: A gauge. Photo: Sam")]
     public void A_line_break_or_a_block_in_a_cell_or_a_caption_is_a_space(string html, string line)
     {
@@ -654,8 +640,114 @@ public class ReadingRuleTests
     [Fact]
     public void A_line_break_in_a_table_caption_is_a_space()
     {
-        var result = Build($"<p>{Filler}</p><table><caption>Rain<br>by month</caption><tr><td>41</td></tr></table>");
+        var result = Build($"<p>{Filler}</p><table><caption>Rain<br>by month</caption><tr><td>41</td><td>42</td></tr></table>");
 
-        Assert.Equal(["paragraph: " + Filler, "caption: Rain by month", "table: 41"], Lines(result));
+        Assert.Equal(["paragraph: " + Filler, "caption: Rain by month", "table: 41 | 42"], Lines(result));
+    }
+
+    [Theory]
+    [InlineData("<input type=\"checkbox\">")]
+    [InlineData("<input type=\"submit\">")]
+    [InlineData("<select><option>One</option></select>")]
+    [InlineData("<button>Go</button>")]
+    [InlineData("<span role=\"button\">Go</span>")]
+    [InlineData("<form><button>Go</button></form>")]
+    public void A_control_in_which_no_person_types_asks_nothing(string control)
+    {
+        var result = Build($"<p>{Filler}</p><div><p>Sign up for updates</p>{control}</div>");
+
+        Assert.Equal("paragraph: Sign up for updates", Lines(result)[1]);
+    }
+
+    [Theory]
+    [InlineData("<div><button aria-expanded=\"false\">Why?</button><p>So it is.</p></div>", "H3")]
+    [InlineData("<h4><button>Why?</button></h4> <!-- answer --> <p>So it is.</p>", "H4")]
+    [InlineData("<div><h2><button><span>Why?</span></button> +</h2></div><div><p>So it is.</p></div>", "H2")]
+    [InlineData("<details><summary><button>Why?</button></summary>So it is.</details>", "H3")]
+    [InlineData("<div><span></span><button aria-expanded=\"true\">Why?</button><div>So it is.</div></div>", "H3")]
+    public void A_button_above_a_block_of_text_is_its_heading(string html, string heading)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+
+        Assert.Equal(1, ReadingVersion.Mark(document));
+        Assert.Equal(heading, document.QuerySelector("h2,h3,h4")!.TagName);
+        Assert.StartsWith("Why?", document.QuerySelector("h2,h3,h4")!.TextContent);
+        Assert.Null(document.QuerySelector(heading == "H3" ? "button" : "h2 button,h4 button"));
+    }
+
+    [Theory]
+    [InlineData("<div><button>Why?</button><p>So it is.</p></div>")]
+    [InlineData("<div><button aria-expanded=\"false\"><img></button><p>So it is.</p></div>")]
+    [InlineData("<div><button aria-expanded=\"false\" aria-label=\"Copy code\">Why?</button><p>So it is.</p></div>")]
+    [InlineData("<h2>Set it up <button>?</button> now</h2><p>So it is.</p>")]
+    [InlineData("<div><button aria-expanded=\"false\">Why?</button></div>")]
+    [InlineData("<div><button aria-expanded=\"false\">Why?</button> and so on</div>")]
+    [InlineData("<div><button aria-expanded=\"false\">Why?</button><span>and so on</span></div>")]
+    [InlineData("<div>Ask <button aria-expanded=\"false\">why</button><p>So it is.</p></div>")]
+    [InlineData("<div><em>Ask</em><button aria-expanded=\"false\">why</button><p>So it is.</p></div>")]
+    [InlineData("<p>Press <button aria-expanded=\"false\">i</button></p><p>So it is.</p>")]
+    [InlineData("<div><button aria-expanded=\"false\">Why?</button><div></div></div>")]
+    public void A_button_that_opens_no_block_of_text_is_no_heading(string html)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+
+        Assert.Equal(0, ReadingVersion.Mark(document));
+        Assert.Null(document.QuerySelector("h3"));
+    }
+
+    [Fact]
+    public void A_page_that_is_itself_a_control_is_marked_without_an_error()
+    {
+        var document = new HtmlParser().ParseDocument("<html role=\"form\"><body><p>Sign up for updates</p></body></html>");
+        var button = new HtmlParser().ParseDocument("<html role=\"button\"><body><p>Sign up for updates</p></body></html>");
+
+        Assert.Equal(0, ReadingVersion.Mark(document));
+        Assert.Equal(0, ReadingVersion.Mark(button));
+    }
+
+    [Theory]
+    [InlineData("<p>Read more <a href=\"/a\">here</a></p>", 0)]
+    [InlineData("<p>Read more: <a href=\"/a\">the <em>beekeepers</em></a> »</p>", 0)]
+    [InlineData("<p>Read more about <a href=\"/a\"><img></a></p>", 1)]
+    [InlineData("<p>Read more about <a href=\"/a\">closures</a> first</p>", 1)]
+    public void A_line_for_other_articles_ends_with_its_link(string html, int blocks)
+    {
+        Assert.Equal(1 + blocks, Build($"<p>{Filler}</p>{html}").Version.Blocks.Count);
+    }
+
+    [Theory]
+    [InlineData("<p>Written by Sam Field, published 3rd March 2026 at 10:00</p>", 2)]
+    [InlineData("<p>Written by Sam Field | published 3rd March 2026, 10:00 am · 4 min read</p>", 1)]
+    [InlineData("<p>Geschreven door Sam Field · bijgewerkt op 3 mei 2026 · leestijd: 4 min</p>", 1)]
+    [InlineData("<p>Updated on Mar. 3rd, 2026</p>", 1)]
+    [InlineData("<p>3/3/2026</p>", 1)]
+    [InlineData("<p>Published on</p>", 2)]
+    [InlineData("<p>12 decks 2026</p>", 2)]
+    public void A_byline_has_nothing_but_the_author_the_date_and_the_reading_time(string line, int blocks)
+    {
+        Assert.Equal(blocks, Build($"{line}<p>{Filler}</p>", author: "Sam Field").Version.Blocks.Count);
+    }
+
+    [Theory]
+    [InlineData("<pre><div>a</div><div><span>b</span></div></pre>", "code: a\nb")]
+    [InlineData("<pre><div>a\n</div><!-- next --><div>b</div></pre>", "code: a\nb")]
+    [InlineData("<pre>a<div>b</div>c</pre>", "code: a\nb\nc")]
+    public void A_block_element_in_a_code_block_is_a_line_of_its_own(string html, string block)
+    {
+        Assert.Equal(block, Lines(Build($"<p>{Filler}</p>{html}"))[1]);
+    }
+
+    [Fact]
+    public void Many_code_blocks_are_done_quickly()
+    {
+        var html = "<article>" + string.Concat(Enumerable.Repeat("<div><button>Copy</button><pre>run</pre></div>\n<div><span>Shell</span></div><pre>run</pre>\n", 1500)) + "</article>";
+        var document = new HtmlParser().ParseDocument(html);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        ReadingVersion.Mark(document);
+        var result = Build(document.Body!.InnerHtml);
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"{clock.Elapsed}");
+        Assert.Equal(3000, result.Version.Blocks.Count(b => b.Kind == "code"));
     }
 }
