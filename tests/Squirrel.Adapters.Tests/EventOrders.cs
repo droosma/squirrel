@@ -45,7 +45,8 @@ public sealed class OrderFailedException(int number, IReadOnlyList<string> order
 /// <summary>
 /// Runs random orders of the events of a model against the real code and checks the rules of the model after each event.
 /// An order comes from its number only, so a failure can be run again. SQUIRREL_ORDERS sets how many numbers run,
-/// SQUIRREL_ORDER runs one number.
+/// SQUIRREL_ORDER runs one number. With <c>atOnce</c> over 1, orders run side by side, so each world needs stores of its own; the
+/// failure that is reported is still the one of the lowest number.
 /// </summary>
 public static class EventOrders
 {
@@ -60,20 +61,41 @@ public static class EventOrders
         int.TryParse(Environment.GetEnvironmentVariable(variable), CultureInfo.InvariantCulture, out var value) ? value : null;
 
     public static async Task CheckAsync<TWorld>(Func<Task<TWorld>> create, IReadOnlyList<OrderEvent<TWorld>> events, int length,
-        Func<TWorld, Task> rules, Func<TWorld, Task>? atEnd = null, IEnumerable<int>? numbers = null)
+        Func<TWorld, Task> rules, Func<TWorld, Task>? atEnd = null, IEnumerable<int>? numbers = null, int atOnce = 1)
         where TWorld : IAsyncDisposable
     {
-        foreach (var number in numbers ?? Numbers)
+        var lowest = int.MaxValue;
+        (int Number, List<OrderEvent<TWorld>> Order, Exception Cause)? first = null;
+        var found = new Lock();
+        await Parallel.ForEachAsync(numbers ?? Numbers, new ParallelOptions { MaxDegreeOfParallelism = atOnce }, async (number, _) =>
         {
+            // After a failure, only a lower number can change the result.
+            if (number > Volatile.Read(ref lowest))
+            {
+                return;
+            }
+
             var random = new Random(number);
             var order = Enumerable.Range(0, length).Select(_ => events[random.Next(events.Count)]).ToList();
             if (await FailureAsync(order) is not { } failure)
             {
-                continue;
+                return;
             }
 
-            var shortest = await ShortenAsync(failure);
-            throw new OrderFailedException(number, [.. shortest.Order.Select(e => e.Name)], shortest.Cause);
+            lock (found)
+            {
+                if (first is null || number < first.Value.Number)
+                {
+                    first = (number, failure.Order, failure.Cause);
+                    Volatile.Write(ref lowest, number);
+                }
+            }
+        });
+
+        if (first is { } failed)
+        {
+            var shortest = await ShortenAsync((failed.Order, failed.Cause));
+            throw new OrderFailedException(failed.Number, [.. shortest.Order.Select(e => e.Name)], shortest.Cause);
         }
 
         async Task<(List<OrderEvent<TWorld>> Order, Exception Cause)?> FailureAsync(List<OrderEvent<TWorld>> order)

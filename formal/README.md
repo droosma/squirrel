@@ -174,4 +174,4 @@ The tables name each event of a model that is no event of its own in the random 
 | The host finds that the user is now the instance owner, and does not delete | It needs items with no owner, and the world of the test has none. So the instance owner is an ordinary user. |
 | The events of the account `d` | The test has no second account for `p2`. A user who can be deleted adds a login also without it: the user of `a`. |
 
-An order comes from its number. `SQUIRREL_ORDERS` sets how many numbers run (default 200; the nightly workflow `orders` runs 5000). A failure prints its number and the shortest order that still fails. `SQUIRREL_ORDER=<number>` runs that one again. The runner is [EventOrders.cs](../tests/Squirrel.Adapters.Tests/EventOrders.cs).
+An order comes from its number. The `Logins` test runs four orders side by side, each with stores of its own. `SQUIRREL_ORDERS` sets how many numbers run (default 200; the nightly workflow `orders` runs 5000). A failure prints its number and the shortest order that still fails. `SQUIRREL_ORDER=<number>` runs that one again. The runner is [EventOrders.cs](../tests/Squirrel.Adapters.Tests/EventOrders.cs).

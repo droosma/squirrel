@@ -49,6 +49,36 @@ public class EventOrdersTests
         Assert.Equal(["add"], failure.Order);
     }
 
+    [Fact]
+    public async Task Orders_side_by_side_report_the_lowest_number_that_fails()
+    {
+        var higherFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var made = 0;
+        OrderEvent<Counter>[] events =
+        [
+            new("fail", async c =>
+            {
+                // The world of the first order fails only after the second one did.
+                if (c.Value == 1)
+                {
+                    await higherFailed.Task;
+                }
+                else
+                {
+                    higherFailed.TrySetResult();
+                }
+
+                throw new RuleBrokenException("Never");
+            }),
+        ];
+
+        var failure = await Assert.ThrowsAsync<OrderFailedException>(() => EventOrders.CheckAsync(
+            () => Task.FromResult(new Counter { Value = Interlocked.Increment(ref made) }), events, 1, _ => Task.CompletedTask,
+            numbers: [1, 2], atOnce: 2));
+
+        Assert.Equal(1, failure.Number);
+    }
+
     private sealed class BrokenWorld : IAsyncDisposable
     {
         public bool Broke;
