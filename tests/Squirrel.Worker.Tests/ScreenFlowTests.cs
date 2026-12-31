@@ -124,6 +124,38 @@ public sealed class ScreenFlowTests : IDisposable
     }
 
     [Theory]
+    [InlineData("no media asked")]
+    [InlineData("no media found")]
+    [InlineData("download failed")]
+    public async Task The_screen_text_of_a_run_without_media_is_not_stored(string media)
+    {
+        var item = await SaveAsync();
+        var download = new Download(_ => media == "download failed" ? throw new InvalidOperationException("no network") : null);
+
+        await Step(Recognises(), new Blind(asks: media != "no media asked"), download).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Null(await StoredAsync());
+    }
+
+    /// <summary>A screen reader that gives a block without the video.</summary>
+    private sealed class Blind(bool asks) : IPostReader
+    {
+        public string Source => PostSources.Screen;
+
+        public bool CanRead(CaptureItem item) => true;
+
+        public async Task<IReadOnlyList<PostBlock>> ReadAsync(PostSource source, CancellationToken ct)
+        {
+            if (asks)
+            {
+                await ((Task)source.Media(ct)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+
+            return [new PostBlock(Source, "Dune")];
+        }
+    }
+
+    [Theory]
     [InlineData(StepStatus.BlockedAuth)]
     [InlineData(StepStatus.BlockedQuota)]
     public async Task A_login_or_limit_failure_blocks_the_step_and_leaves_no_file(string status)
