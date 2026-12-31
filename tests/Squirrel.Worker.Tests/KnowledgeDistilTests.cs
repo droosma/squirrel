@@ -92,7 +92,7 @@ public class KnowledgeDistilTests
 
         await Distil(deleting, new ClaudeOptions { Model = "sonnet" }).RunAsync(new PipelineContext(item) { Text = "Page." }, Ct);
         Assert.NotNull(delete);
-        await delete.WaitAsync(TimeSpan.FromSeconds(30));
+        await delete.WaitAsync(TestWait.Hang);
 
         Assert.Empty(await store.ListTopicsAsync(Me, null, Ct));
         Assert.Empty(await store.FindEntityCandidatesAsync(Me, "Ada", 5, Ct));

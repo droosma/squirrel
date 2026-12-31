@@ -580,7 +580,7 @@ public class JobProcessorTests
         var slow = new FakeHandler(PipelineSteps.Fetch, "Slow", c =>
         {
             started.SetResult();
-            release.Wait(TimeSpan.FromSeconds(10));
+            release.Wait(TestWait.Hang);
             c.Page = new FetchedPage(new Uri(c.Item.Url), "text/html", "x");
             return StepOutcome.Done([]);
         });
@@ -590,20 +590,19 @@ public class JobProcessorTests
         await Enqueue("a");
 
         var run = Task.Run(() => slowProcessor.ProcessNextAsync(CancellationToken.None));
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await started.Task.WaitAsync(TestWait.Hang);
         // The first third of the lease: no renewal yet. Then each third renews once (a step before the timer exists is lost, so repeat it).
         var beforeTheHandler = counting.Renewals;
         leaseTime.Advance(TimeSpan.FromMilliseconds(99));
         Assert.Equal(beforeTheHandler, counting.Renewals);
-        for (var steps = 0; counting.Renewals < beforeTheHandler + 3; steps++)
+        await TestWait.UntilAsync(() =>
         {
-            Assert.True(steps < 10_000, "the lease was not renewed");
             leaseTime.Advance(TimeSpan.FromMilliseconds(100));
-            await Task.Delay(1); // a real pause: a busy loop can starve the renewal task on a small CI runner
-        }
+            return counting.Renewals >= beforeTheHandler + 3;
+        });
 
         release.Set();
-        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        await run.WaitAsync(TestWait.Hang);
         Assert.Empty(queue.Messages);
         Assert.Equal("processed", (await Stored("a")).Status);
     }
@@ -612,16 +611,23 @@ public class JobProcessorTests
     public async Task A_renewal_that_finds_the_lease_lost_stops_the_run_and_leaves_the_job()
     {
         var waiting = new WaitingHandler();
-        var lossy = new RenewCountingQueue(queue) { Held = 2 };
+        var lossy = new RenewCountingQueue(queue);
+        var leaseTime = new FakeTimeProvider(time.Now);
         var waitRunner = new PipelineRunner(new HandlerRegistry([waiting], [PipelineSteps.Fetch]), store, store, store, time, NullLogger<PipelineRunner>.Instance);
-        var lossyProcessor = new JobProcessor(lossy, store, store, waitRunner, new WorkerOptions { Lease = TimeSpan.FromMilliseconds(300) }, time, NullLogger<JobProcessor>.Instance);
+        var lossyProcessor = new JobProcessor(lossy, store, store, waitRunner, new WorkerOptions { Lease = TimeSpan.FromMilliseconds(300) }, leaseTime, NullLogger<JobProcessor>.Instance);
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
         await Enqueue("a");
 
         var run = lossyProcessor.ProcessNextAsync(CancellationToken.None);
+        await waiting.Started.Task.WaitAsync(TestWait.Hang);
+        lossy.Held = 0;
+        await TestWait.UntilAsync(() =>
+        {
+            leaseTime.Advance(TimeSpan.FromMilliseconds(100));
+            return waiting.Cancelled.Task.IsCompleted;
+        });
 
-        Assert.True(await run.WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.True(waiting.Cancelled);
+        Assert.True(await run.WaitAsync(TestWait.Hang));
         Assert.Single(queue.Messages);
         Assert.Equal("processing", (await Stored("a")).Status); // the new claimer runs it again
     }
@@ -711,7 +717,8 @@ public class JobProcessorTests
         var handler = new FakeHandler(PipelineSteps.Fetch, "Fetch", c =>
         {
             slowRenewals.Hold();
-            for (var steps = 0; !slowRenewals.InFlight.Task.IsCompleted && steps < 10_000; steps++)
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (!slowRenewals.InFlight.Task.IsCompleted && waited.Elapsed < TestWait.Hang)
             {
                 leaseTime.Advance(TimeSpan.FromMilliseconds(100));
                 Thread.Sleep(1);
@@ -725,7 +732,7 @@ public class JobProcessorTests
         await store.CreateIfAbsentAsync(Items.New("a"), CancellationToken.None);
         await Enqueue("a");
 
-        await processorWithSlow.ProcessNextAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+        await processorWithSlow.ProcessNextAsync(CancellationToken.None).WaitAsync(TestWait.Hang);
 
         Assert.True(slowRenewals.InFlight.Task.IsCompleted);
         Assert.Equal(1, slowRenewals.MostAtOnce);
@@ -745,7 +752,9 @@ public class JobProcessorTests
 /// <summary>A handler that waits until the run is cancelled.</summary>
 internal sealed class WaitingHandler : IHandler
 {
-    public bool Cancelled { get; private set; }
+    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public string Step => PipelineSteps.Fetch;
 
@@ -759,11 +768,12 @@ internal sealed class WaitingHandler : IHandler
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+            Started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
         }
         catch (OperationCanceledException)
         {
-            Cancelled = true;
+            Cancelled.TrySetResult();
             throw;
         }
 

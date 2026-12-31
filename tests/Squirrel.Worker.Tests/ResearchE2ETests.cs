@@ -25,7 +25,7 @@ public partial class ResearchE2ETests : IAsyncLifetime
 {
     private const string Me = "github:42";
     private const string Other = "github:43";
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan Limit = TestWait.Hang;
 
     private string connectionString = null!;
 

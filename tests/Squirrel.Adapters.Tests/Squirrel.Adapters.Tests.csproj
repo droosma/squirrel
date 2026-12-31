@@ -30,4 +30,8 @@
     </PackageReference>
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\TestWait.cs" Link="TestWait.cs" />
+  </ItemGroup>
+
 </Project>

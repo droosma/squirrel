@@ -162,7 +162,7 @@ public sealed class StoredSettingsTests : IDisposable
             await db.Database.MigrateAsync();
         }
 
-        await app.Stopped.Task.WaitAsync(SettingsWatcher.Interval * 6);
+        await app.Stopped.Task.WaitAsync(TestWait.Hang);
     }
 
     [Fact]
@@ -180,11 +180,11 @@ public sealed class StoredSettingsTests : IDisposable
         await watcher.StartAsync(CancellationToken.None);
 
         await store.WriteAsync(new Dictionary<string, StoredSetting?>(), CancellationToken.None);
-        await asked.Task.WaitAsync(SettingsWatcher.Interval * 4);
+        await asked.Task.WaitAsync(TestWait.Hang);
         Assert.False(app.Stopped.Task.IsCompleted);
         idle.SetResult();
 
-        await app.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await app.Stopped.Task.WaitAsync(TestWait.Hang);
     }
 
     [Theory]

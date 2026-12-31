@@ -89,6 +89,10 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Contains($"\"error\":\"{error}\"", body);
     }
 
+    /// <summary>Returns when a new request of the user is refused: the merge or the delete has shut the user out.</summary>
+    private static Task Refused(HttpClient user) =>
+        TestWait.UntilAsync(async () => (await user.GetAsync("/api/tags")).StatusCode == HttpStatusCode.Forbidden);
+
     private static Task<HttpResponseMessage> Capture(HttpClient client, string id, string url) => Post(client, "/api/captures",
         $$"""{"schemaVersion":2,"id":"{{id}}","url":"{{url}}","capturedAt":"2026-12-28T11:00:00.000Z","client":"pwa/1"}""");
 
@@ -551,15 +555,11 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Equal(Landing("offer"), await Add(me, "88"));
         var body = new SlowContent("""{"schemaVersion":2,"id":"a2b3c4d5-0000-4000-8000-000000000003","url":"https://example.com/slow","capturedAt":"2026-12-28T11:00:00.000Z","client":"pwa/1"}""");
         var running = other.PostAsync("/api/captures", body);
-        await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await body.Started.Task.WaitAsync(TestWait.Hang);
 
         var merge = me.PostAsync("/api/logins/merge", null);
 
-        using var limit = new CancellationTokenSource(10000);
-        while ((await other.GetAsync("/api/tags", limit.Token)).StatusCode != HttpStatusCode.Forbidden)
-        {
-            await Task.Delay(20, limit.Token);
-        }
+        await Refused(other);
 
         Assert.False(merge.IsCompleted);
         body.Finish.SetResult();
@@ -582,13 +582,9 @@ public sealed class LoginRouteTests : LoginHost
         Assert.Equal(Landing("offer"), await Add(me, "88"));
         var body = new SlowContent("""{"schemaVersion":2,"id":"a2b3c4d5-0000-4000-8000-000000000005","url":"https://example.com/slow","capturedAt":"2026-12-28T11:00:00.000Z","client":"pwa/1"}""");
         var running = other.PostAsync("/api/captures", body);
-        await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await body.Started.Task.WaitAsync(TestWait.Hang);
         var merge = me.PostAsync("/api/logins/merge", null);
-        using var limit = new CancellationTokenSource(10000);
-        while ((await other.GetAsync("/api/tags", limit.Token)).StatusCode != HttpStatusCode.Forbidden)
-        {
-            await Task.Delay(20, limit.Token);
-        }
+        await Refused(other);
 
         if (block)
         {
@@ -666,9 +662,10 @@ public sealed class LoginRouteTests : LoginHost
         var (other, _) = await SignInWithCookie(host, "88");
         var body = new SlowContent("""{"schemaVersion":2,"id":"a2b3c4d5-0000-4000-8000-000000000007","url":"https://example.com/slow","capturedAt":"2026-12-28T11:00:00.000Z","client":"pwa/1"}""");
         var running = other.PostAsync("/api/captures", body);
-        await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await body.Started.Task.WaitAsync(TestWait.Hang);
 
         var delete = me.DeleteAsync("/api/users/github/88");
+        await Refused(other);
 
         Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(500)));
         body.Finish.SetResult();
@@ -688,15 +685,16 @@ public sealed class LoginRouteTests : LoginHost
         var (other, _) = await SignInWithCookie(host, "88");
         var body = new SlowContent("""{"schemaVersion":2,"id":"a2b3c4d5-0000-4000-8000-000000000009","url":"https://example.com/slow","capturedAt":"2026-12-28T11:00:00.000Z","client":"pwa/1"}""");
         var running = other.PostAsync("/api/captures", body);
-        await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await body.Started.Task.WaitAsync(TestWait.Hang);
         var delete = Own(host).DeleteAsync("/api/users/github/88");
+        await Refused(other);
         Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(500)));
 
         Assert.Equal(LoginChange.Done, await store.AddAsync(new UserLogin("aad", "90", Other, null, time.GetUtcNow(), false), default));
         body.Finish.SetResult();
         await running;
 
-        await AssertError(delete.WaitAsync(TimeSpan.FromSeconds(10)), HttpStatusCode.Conflict, "owns-legacy-items");
+        await AssertError(delete.WaitAsync(TestWait.Hang), HttpStatusCode.Conflict, "owns-legacy-items");
         Assert.Contains(await store.ListAsync(default), u => u.UserId == "88" && u.Status == UserStatus.Blocked);
         Assert.NotNull(await items.GetAsync(new OwnerScope(Other, true), "old", default));
     }
@@ -720,14 +718,15 @@ public sealed class LoginRouteTests : LoginHost
             return release.Task;
         };
         var merge = me.PostAsync("/api/logins/merge", null);
-        await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await held.Task.WaitAsync(TestWait.Hang);
 
         var delete = admin.DeleteAsync($"/api/users/{Me.Provider}/{Uri.EscapeDataString(Me.UserId)}");
+        await Refused(me);
 
         Assert.NotSame(delete, await Task.WhenAny(delete, Task.Delay(500)));
         release.SetResult();
-        Assert.Equal(HttpStatusCode.Forbidden, (await merge.WaitAsync(TimeSpan.FromSeconds(10))).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await delete.WaitAsync(TimeSpan.FromSeconds(10))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await merge.WaitAsync(TestWait.Hang)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await delete.WaitAsync(TestWait.Hang)).StatusCode);
         Assert.Equal(["88", "89"], (await store.ListAsync(default)).Select(u => u.UserId).Order());
         Assert.Null(await store.FindAsync(Me.Provider, Me.UserId, Both, default));
         var captures = await host.Services.GetRequiredService<ICaptureStore>().ListAsync(new OwnerScope(Me, false),
@@ -742,7 +741,7 @@ public sealed class LoginRouteTests : LoginHost
         await Reload(host);
         await AddUser(host, new ItemOwner("github", "89"), UserRole.Admin);
 
-        var deleted = await Own(host).DeleteAsync($"/api/users/{Me.Provider}/{Uri.EscapeDataString(Me.UserId)}").WaitAsync(TimeSpan.FromSeconds(10));
+        var deleted = await Own(host).DeleteAsync($"/api/users/{Me.Provider}/{Uri.EscapeDataString(Me.UserId)}").WaitAsync(TestWait.Hang);
 
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
     }

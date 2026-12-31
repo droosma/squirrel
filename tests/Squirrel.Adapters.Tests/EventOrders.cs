@@ -52,7 +52,6 @@ public static class EventOrders
     public const string CountVariable = "SQUIRREL_ORDERS";
     public const string OnlyVariable = "SQUIRREL_ORDER";
 
-    private static readonly TimeSpan LongestEvent = TimeSpan.FromSeconds(60);
 
     private static IEnumerable<int> Numbers =>
         Read(OnlyVariable) is { } only ? [only] : Enumerable.Range(1, Read(CountVariable) ?? 200);
@@ -87,7 +86,7 @@ public static class EventOrders
                 foreach (var next in order)
                 {
                     done.Add(next);
-                    if (await next.Run(world).WaitAsync(LongestEvent))
+                    if (await next.Run(world).WaitAsync(TestWait.Hang))
                     {
                         await rules(world);
                     }
@@ -99,7 +98,7 @@ public static class EventOrders
 
                 if (atEnd is not null)
                 {
-                    await atEnd(world).WaitAsync(LongestEvent);
+                    await atEnd(world).WaitAsync(TestWait.Hang);
                 }
             }
             catch (Exception e)

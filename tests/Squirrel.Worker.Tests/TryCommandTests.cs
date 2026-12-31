@@ -446,9 +446,9 @@ public class TryCommandTests : IAsyncLifetime
         var output = new Watched("Go on?");
 
         var run = Task.Run(() => TryAsync(claude, "summarise --item page", reader: new Unanswered(answer), writer: output, ct: cancel.Token));
-        await output.Seen.WaitAsync(TimeSpan.FromSeconds(30));
+        await output.Seen.WaitAsync(TestWait.Hang);
         await cancel.CancelAsync();
-        var (exit, _) = await run.WaitAsync(TimeSpan.FromSeconds(30));
+        var (exit, _) = await run.WaitAsync(TestWait.Hang);
         answer.Set();
 
         Assert.Equal(130, exit);
@@ -655,10 +655,10 @@ public class TryCommandTests : IAsyncLifetime
         var output = new Watched("Waiting: the worker has jobs in its queue.");
 
         var run = TryAsync(claude, "summarise --item page", writer: output);
-        await output.Seen.WaitAsync(TimeSpan.FromSeconds(30));
+        await output.Seen.WaitAsync(TestWait.Hang);
         var whileBusy = claude.Calls.Count;
         await queue.CompleteAsync((await queue.ClaimAsync(TimeSpan.FromMinutes(1), null, Ct))!, Ct);
-        var (exit, _) = await run.WaitAsync(TimeSpan.FromSeconds(30));
+        var (exit, _) = await run.WaitAsync(TestWait.Hang);
 
         Assert.Equal(0, whileBusy);
         Assert.Equal(0, exit);
@@ -722,7 +722,7 @@ public class TryCommandTests : IAsyncLifetime
         var next = new char[1];
         while (!seen.ToString().Contains("Go on? [y/N] ", StringComparison.Ordinal))
         {
-            Assert.Equal(1, await process.StandardOutput.ReadAsync(next).AsTask().WaitAsync(TimeSpan.FromSeconds(60)));
+            Assert.Equal(1, await process.StandardOutput.ReadAsync(next).AsTask().WaitAsync(TestWait.Hang));
             seen.Append(next[0]);
         }
 
@@ -731,7 +731,7 @@ public class TryCommandTests : IAsyncLifetime
             await interrupt.WaitForExitAsync();
         }
 
-        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await process.WaitForExitAsync().WaitAsync(TestWait.Hang);
         folder.Delete(true);
 
         Assert.Equal(130, process.ExitCode);
@@ -755,7 +755,7 @@ public class TryCommandTests : IAsyncLifetime
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
+        await process.WaitForExitAsync().WaitAsync(TestWait.Hang);
         folder.Delete(true);
 
         Assert.True(process.ExitCode == 0, await output + await errors);

@@ -285,10 +285,7 @@ public class BackfillTests
         await starter.StartAsync(Ct);
         var processor = host.Services.GetRequiredService<JobProcessor>();
         var queued = (InMemoryProcessingQueue)host.Services.GetRequiredService<IProcessingQueue>();
-        for (var i = 0; i < 100 && queued.Messages.Count == 0; i++)
-        {
-            await Task.Delay(20);
-        }
+        await TestWait.UntilAsync(() => queued.Messages.Count > 0);
 
         Assert.True(await processor.ProcessNextAsync(Ct));
         await starter.StopAsync(Ct);
@@ -299,10 +296,7 @@ public class BackfillTests
         var writer = Assert.Single(host.Services.GetServices<IHostedService>().OfType<HeartbeatWriter>());
         await writer.StartAsync(Ct);
         var beats = host.Services.GetRequiredService<IHeartbeatStore>();
-        for (var i = 0; i < 100 && (await beats.LastBeatAsync(WorkerHeartbeat.Pipeline, Ct))!.BackfillLeft is null; i++)
-        {
-            await Task.Delay(20);
-        }
+        await TestWait.UntilAsync(async () => (await beats.LastBeatAsync(WorkerHeartbeat.Pipeline, Ct))!.BackfillLeft is not null);
 
         await writer.StopAsync(Ct);
 
@@ -330,10 +324,7 @@ public class BackfillTests
         var starter = new BackfillStarter(NewJob(), failing, new WorkerOptions(), options, time, NullLogger<BackfillStarter>.Instance);
 
         await starter.StartAsync(Ct);
-        for (var i = 0; i < 200 && queue.Messages.Count == 0; i++)
-        {
-            await Task.Delay(20);
-        }
+        await TestWait.UntilAsync(() => queue.Messages.Count > 0);
 
         await starter.StopAsync(Ct);
 

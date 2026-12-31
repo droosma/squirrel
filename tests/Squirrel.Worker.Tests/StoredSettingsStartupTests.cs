@@ -48,13 +48,13 @@ public sealed class StoredSettingsStartupTests : IDisposable
             },
         ]), TaskCreationOptions.LongRunning);
         var host = await await Task.WhenAny(built.Host, run.ContinueWith<IHost>(
-            t => throw new InvalidOperationException("The worker ended before it built its host.", t.Exception))).WaitAsync(TimeSpan.FromSeconds(30));
+            t => throw new InvalidOperationException("The worker ended before it built its host.", t.Exception))).WaitAsync(TestWait.Hang);
 
         // The registrations read this value, so it counts only when the stored settings are added before them.
         Assert.True(host.Services.GetRequiredService<MediaOptions>().Enabled);
 
         await store.WriteAsync(new Dictionary<string, StoredSetting?> { [setting.Name] = null }, CancellationToken.None);
-        await run.WaitAsync(TimeSpan.FromSeconds(30));
+        await run.WaitAsync(TestWait.Hang);
         // The host started, so the start of every service ran: the real registration wrote the stored token (D122).
         Assert.Equal(token + "\n", await File.ReadAllTextAsync(tokenFile));
         tokenFolder.Delete(recursive: true);

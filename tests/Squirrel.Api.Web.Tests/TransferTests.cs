@@ -365,10 +365,7 @@ public sealed class TransferTests : IDisposable
 
         var host = Host();
         _ = Client(host);
-        for (var i = 0; i < 200 && System.IO.File.Exists(part); i++)
-        {
-            await Task.Delay(25);
-        }
+        await TestWait.UntilAsync(() => !System.IO.File.Exists(part));
 
         Assert.False(System.IO.File.Exists(part));
         var transfer = host.Services.GetRequiredService<Transfer>();
