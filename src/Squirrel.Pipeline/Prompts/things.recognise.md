@@ -1,6 +1,6 @@
 ---
-version: 2
-older: all
+version: 3
+older: none
 model: default
 ---
 # System
@@ -15,7 +15,7 @@ kind: the name of the kind.
 name: the name of the thing as the post writes it, without its maker or other words around it.
 maker: the author, brand or owner that the post names for it, else an empty string.
 said: what the maker of the post says about the thing, such as what it does or why it is good, at most 500 characters, else an empty string.
-rating: the rating that the maker of the post gives it, as written, else an empty string.
+rating: the mark that the maker of the post gives it, such as "4.5 of 5", "9/10" or five stars, as written, else an empty string. A place in a list, such as "number 1" or "#3", is not a rating: then give an empty string.
 seen: the sources that name the thing: caption, comments, speech or screen.
 clues: the pairs of key and value that the paragraph of the kind asks for, else an empty list.
 Return the result only as the structured output.

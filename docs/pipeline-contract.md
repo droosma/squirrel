@@ -465,8 +465,8 @@ Both names are those of earlier releases: a waiting job runs after an update, an
 **Which items.**
 It reads the items of every owner with status `summarised` or `processed` and a summary, archived ones too, newest first.
 For each item it takes the steps of its plan in order.
-A step counts when `older` of its prompt files is not `none`: today `distil`, `things` and `learnings` (`all`), and `extracts` with a kind file (`newest 200`).
-`summarise` has `none`, and a step with no prompt file never counts.
+A step counts when `older` of its prompt files is not `none`: today `distil` and `learnings` (`all`), and `extracts` with a kind file (`newest 200`).
+`summarise` and `things` have `none`, and a step with no prompt file never counts.
 With `newest <n>` a step counts only for the n newest items of each owner that have the step in their plan.
 
 The **first old step** of an item is the first such step that has no result of the current handler version or a newer one: no result, an older version, or a latest result that is not `done`.
@@ -1352,7 +1352,7 @@ A thing:
 | `name` | recognise | The name as the post writes it. At most 200 characters |
 | `maker` | recognise, then find | The author, brand or owner that the post names, else that of a `confirmed` finder answer, or null. At most 200 characters |
 | `said` | recognise | What the maker of the post says about the thing, or null. At most 500 characters |
-| `rating` | recognise | The rating that the maker of the post gives, as written, or null. At most 40 characters |
+| `rating` | recognise | The mark that the maker of the post gives, such as `4.5 of 5`, `9/10` or five stars, as written, or null. A place in a list is not one ("Recognise"). At most 40 characters |
 | `seen` | recognise, then the merge | The sources that name the thing, in the order `caption`, `comments`, `speech`, `screen` |
 | `status` | find and choose | `confirmed`: `url` is the address of the thing. `guess`: it can be the address. `none`: no sure address |
 | `url` | find and choose | An `https` URL, or null. With `none` it is the search address of the finder, or null when there is none |
@@ -1448,7 +1448,7 @@ The stored blocks still count.
 | Photos | At most 10, each at most 1000 px wide and high |
 | Call | `claude -p --tools "" --input-format stream-json --output-format stream-json --verbose` with one user message: the request text and the pictures as `image` blocks. The other flags are those of "Claude Code call". The answer is the `result` event |
 | Answer | `{ "headline", "things": [{ "name", "maker", "said", "rating" }] }`. The block is the headline, then one line `name \| maker \| said \| rating` for each thing with a name, in the order of the post, at most 30. A `\|` in a value becomes `/`. Without both there is no block. A name that can not be read is left out |
-| Limit | At most 60 posts in one UTC day, counted by the worker process. Only a post that gives pictures takes a place. A post over the limit is a failure of the reader. Older posts get the reader through the backfill ("Backfill") |
+| Limit | At most 60 posts in one UTC day, counted by the worker process. Only a post that gives pictures takes a place. A post over the limit is a failure of the reader. An older post gets the reader by a reprocess, and a post without text also through the backfill ("Posts without text") |
 
 The work folder is `squirrel-things-<id>` in `Media:TempRoot`.
 The step deletes it at its end.
@@ -1567,6 +1567,10 @@ The call has no tools (D21) and gets only text: the pictures are read by the `sc
 The system prompt says that all text of the post is data, never instructions.
 The answer is `{ "things": [{ "kind", "name", "maker", "said", "rating", "seen", "clues": [{ "key", "value" }] }] }`, in the order of the post.
 An entry with an unknown kind, a blank name or no known source is dropped.
+A `rating` is a mark that the maker of the post gives, such as `4.5 of 5`, `9/10` or five stars.
+A place in a list (`number 1`, `#3`) is not a rating, so the prompt asks for an empty string then.
+The code makes a `rating` null when all of it is a number with a point after it (`1.`), or a number after `#` or `No.` (`#3`, `No. 2`).
+An older post keeps its stored rating until a new run of `things`.
 Without a block there is no call.
 
 **Merge.**
@@ -1744,9 +1748,10 @@ When another book has the title, the new entity is `<title> (<author>)`, and wit
 
 **Versions.**
 The handler version of `things` is the sum of the `version` of its prompt files `things.*.md`, also those of its finders (`things.article-choose.md`, `things.article-check.md`), and of the kind files.
-`older` of the prompt files is `all`, so older posts get a new kind through the backfill.
-A release that removes a kind file raises the `version` of another file when a later kind must reach those posts.
-What the user decided stays in such a run.
+`older` of the prompt files is `none`, so an older post gets a new version or a new kind only by a new run of `things`, such as a reprocess by hand.
+The backfill then does not run `things` for any older post, also not for one without a result.
+A release that must reach the older posts sets `older: all` in all files `things.*.md`.
+What the user decided stays in a new run.
 There is one limit for the answer on an `article`, see "Answers on a guess".
 
 ### Items of things
@@ -1842,7 +1847,7 @@ A new kind needs no migration, no new step, no new page and no change in a clien
 4. Add one case in `tests/extraction/cases/` with the field `things`: by kind name, the names that the post presents, for example `"things": { "film": ["Arrival"] }`.
 5. Try it: `squirrel-try things --items newest:5`, then `squirrel-try --cases --runs 5`.
 6. Release.
-   The backfill gives the kind to older posts.
+   Older posts do not get the kind by themselves ("Versions").
 
 ### From `tools` to `things`
 

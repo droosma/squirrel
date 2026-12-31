@@ -163,7 +163,7 @@ A new version reaches the older links by itself. No tap is needed. One backfill 
 |---|---|---|
 | `summarise` | `none` | Nothing by itself. A new summary of an old link is not wanted. A reprocess by hand gives one |
 | `distil` | `all` | Each older link gets the new version of the topics, entities and claims |
-| `things` | `all` | Each older reel and video gets the new version of its things |
+| `things` | `none` | Nothing by itself. A reprocess by hand gives one |
 | `learnings` | `all` | Each older link with learnings for its source type gets new learnings and facts |
 | `extracts.<kind>` | `newest 200` for a new kind | The newest 200 links of each owner get the kind, also when the kind is new |
 | `follow`, `confirm`, `found`, the topic digest | No prompt file | Nothing by itself. A run from an earlier step runs them again |
@@ -358,7 +358,7 @@ On a server, use `squirrel-try things --items newest:5` and `squirrel-try --case
 
 ### Release the kind
 
-Release it as a prompt change ("Release it"). The backfill gives the kind to older posts, because `things` has `older: all`.
+Release it as a prompt change ("Release it"). The five files `things.*.md` have `older: none`, so older posts do not get the kind by themselves. To give it to them, set `older: all` in all five files.
 
 ## Add a reader
 
@@ -405,7 +405,7 @@ A reader gives the text of one source of a post ([pipeline-contract.md](pipeline
    "enum":["caption","comments","speech","screen","note"]
    ```
 
-   Raise `version` in the file and set the line in `Prompts/versions.json`, as for each prompt ("Raise the version"). The new version also sends older posts through the step again.
+   Raise `version` in the file and set the line in `Prompts/versions.json`, as for each prompt ("Raise the version"). The new version sends older posts through the step again only with `older: all` ("Choose who gets it").
 
 5. Add the value to `seen` in [capture-contract.md](capture-contract.md), and add tests for the reader. A client ignores a value that it does not know.
 

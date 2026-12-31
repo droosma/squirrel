@@ -353,7 +353,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             }
 
             things.Add(new PostThing(kind!, name, Clean(AutomaticTags.Text(o, "maker"), MaxName), Clean(AutomaticTags.Text(o, "said"), MaxSaid),
-                Clean(AutomaticTags.Text(o, "rating"), MaxRating), seen)
+                Rating(AutomaticTags.Text(o, "rating")), seen)
             {
                 Clues = Objects(o, "clues")
                     .Select(c => (Key: Clean(AutomaticTags.Text(c, "key"), MaxName), Value: Clean(AutomaticTags.Text(c, "value"), MaxName)))
@@ -371,6 +371,11 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
 
     private static string? Clean(string? value, int max) =>
         CaptureValidator.Truncate(new string((value ?? "").Where(c => !char.IsControl(c)).ToArray()).Trim(), max)!.Trim() is { Length: > 0 } text ? text : null;
+
+    private static string? Rating(string? value) => Clean(value, MaxRating) is { } text && !Place().IsMatch(text) ? text : null;
+
+    [GeneratedRegex(@"^(?:(?:#|No\.)\s*[0-9]+\.?|[0-9]+\.)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Place();
 
     private static bool IsSame(PostThing one, PostThing other) =>
         one.Kind == other.Kind && StoredThing.Key(one.Name) == StoredThing.Key(other.Name)
