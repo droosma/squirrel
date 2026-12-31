@@ -46,8 +46,8 @@ public partial class LearningsStepTests
         Assert.Contains("at most 8.", rig.Cli.Systems.Single());
         Assert.Equal(
             [
-                new StoredExtract("facts", 0, "It caught 89% of the dangerous commands.", "A test of 12 May 2026.", "caught 89% of the dangerous commands", 3),
-                new StoredExtract("facts", 1, "A second fact.", null, null, 3),
+                new StoredExtract("facts", 0, "It caught 89% of the dangerous commands.", "A test of 12 May 2026.", "caught 89% of the dangerous commands", 4),
+                new StoredExtract("facts", 1, "A second fact.", null, null, 4),
             ],
             await EntriesAsync(rig, "article"));
         var group = Assert.Single((await ApiAsync(rig, "article"))!.Extracts!);
