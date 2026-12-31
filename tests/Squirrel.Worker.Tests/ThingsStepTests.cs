@@ -548,6 +548,21 @@ public class ThingsStepTests
         Assert.Equal([("sure", "confirmed"), ("likely", "guess")], Things(outcome).Select(t => (t.Name, t.Status)));
     }
 
+    [Fact]
+    public async Task An_earlier_thing_of_a_kind_without_a_finder_keeps_its_entity_by_name()
+    {
+        var item = await SaveAsync();
+        await items.SaveAsync("a", Artifacts.Comments, "not json", Ct);
+        await StoreAsync(PipelineSteps.Things, new
+        {
+            things = new[] { new PostThing("tool", "alpha", null, null, null, []) { Status = "confirmed", Url = "https://a.dev/alpha", Entity = "project" } },
+        });
+
+        await Step(new QueueClaude(Recognised()), Offering(), Kind(finder: null)).RunAsync(new PipelineContext(item), Ct);
+
+        Assert.Equal("https://a.dev/alpha", (await EntityAsync("alpha")).Url);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

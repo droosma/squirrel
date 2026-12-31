@@ -22,8 +22,13 @@ public sealed partial class BookFinder : IEntityRule
 
         var same = new List<KnowledgeEntity>();
         var taken = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var e in entities.Where(e => e.Type == thing.Entity))
+        foreach (var e in entities)
         {
+            if (e.Type != thing.Entity)
+            {
+                continue;
+            }
+
             var keys = e.Aliases.Prepend(e.Name).Select(TitleKey).ToList();
             var has = titles.Where(t => keys.Contains(TitleKey(t))).ToList();
             var authors = titles.SelectMany(t => keys.Select(k => AuthorAfter(k, TitleKey(t)))).OfType<string>().ToList();
@@ -60,7 +65,7 @@ public sealed partial class BookFinder : IEntityRule
         var merged = new List<string>();
         if (confirmed)
         {
-            merged.AddRange(same.Where(e => e.Id != existing?.Id).Select(e => e.Id));
+            merged.AddRange(same.Where(e => e.Id != existing!.Id).Select(e => e.Id));
             aliases.AddRange(titles.Where(t => !taken.Contains(t)));
             if (maker is not null)
             {
