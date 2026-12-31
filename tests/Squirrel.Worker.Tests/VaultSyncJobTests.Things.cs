@@ -430,6 +430,26 @@ public partial class VaultSyncJobTests
     }
 
     [Fact]
+    public async Task The_mark_that_the_user_named_a_note_stays_when_a_later_run_finds_its_new_file()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "A link");
+        await w.RunAllAsync();
+        var file = w.File("A link")!;
+        w.Cloud.Entries[w.Cloud.Entries.IndexOf(file)] = file with { Name = "My favourite.md" };
+        await w.NoteAsync("a", "Read it.");
+        await w.RunAllAsync();
+        w.Cloud.Remove(file.Id);
+        await w.NoteAsync("a", "Read it twice.");
+        await StopAtAsync(w, call => Is(call, HttpMethod.Put, "My favourite.md"));
+
+        await w.RunAllAsync();
+
+        var row = await LinkRowAsync(w, "a");
+        Assert.Equal((w.File("My favourite")!.Id, true), (row.ItemId, row.NamedByUser));
+    }
+
+    [Fact]
     public async Task A_title_that_becomes_free_is_taken_when_no_note_has_another_text()
     {
         const string page = "Dune: the page of the book";
