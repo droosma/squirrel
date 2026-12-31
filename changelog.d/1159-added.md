@@ -1,1 +1,0 @@
-- Let Squirrel read an article aloud, and follow along word by word. Pause the speed reader and choose Read aloud. (#1159)

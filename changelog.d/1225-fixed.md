@@ -1,1 +1,0 @@
-- After an update Squirrel says in a few short lines what is new. The window of an update is never higher than your screen, so **Go on** stays in view. (#1225)

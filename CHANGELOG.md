@@ -11,6 +11,21 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.32.0] - 2026-12-31
+
+Listen to a saved article: tap Read aloud beside Start, and the text follows the voice. You choose the voice and the speed.
+
+### Added
+
+- Let Squirrel read an article aloud, and follow along word by word. Pause the speed reader and choose Read aloud. (#1159)
+- Read aloud is on the start screen of an article too, beside **Start**. With a kept place it goes on at that place. (#1240)
+
+### Fixed
+
+- After an update Squirrel says in a few short lines what is new. The window of an update is never higher than your screen, so **Go on** stays in view. (#1225)
+- The end of the speed reader no longer says that some seconds of reading took a minute.
+- On your own server, `--help` and `-h` of each Squirrel command show help and change nothing. Before, `squirrel-rollback --help` rolled back. A command without arguments now stops when it gets one. (#1238)
+
 ## [0.31.0] - 2026-12-31
 
 Read a saved article one word at a time: open a link or your queue and tap Speed read. Squirrel remembers where you were.
