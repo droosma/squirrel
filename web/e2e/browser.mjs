@@ -181,12 +181,14 @@ export async function launch({ extraArgs = [], pipe = false, exe = findBrowser()
     async newPage(url = 'about:blank') {
       const { targetId } = await send('Target.createTarget', { url });
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-      return page(send, sessionId, targetId);
+      await send('Network.enable', {}, sessionId);
+      return page(send, sessionId, targetId, (fn) => listeners.push(fn));
     },
     /** Attaches to an existing target (for example an extension popup or service worker). */
     async attach(targetId) {
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-      return page(send, sessionId, targetId);
+      await send('Network.enable', {}, sessionId);
+      return page(send, sessionId, targetId, (fn) => listeners.push(fn));
     },
     async close() {
       try { await send('Browser.close'); } catch { /* already gone */ }
@@ -311,7 +313,20 @@ async function openSocket({ profile }, ended, deadline) {
   };
 }
 
-function page(send, sessionId, targetId) {
+const PAGE_PARTS = new Set(['Document', 'Script', 'Stylesheet', 'Fetch']);
+
+export function page(send, sessionId, targetId, onEvent) {
+  let lost = false;
+  onEvent(({ method, params, sessionId: from }) => {
+    if (from === sessionId && method === 'Network.loadingFailed' && params.errorText === 'net::ERR_NETWORK_CHANGED' && PAGE_PARTS.has(params.type)) lost = true;
+  });
+  async function loadAgain() {
+    console.warn('The network of the computer changed and the page lost a part: it loads again.');
+    await api.evaluate('window.squirrelLost = true');
+    lost = false;
+    await send('Page.reload', {}, sessionId);
+    await api.waitFor('!window.squirrelLost', { what: 'the page that loads again' });
+  }
   const api = {
     targetId,
     sessionId,
@@ -320,14 +335,18 @@ function page(send, sessionId, targetId) {
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
       return result.value;
     },
-    /** Polls the expression until it returns a truthy value. Navigation errors count as "not yet". */
+    /**
+     * Polls the expression until it returns a truthy value. Navigation errors count as "not yet".
+     * A page that lost a part to a network change of the computer (Chromium then ends its requests) never gets there: it loads again.
+     */
     async waitFor(expression, { timeout = WAIT_MS, what = expression } = {}) {
       const end = Date.now() + timeout;
       let last = null;
       while (Date.now() < end) {
         try {
-          const value = await api.evaluate(expression);
-          if (value) return value;
+          const value = await api.evaluate(expression).catch((err) => { last = err; });
+          if (lost) await loadAgain();
+          else if (value) return value;
         } catch (err) {
           last = err;
         }
