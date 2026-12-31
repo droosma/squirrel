@@ -105,31 +105,33 @@ export function browserPids(profiles) {
   });
 }
 
+const STARTS = 3;
+const LINES_KEPT = 40;
+
 /**
- * Starts the browser and connects over CDP. extraArgs: more command-line switches.
+ * Starts the browser and connects over CDP. extraArgs: more command-line switches. exe: another browser than the one found.
  * pipe: connect over --remote-debugging-pipe instead of a port. CDP allows Extensions.loadUnpacked only over the pipe,
  * and Google Chrome (137 and later) ignores --load-extension, so the extension smoke test uses the pipe.
+ * A start that fails (no connection in startTimeoutMs, or the browser ends) is tried again, at most 3 starts in total.
  */
-export async function launch({ extraArgs = [], pipe = false } = {}) {
-  const exe = findBrowser();
+export async function launch({ extraArgs = [], pipe = false, exe = findBrowser(), startTimeoutMs = 30000 } = {}) {
   if (!exe) throw new Error('No Chromium browser found. Set BROWSER_PATH.');
   reapStale();
   installHandlers();
-  const profile = await mkdtemp(join(tmpdir(), `${PROFILE_PREFIX}${process.pid}-`));
-  const args = [
-    '--headless=new', pipe ? '--remote-debugging-pipe' : '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', '--enable-logging=stderr', ...extraArgs, 'about:blank',
-  ];
-  const stdio = pipe ? ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'];
-  const proc = spawn(exe, args, { stdio, detached: process.platform !== 'win32' }); // detached: a process group to kill
-  const entry = { proc, profile };
-  live.add(entry);
-  let stderr = '';
-  proc.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-8000); });
-  let exit = null; // set when the browser process ends
-  proc.on('exit', (code, signal) => { exit = `exit code ${code}, signal ${signal}`; });
+  const failures = [];
+  let started;
+  for (let n = 1; n <= STARTS && !started; n++) {
+    try {
+      started = await start(exe, extraArgs, pipe, startTimeoutMs);
+    } catch (err) {
+      failures.push(`Chrome start ${n} of ${STARTS} failed: ${err.message}`);
+      console.warn(failures.at(-1));
+    }
+  }
+  if (!started) throw new Error(`The browser did not start.\n${failures.join('\n')}`);
+  const { entry, transport } = started;
+  const { proc, profile } = entry;
 
-  const transport = pipe ? pipeTransport(proc) : await socketTransport(profile, proc, () => ({ exe, args, stderr, exit }));
   let nextId = 1;
   const pending = new Map();
   const listeners = [];
@@ -178,11 +180,75 @@ export async function launch({ extraArgs = [], pipe = false } = {}) {
       try { await send('Browser.close'); } catch { /* already gone */ }
       transport.close();
       await sleep(300);
-      killTree(proc);
-      await rm(profile, REMOVE).catch(() => {});
-      live.delete(entry);
+      await end(entry);
     },
   };
+}
+
+/** One start with its own profile folder. A start that fails leaves no process and no folder. */
+async function start(exe, extraArgs, pipe, timeoutMs) {
+  const profile = await mkdtemp(join(tmpdir(), `${PROFILE_PREFIX}${process.pid}-`));
+  const args = [
+    '--headless=new', pipe ? '--remote-debugging-pipe' : '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', '--enable-logging=stderr', ...extraArgs, 'about:blank',
+  ];
+  const stdio = pipe ? ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'];
+  const began = Date.now();
+  const proc = spawn(exe, args, { stdio, detached: process.platform !== 'win32' }); // detached: a process group to kill
+  const entry = { proc, profile };
+  live.add(entry);
+  let stderr = '';
+  proc.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-64000).split('\n').slice(-LINES_KEPT - 1).join('\n'); });
+  let ended = null; // set when the browser process ends, or did not begin
+  proc.on('exit', (code, signal) => { ended = `exit code ${code}, signal ${signal}`; });
+  proc.on('error', (err) => { ended = err.message; });
+
+  try {
+    const transport = await (pipe ? openPipe : openSocket)(entry, () => ended, began + timeoutMs);
+    return { entry, transport };
+  } catch (err) {
+    const reason = ended ?? err.message; // read before the kill below ends it
+    const seconds = ((Date.now() - began) / 1000).toFixed(1);
+    const processes = existsSync('/proc') ? browserPids([profile]).length : 'unknown';
+    const profileFiles = await readdir(profile).catch((e) => `unreadable: ${e.message}`);
+    await end(entry);
+    throw new Error([
+      `${reason} after ${seconds} s, processes running: ${processes}`,
+      `command: ${exe} ${args.join(' ')}`,
+      `profile files: ${JSON.stringify(profileFiles)}`,
+      `stderr (last ${LINES_KEPT} lines):\n${stderr.trimEnd()}`,
+    ].join('\n'));
+  }
+}
+
+/** Ends the browser with all its processes, also one that left its process group, and removes its profile. */
+async function end(entry) {
+  const { proc, profile } = entry;
+  killTree(proc);
+  for (let i = 0; i < 50; i++) {
+    const pids = browserPids([profile]);
+    if (!pids.length) break;
+    for (const pid of pids) {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+    await sleep(100);
+  }
+  await rm(profile, REMOVE).catch(() => {});
+  live.delete(entry);
+}
+
+/** The pipe is open when the browser answers on it. */
+async function openPipe({ proc }, ended, deadline) {
+  if (!proc.pid) throw new Error('the browser did not begin');
+  const transport = pipeTransport(proc);
+  let answered = false;
+  transport.onMessage(() => { answered = true; });
+  transport.send(JSON.stringify({ id: 0, method: 'Browser.getVersion' }));
+  while (!answered) {
+    if (ended() || Date.now() >= deadline) throw new Error('no answer on the DevTools pipe');
+    await sleep(100);
+  }
+  return transport;
 }
 
 /** CDP over the pipe: the browser reads fd 3 and writes fd 4. Each message ends with a NUL byte. */
@@ -190,6 +256,7 @@ function pipeTransport(proc) {
   const [, , , input, output] = proc.stdio;
   let buffer = '';
   let handler = () => {};
+  input.on('error', () => {}); // the browser ended: the start or the call reports it
   output.setEncoding('utf8');
   output.on('data', (chunk) => {
     buffer += chunk;
@@ -208,30 +275,23 @@ function pipeTransport(proc) {
 }
 
 /** CDP over a WebSocket: the browser writes its port to DevToolsActivePort in the profile. */
-async function socketTransport(profile, proc, diagnostics) {
+async function openSocket({ profile }, ended, deadline) {
   let endpoint = null;
-  for (let i = 0; i < 300 && !endpoint; i++) { // a cold start on a CI runner can take more than 10 s
+  while (!endpoint) { // a cold start on a CI runner can take more than 10 s
     await sleep(100);
-    if (diagnostics().exit) break; // the browser already ended: waiting longer cannot help
+    if (ended() || Date.now() >= deadline) throw new Error('no DevTools port'); // an ended browser: waiting longer cannot help
     try {
       const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');
       endpoint = `ws://127.0.0.1:${port.trim()}${path.trim()}`;
     } catch { /* not written yet */ }
   }
-  if (!endpoint) {
-    const { exe, args, stderr, exit } = diagnostics();
-    const profileFiles = await readdir(profile).catch((err) => `unreadable: ${err.message}`);
-    killTree(proc);
-    throw new Error([
-      `The browser did not open a DevTools port (${exit ?? 'still running after 30 s'}).`,
-      `command: ${exe} ${args.join(' ')}`,
-      `profile files: ${JSON.stringify(profileFiles)}`,
-      `stderr (last 8000 chars):\n${stderr}`,
-    ].join('\n'));
-  }
 
   const ws = new WebSocket(endpoint);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { ws.close(); reject(new Error('no DevTools connection')); }, Math.max(0, deadline - Date.now()));
+    ws.onopen = () => { clearTimeout(timer); resolve(); };
+    ws.onerror = () => { clearTimeout(timer); reject(new Error('the DevTools connection failed')); };
+  });
   return {
     send: (text) => ws.send(text),
     onMessage: (fn) => { ws.onmessage = (event) => fn(event.data); },
