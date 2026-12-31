@@ -38,6 +38,7 @@ const PROVIDERS = { github: 'GitHub', aad: 'Microsoft' };
 const ADMIN_ONLY = 'Only an admin can open this';
 const AGAIN_URL = '/settings.html?again=1#logins';
 const UPDATING = 'squirrel.updating'; // sessionStorage: the version of the update that this tab follows
+const UPDATE_VIEW = 'squirrel.updateView'; // sessionStorage: its last answer with a step
 const RELOAD_MS = 2000; // long enough to read "Updated to"
 const COPIED_MS = 2000;
 const ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
@@ -541,13 +542,13 @@ async function loadVersion() {
   if (status !== 200 || !body?.state) {
     showVersion(versionView({ state: 'idle' }), undefined, { text: 'Could not check' });
     // A reload while the web host restarts: this tab saw the update run, so it waits for the server again.
-    if (sessionStorage.getItem(UPDATING) !== null) watchUpdate(sessionStorage.getItem(UPDATING));
+    if (sessionStorage.getItem(UPDATING) !== null) watchUpdate(sessionStorage.getItem(UPDATING), null, JSON.parse(sessionStorage.getItem(UPDATE_VIEW)));
     return;
   }
   if (!body.current) return showRow('version', false); // not installed from a release: nothing to say
   showUpdate(body);
   if (body.state === 'running') watchUpdate(body.to, body);
-  else sessionStorage.removeItem(UPDATING);
+  else forgetUpdate();
 }
 
 function updateLost({ status, body }) {
@@ -570,17 +571,26 @@ function updateDone({ to, current, latest, news, notesUrl }) {
   };
 }
 
-async function watchUpdate(version, first) {
+function forgetUpdate() {
+  sessionStorage.removeItem(UPDATING);
+  sessionStorage.removeItem(UPDATE_VIEW);
+}
+
+/** `first`: the answer that showed the update runs. `last`: the one before a reload, while the server does not answer. */
+async function watchUpdate(version, first, last) {
   const run = ++updateRun;
   sessionStorage.setItem(UPDATING, version ?? '');
   const reopen = $('version-progress');
   let list = null;
-  let view = null;
-  let changed = { to: '', at: 0 };
+  let view = last ?? null;
+  let changed = { to: '', at: Date.now() };
   const follow = (controls) => {
     const draw = (body) => {
       // No answer: the list stays, and after the database that is the restart.
-      if (body?.step) view = body;
+      if (body?.step) {
+        view = body;
+        sessionStorage.setItem(UPDATE_VIEW, JSON.stringify(body));
+      }
       if (!view) return;
       const now = body ? view : whileAway(view);
       list ??= createStepList();
@@ -603,8 +613,9 @@ async function watchUpdate(version, first) {
       reopen.hidden = true;
       controls.show();
     };
-    if (!view && first) draw(first);
-    return followUpdate({ first, seen: draw });
+    if (last) draw(null);
+    else if (!view && first) draw(first);
+    return followUpdate({ first: first ?? last, seen: draw });
   };
   const { status, body } = await whileRestarting(follow, {
     title: 'Updating Squirrel',
@@ -613,7 +624,7 @@ async function watchUpdate(version, first) {
     lost: updateLost,
   });
   if (run !== updateRun) return;
-  sessionStorage.removeItem(UPDATING);
+  forgetUpdate();
   reopen.hidden = true;
   // "Go on" was pressed: the new page loads.
   if (body?.state === 'done' && body.step) return location.reload();
