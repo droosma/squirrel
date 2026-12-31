@@ -76,7 +76,7 @@ You can also run the cases on a development machine, without a server and withou
 ```sh
 dotnet build src/Squirrel.Worker
 cp -r src/Squirrel.Worker/bin/Debug/net10.0 "$dir/worker"
-rm "$dir"/worker/cases/[123]-*.json
+rm "$dir"/worker/cases/[!4]-*.json
 export Store__Provider=InMemory Queue__Provider=InMemory Knowledge__Owner=local:me SQUIRREL_CASES_DIR="$dir/texts"
 (cd "$dir/worker" && dotnet Squirrel.Worker.dll try --cases --prompt "$dir/learnings.extract.md" --yes)
 (cd "$dir/worker" && dotnet Squirrel.Worker.dll try --cases --yes)
@@ -333,7 +333,7 @@ A YouTube case needs media on, `yt-dlp`, and the path of a speech model. This vi
 dir=$(mktemp -d)
 dotnet build src/Squirrel.Worker
 cp -r src/Squirrel.Worker/bin/Debug/net10.0 "$dir/worker"
-rm "$dir"/worker/cases/[1-5]-*.json
+rm "$dir"/worker/cases/[!6]-*.json
 : > "$dir/unused-model.bin"
 export Store__Provider=InMemory Queue__Provider=InMemory Knowledge__Owner=local:me SQUIRREL_CASES_DIR="$dir/texts"
 export Media__Enabled=true Media__Screen=false Media__WhisperModelPath="$dir/unused-model.bin" Media__YtDlpPath="$yt_dlp"
