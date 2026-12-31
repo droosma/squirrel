@@ -11,6 +11,23 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.30.0] - 2026-12-31
+
+Books and tools stand in the order of the reel, summaries know what is on the screen, and Squirrel keeps a clean version of each article, the base of the speed reader that comes next.
+
+### Added
+
+- `squirrel-try --cases` now scores the facts of a link too: a case can list the facts that must be there, and the table shows which are found, missing and not expected, with no extra call for the extraction (#1063).
+- Squirrel now keeps a clean version of each article, without buttons, sign-up blocks and code between the sentences. Articles you saved before get it by themselves. (#1156)
+
+### Fixed
+
+- On your own server, `squirrel-try` no longer waits for jobs that are planned for later, so a try starts while older links wait for a new version. While it waits it says how many jobs are running, and after 10 minutes how to go on with `--no-wait` (#1065).
+- The summary of a reel or video now knows what its pictures show, such as the titles of the books, and the summary of a book without a catalogue entry names the post as its source and not Goodreads. To give an older post the new summary, reprocess it (#1165).
+- A place in a ranked list, such as "1." or "#3", is no longer shown as the rating of the maker of the post. New posts get this; an older post keeps its rating until you reprocess it. The new things are not given to older posts by themselves (#1184).
+- A "Yes, this is it" on a guess now always leads to the item: when the first try fails, Squirrel tries again, and the page says "Making a link of it…" or, when the limit of the day is used up, "Tomorrow: today's limit is reached" (#1196).
+- The finds of a post stand in the order of the post in the rows below it too, so a top 10 is no longer upside down and agrees with the names in its box (#1198).
+
 ## [0.29.0] - 2026-12-31
 
 A calmer overview of your links, each step of an update on your screen, and updates that no longer depend on a limit of GitHub.

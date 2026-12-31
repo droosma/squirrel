@@ -1,1 +1,0 @@
-- A place in a ranked list, such as "1." or "#3", is no longer shown as the rating of the maker of the post. New posts get this; an older post keeps its rating until you reprocess it. The new things are not given to older posts by themselves (#1184).
