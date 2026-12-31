@@ -1,1 +1,0 @@
-- The end of the speed reader no longer says that some seconds of reading took a minute.
