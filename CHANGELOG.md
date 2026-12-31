@@ -11,6 +11,25 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.31.0] - 2026-12-31
+
+Read a saved article one word at a time: open a link or your queue and tap Speed read. Squirrel remembers where you were.
+
+### Added
+
+- Squirrel can give the app the full text of an article that you saved. (#1154)
+- Read a saved article one word at a time, at your own speed. Look for Speed read at a link or in your queue. (#1155)
+
+### Changed
+
+- A book or a tool that Squirrel found is now one note in the vault, the note of its item, which has the title of the book or tool as its name (a note that is there is renamed, unless you renamed it); the separate note in `Names` goes, or stays with a line when you wrote in it. Each note is written again once. (#1185)
+
+### Fixed
+
+- A run that lost its job to another run no longer writes knowledge, learnings, extracts or found items after that. (#1128)
+- In the reading version of an article, code that a page writes without a code block element is now a code block, so the speed reader skips it, and a bare label such as "bash" above a code block is gone. Saved articles are made again from their stored page. (#1182)
+- The setup and the settings no longer fail with a server error when a network interface of the server goes away at that moment. (#1218)
+
 ## [0.30.0] - 2026-12-31
 
 Books and tools stand in the order of the reel, summaries know what is on the screen, and Squirrel keeps a clean version of each article, the base of the speed reader that comes next.

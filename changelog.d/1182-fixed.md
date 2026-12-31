@@ -1,1 +1,0 @@
-- In the reading version of an article, code that a page writes without a code block element is now a code block, so the speed reader skips it, and a bare label such as "bash" above a code block is gone. Saved articles are made again from their stored page. (#1182)
