@@ -266,6 +266,9 @@ public sealed record CaptureItem(
     /// <summary>Contract v27: read when the item is returned, never stored.</summary>
     public IReadOnlyList<ItemExtractGroup>? Extracts { get; init; }
 
+    /// <summary>Contract v42: read when the item is returned, never stored.</summary>
+    public bool HasText { get; init; }
+
     /// <summary>
     /// The owner of the item (contract v8, D97): the (provider, userId) of the user who captured it, set by the server
     /// from the caller. Stored as the two JSON fields <see cref="OwnerProvider"/> and <see cref="OwnerUserId"/> and never

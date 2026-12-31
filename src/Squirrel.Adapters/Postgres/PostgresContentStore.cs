@@ -30,4 +30,12 @@ public sealed class PostgresContentStore(IDbContextFactory<SquirrelDbContext> co
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         return await db.CaptureContents.Where(c => c.ItemId == itemId && c.Name == name).Select(c => c.Text).SingleOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlySet<string>> ItemIdsWithAsync(IReadOnlyCollection<string> itemIds, string name, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var found = await db.CaptureContents.Where(c => itemIds.Contains(c.ItemId) && c.Name == name && c.Text != "")
+            .Select(c => c.ItemId).ToListAsync(cancellationToken);
+        return found.ToHashSet(StringComparer.Ordinal);
+    }
 }

@@ -216,6 +216,18 @@ api.MapGet("/captures/counts", async (HttpContext context, CaptureEndpoints endp
     ToResult(await endpoints.CountsAsync(SquirrelAuth.Caller(context.User), name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
 api.MapGet("/captures/{id}", async (HttpContext context, string id, CaptureEndpoints endpoints) =>
     ToResult(await endpoints.GetAsync(SquirrelAuth.Caller(context.User), id, context.RequestAborted)));
+api.MapGet("/captures/{id}/text", async (HttpContext context, string id, CaptureEndpoints endpoints) =>
+{
+    var result = await endpoints.GetTextAsync(SquirrelAuth.Caller(context.User), id, context.Request.Headers.IfNoneMatch.ToString(), context.RequestAborted);
+    if (result.Body is not ItemText text)
+    {
+        return ToResult(result);
+    }
+
+    context.Response.Headers.CacheControl = "private";
+    context.Response.Headers.ETag = text.ETag;
+    return text.Json is null ? Results.StatusCode(result.StatusCode) : Results.Content(text.Json, "application/json; charset=utf-8");
+});
 api.MapPatch("/captures/{id}", (HttpContext context, string id, CaptureEndpoints endpoints) =>
     WithBody(context, body => endpoints.PatchAsync(SquirrelAuth.Caller(context.User), id, body, context.RequestAborted)));
 api.MapDelete("/captures/{id}", async (HttpContext context, string id, CaptureEndpoints endpoints) =>

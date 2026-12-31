@@ -435,7 +435,7 @@ public class QueueEndpointsTests
         var json = JsonSerializer.SerializeToElement((await List(A)).Body, SquirrelJson.Options);
 
         Assert.Equal(["items", "continuationToken", "unreadCount"], json.EnumerateObject().Select(p => p.Name));
-        Assert.Equal(["id", "title", "displayTitle", "sourceType", "summary", "tags", "queuedAt", "estimate"],
+        Assert.Equal(["id", "title", "displayTitle", "sourceType", "summary", "tags", "queuedAt", "estimate", "hasText"],
             json.GetProperty("items")[0].EnumerateObject().Select(p => p.Name));
     }
 }

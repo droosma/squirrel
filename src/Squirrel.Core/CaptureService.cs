@@ -548,7 +548,20 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             KnownLearnings = learned?.Count(l => !l.IsNew),
             Creator = creator,
             Extracts = await ExtractsOfAsync(id, cancellationToken),
+            HasText = content is not null && (await ItemText.ItemIdsAsync(content, [(id, item.SourceType)], cancellationToken)).Contains(id),
         };
+    }
+
+    /// <summary>The stored reading version of the item, or null when it has none. <c>Found</c> is false when no item has this id.</summary>
+    public async Task<(bool Found, string? Reading)> GetTextAsync(OwnerScope scope, string id, CancellationToken cancellationToken)
+    {
+        if (await store.GetAsync(scope, id, cancellationToken) is not { } item)
+        {
+            return (false, null);
+        }
+
+        var reading = content is not null && item.SourceType == SourceTypes.Web ? await content.ReadAsync(id, Artifacts.Reading, cancellationToken) : null;
+        return (true, string.IsNullOrEmpty(reading) ? null : reading);
     }
 
     /// <summary><c>extracts</c> (contract v27): the kinds of this release that have entries, in the order of the list.</summary>

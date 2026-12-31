@@ -88,6 +88,21 @@ public interface IContentStore
 
     /// <summary>The text, or null when there is none.</summary>
     Task<string?> ReadAsync(string itemId, string name, CancellationToken cancellationToken);
+
+    /// <summary>The ids among <paramref name="itemIds"/> that have a text of this name that is not empty.</summary>
+    async Task<IReadOnlySet<string>> ItemIdsWithAsync(IReadOnlyCollection<string> itemIds, string name, CancellationToken cancellationToken)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var itemId in itemIds)
+        {
+            if (!string.IsNullOrEmpty(await ReadAsync(itemId, name, cancellationToken)))
+            {
+                found.Add(itemId);
+            }
+        }
+
+        return found;
+    }
 }
 
 /// <summary>

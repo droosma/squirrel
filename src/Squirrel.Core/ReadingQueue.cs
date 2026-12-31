@@ -15,7 +15,7 @@ public sealed record QueueQuery(string Sort, string? TopicId, string? Tag, strin
 
 /// <summary>One unread entry joined with its item (capture contract v10, GET /api/queue).</summary>
 public sealed record QueueEntryView(string Id, string? Title, string? DisplayTitle, string SourceType, string? Summary,
-                                    IReadOnlyList<string> Tags, string QueuedAt, ReadingEstimate? Estimate);
+                                    IReadOnlyList<string> Tags, string QueuedAt, ReadingEstimate? Estimate, bool HasText = false);
 
 /// <summary>One page. <see cref="UnreadCount"/> counts all unread entries of settled items of the owner, whatever the filters and the page.</summary>
 public sealed record QueuePage(IReadOnlyList<QueueEntryView> Items, string? ContinuationToken, int UnreadCount);

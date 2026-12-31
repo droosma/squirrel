@@ -100,6 +100,29 @@ public sealed class CaptureEndpoints(CaptureService service, IAccessPolicy polic
         return await service.GetAsync(owners.ScopeFor(caller!), id, cancellationToken) is { } item ? new EndpointResult(200, item with { Owner = null }) : NotFound(id);
     }
 
+    /// <summary>GET /api/captures/{id}/text: 200 or 304 with an <see cref="ItemText"/>, or 404.</summary>
+    public async Task<EndpointResult> GetTextAsync(CallerIdentity? caller, string id, string? ifNoneMatch, CancellationToken cancellationToken)
+    {
+        if (policy.Deny(caller, logger) is { } denied)
+        {
+            return denied;
+        }
+
+        var (found, reading) = await service.GetTextAsync(owners.ScopeFor(caller!), id, cancellationToken);
+        if (!found)
+        {
+            return NotFound(id);
+        }
+
+        if (reading is null)
+        {
+            return new EndpointResult(404, new ErrorResponse("no-text", $"The item '{id}' has no text."));
+        }
+
+        var text = ItemText.Of(reading, ifNoneMatch);
+        return new EndpointResult(text.Json is null ? 304 : 200, text);
+    }
+
     /// <summary>PATCH /api/captures/{id}: 200 with the list item after the change. The body is validated before the item is looked up.</summary>
     public async Task<EndpointResult> PatchAsync(CallerIdentity? caller, string id, string body, CancellationToken cancellationToken)
     {
