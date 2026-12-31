@@ -407,6 +407,54 @@ public partial class VaultSyncJobTests
         Assert.Contains("My own page.", w.Text("Dune"));
     }
 
+    [Fact]
+    public async Task A_note_that_the_user_renamed_back_to_its_page_title_keeps_that_name()
+    {
+        var w = await WorldAsync();
+        await PostAsync(w, "reel", "Reel");
+        await w.ItemAsync("book", "Victorious by V. E. Schwab", minute: 1);
+        await EntityAsync(w, "book", "Victorious", [], ["reel"]);
+        await FoundAsync(w, "reel", new Thing("book", "book", "Victorious"));
+        await w.RunAllAsync();
+        var file = w.File("Victorious")!;
+        w.Cloud.Entries[w.Cloud.Entries.IndexOf(file)] = file with { Name = "Victorious by V. E. Schwab.md" };
+
+        await w.NoteAsync("book", "Read it.");
+        await w.RunAllAsync();
+        await w.NoteAsync("book", "Read it twice.");
+        await w.RunAllAsync();
+
+        Assert.Contains("Read it twice.", w.Text("Victorious by V. E. Schwab"));
+        Assert.Null(w.File("Victorious"));
+        NoBrokenLink(w);
+    }
+
+    [Fact]
+    public async Task A_title_that_becomes_free_is_taken_when_no_note_has_another_text()
+    {
+        const string page = "Dune: the page of the book";
+        const string book = "Dune: Messiah";
+        var w = await WorldAsync();
+        await w.ItemAsync("book", page, minute: 1);
+        foreach (var n in Enumerable.Range(2, 10))
+        {
+            await w.ItemAsync($"newer-{n}", $"Newer {n}", minute: n);
+        }
+
+        await PostAsync(w, "reel", "Reel");
+        await EntityAsync(w, "book", book, [], ["book"]);
+        await FoundAsync(w, "reel", new Thing("book", "book", book));
+        w.Cloud.Add($"{VaultNames.Clean(book)}.md", "My own page.");
+        await w.RunAllAsync();
+        Assert.NotNull(w.File(VaultNames.Clean(page)));
+        w.Cloud.Entries.Remove(w.File(VaultNames.Clean(book))!);
+
+        await w.RunAllAsync();
+
+        Assert.Contains("squirrel: link", w.Text(VaultNames.Clean(book)));
+        Assert.Null(w.File(VaultNames.Clean(page)));
+    }
+
     [Theory]
     [InlineData("V. E. Schwab", true)]
     [InlineData("Ann Other", false)]

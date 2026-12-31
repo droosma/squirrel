@@ -1409,6 +1409,10 @@ namespace Squirrel.Adapters.Postgres.Migrations
                         .HasColumnType("text")
                         .HasColumnName("name_key");
 
+                    b.Property<bool>("NamedByUser")
+                        .HasColumnType("boolean")
+                        .HasColumnName("named_by_user");
+
                     b.Property<bool>("NotThere")
                         .HasColumnType("boolean")
                         .HasColumnName("not_there");

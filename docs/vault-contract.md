@@ -73,6 +73,7 @@ A book or a tool that Squirrel found is one note: the note of its item, in `Link
   A new item note takes the title when no note and no file of the user has it, else its name is made from its own title as for each link.
   An item note that is there takes the title, and Squirrel renames its file (pipeline contract, "Vault sync"), when all of these hold: the note is `synced` and in the folder, its name is the one that Squirrel made from the present title of the item (with or without a number), and no other note and no file of the user has the title.
   So a note that the user renamed keeps its name, and so does the note of an item whose title changed after its first write.
+  A note that the user renamed also keeps its name when that name is the one that Squirrel would make from the present title of the item: once a run has read a name that Squirrel did not give, Squirrel gives that note no new name.
   A link that the user wrote with the earlier, long name of the item note finds no note after this.
   A note of `Names` with a number takes its name without the number in the same way, so a name note that comes back gets its bare name once the item note that had it is gone.
   While the user wrote in the name note of the title, that note keeps the title: it is `gone`, a bare link goes to it, and the item note keeps its long name.

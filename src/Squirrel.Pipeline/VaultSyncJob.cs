@@ -162,7 +162,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             try
             {
                 await MoveAsync(plan);
-                working = Due(plan).Count > 0;
+                working = Due(plan).Count > 0 || Retitled(plan).Count > 0;
                 if (working)
                 {
                     foreign = await ReadFolderAsync();
@@ -227,7 +227,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         }
 
         private static bool CanRetitle(WrittenVaultNote row) =>
-            row is { ItemId: not null, FileName: null, NotThere: false, State: VaultNoteStates.Synced };
+            row is { ItemId: not null, FileName: null, NotThere: false, NamedByUser: false, State: VaultNoteStates.Synced };
 
         private static bool Changed(Dictionary<VaultNode, VaultHashes> before, Dictionary<VaultNode, VaultHashes> after) =>
             before.Count != after.Count || after.Any(n => !before.TryGetValue(n.Key, out var hashes) || hashes.Content != n.Value.Content);
@@ -433,7 +433,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 }
 
                 var name = Stem(file.Name);
-                var seen = name == row.FileName ? row : row with { Name = name, FileName = null };
+                var seen = name == row.FileName ? row : row with { Name = name, FileName = null, NamedByUser = row.NamedByUser || name != row.Name };
                 if (row.NotThere)
                 {
                     seen = seen with { NotThere = false, Sending = row.Sending ?? row.Written };
@@ -563,9 +563,12 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         private WrittenVaultNote Found(WrittenVaultNote row, OneDriveItem file, byte[] content)
         {
             var stem = Stem(file.Name);
-            var named = stem == row.FileName || IsTaken(row, stem)
+            var seen = stem == row.FileName
                 ? row
-                : row with { Name = stem, FileName = null };
+                : row with { NamedByUser = row.NamedByUser || stem != row.Name };
+            var named = stem == row.FileName || IsTaken(row, stem)
+                ? seen
+                : seen with { Name = stem, FileName = null };
             return IsPendingPart(content, row.Sending!)
                 ? Confirmed(named, file, row.Sending!)
                 : named with { ItemId = file.Id, ETag = file.ETag, Searched = null };

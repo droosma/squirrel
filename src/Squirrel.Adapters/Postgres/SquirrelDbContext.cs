@@ -545,6 +545,8 @@ public sealed class VaultNoteRow
     public string? FileName { get; set; }
 
     public string? Searched { get; set; }
+
+    public bool NamedByUser { get; set; }
 }
 
 /// <summary>One stored setting (SettingsStore).</summary>
