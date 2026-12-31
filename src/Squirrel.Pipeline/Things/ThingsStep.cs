@@ -61,7 +61,6 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
 
     public const double GuessThreshold = 0.5;
 
-    private const string BookEntity = "book";
     private const int MaxName = 200;
     private const int MaxSaid = 500;
     private const int MaxRating = 40;
@@ -112,7 +111,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         try
         {
             var blocks = await ReadAsync(context, run, cancellationToken);
-            var earlier = await EarlierAsync(context.Item.Id, cancellationToken);
+            var earlier = await EarlierResults.ThingsAsync(steps, context.Item.Id, cancellationToken);
             var recognised = blocks.Count > 0 ? await RecogniseAsync(blocks, earlier, run, cancellationToken) : run.Readers.Count > 0 ? null : [];
             if (recognised is null)
             {
@@ -123,7 +122,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             things = await FindAndChooseAsync(context, things, blocks, earlier, run, cancellationToken);
             if (run.Readers.Count > 0 && earlier is not null)
             {
-                // No match by order here: it would drop an earlier article that no new thing takes the place of.
+                // No match by order here: it would drop an earlier thing that no new thing takes the place of.
                 var same = SameThings(things, earlier, []);
                 List<PostThing> all = [.. things, .. earlier.Where(e => !things.Any(t => IsSame(t, e)) && !same.Values.Any(s => ReferenceEquals(s, e)))];
                 var inside = new HashSet<PostThing>(Limit([.. all.OrderBy(t => t.Status == ToolStatus.None)]), ReferenceEqualityComparer.Instance);
@@ -140,7 +139,8 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             var owner = await instanceOwner.HeldAsync(hold.Owner, cancellationToken);
             await context.ConfirmLeaseAsync(cancellationToken);
             await WriteEntitiesAsync(owner, context.Item.Id, things, cancellationToken);
-            await steps.AddAsync(context.Item.Id, ReposResult(things, run, startedAt), cancellationToken);
+            await steps.AddAsync(context.Item.Id,
+                EarlierResults.Repos(things, run.Calls, run.Errors, Name, Version, startedAt, Now()), cancellationToken);
             return Outcome(things, run);
         }
         catch (Stopped stopped)
@@ -172,30 +172,6 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
     }
 
     private string Now() => CaptureValidator.FormatTimestamp(time.GetUtcNow());
-
-    private CaptureStep ReposResult(IReadOnlyList<PostThing> things, Run run, string startedAt)
-    {
-        var tools = new JsonArray();
-        foreach (var thing in things.Where(t => t.Kind == ThingKind.Tool))
-        {
-            var found = thing.Status != ToolStatus.None;
-            tools.Add(new JsonObject
-            {
-                ["name"] = thing.Name,
-                ["status"] = thing.Status,
-                ["url"] = found ? thing.Url : null,
-                ["title"] = found ? thing.Title : null,
-            });
-        }
-
-        var result = new JsonObject { ["tools"] = tools, ["calls"] = run.Calls };
-        if (run.Errors.Count > 0)
-        {
-            result["error"] = string.Join(" ", run.Errors);
-        }
-
-        return new CaptureStep(PipelineSteps.Repos, Name, Version, StepStatus.Done, startedAt, Now(), JsonSerializer.SerializeToElement(result), null);
-    }
 
     private async Task<List<PostBlock>> ReadAsync(PipelineContext context, Run run, CancellationToken ct)
     {
@@ -642,8 +618,8 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
     {
         foreach (var thing in things.Where(t => t.Status != ToolStatus.None && t.Url is not null && t.Entity is not null))
         {
-            var entity = thing.Entity == BookEntity
-                ? await BookEntityAsync(owner, thing, ct)
+            var entity = RuleOf(thing.Kind) is { } rule
+                ? await RuledAsync(rule, owner, thing, ct)
                 : (await NamedAsync(owner, thing.EntityName ?? thing.Name, ct)).OrderByDescending(e => e.Type == thing.Entity).FirstOrDefault()
                     ?? await knowledge.UpsertEntityAsync(owner, thing.Entity!, thing.EntityName ?? thing.Name, [], ct);
             if (entity is null)
@@ -668,148 +644,32 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
                 || e.Aliases.Any(a => KnowledgeModel.Key(a) == KnowledgeModel.Key(name)))
             .ToList();
 
-    /// <summary>
-    /// The entity of one book (docs/pipeline-contract.md "The entity of a book"): of type <c>book</c>, by title and author, never by the
-    /// address alone. A confirmed thing merges the entities of its book. Null when another book has the title and no author tells them apart.
-    /// </summary>
-    private async Task<KnowledgeEntity?> BookEntityAsync(KnowledgeOwner owner, PostThing thing, CancellationToken ct)
-    {
-        var title = thing.EntityName ?? thing.Name;
-        var confirmed = thing.Status == ToolStatus.Confirmed;
-        string[] titles = confirmed && KnowledgeModel.Key(thing.Name) != KnowledgeModel.Key(title) ? [title, thing.Name] : [title];
-        var makers = new[] { thing.EntityMaker, thing.Maker }.OfType<string>().ToList();
+    private IEntityRule? RuleOf(string kind) =>
+        finders.FirstOrDefault(f => f.Name == kinds.FirstOrDefault(k => k.Name == kind)?.Finder)?.Entities;
 
+    private async Task<KnowledgeEntity?> RuledAsync(IEntityRule rule, KnowledgeOwner owner, PostThing thing, CancellationToken ct)
+    {
         var found = new Dictionary<string, KnowledgeEntity>(StringComparer.Ordinal);
-        foreach (var prefix in titles.SelectMany(BookFinder.Spellings).Distinct().SelectMany(t => new[] { t, $"{t} by ", $"{t} (" }))
+        foreach (var name in rule.Names(thing))
         {
-            foreach (var e in await knowledge.FindEntityCandidatesAsync(owner, prefix, 20, ct))
+            foreach (var e in await knowledge.FindEntityCandidatesAsync(owner, name, 20, ct))
             {
-                if (e.Type == BookEntity)
-                {
-                    found[e.Id] = e;
-                }
+                found[e.Id] = e;
             }
         }
 
-        var same = new List<KnowledgeEntity>();
-        var taken = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var e in found.Values)
+        if (rule.Choose(thing, [.. found.Values]) is not { } choice)
         {
-            var keys = e.Aliases.Prepend(e.Name).Select(BookFinder.TitleKey).ToList();
-            var has = titles.Where(t => keys.Contains(BookFinder.TitleKey(t))).ToList();
-            var authors = titles.SelectMany(t => keys.Select(k => AuthorAfter(k, BookFinder.TitleKey(t)))).OfType<string>().ToList();
-            if (has.Count == 0 && authors.Count == 0)
-            {
-                continue;
-            }
-
-            if (IsSameBook(e, authors, makers, thing.Url))
-            {
-                same.Add(e);
-            }
-            else
-            {
-                taken.UnionWith(has);
-            }
+            return null;
         }
 
-        var existing = same.OrderByDescending(e => BookFinder.TitleKey(e.Name) == BookFinder.TitleKey(title))
-            .ThenBy(e => e.Name, StringComparer.Ordinal).FirstOrDefault();
-        var maker = makers.FirstOrDefault();
-        var name = existing?.Name ?? title;
-        if (existing is null && taken.Contains(title))
+        foreach (var id in choice.Merged)
         {
-            if (maker is null)
-            {
-                return null;
-            }
-
-            name = $"{title} ({maker})";
+            await knowledge.MergeEntityAsync(owner, id, choice.Into!, ct);
         }
 
-        var aliases = new List<string>();
-        if (confirmed)
-        {
-            foreach (var other in same.Where(e => e.Id != existing?.Id))
-            {
-                await knowledge.MergeEntityAsync(owner, other.Id, existing!.Id, ct);
-            }
-
-            aliases.AddRange(titles.Where(t => !taken.Contains(t)));
-            if (maker is not null)
-            {
-                aliases.Add($"{title} by {maker}");
-            }
-        }
-
-        return await knowledge.UpsertEntityAsync(owner, BookEntity, name, aliases, ct);
+        return await knowledge.UpsertEntityAsync(owner, thing.Entity!, choice.Name, choice.Aliases, ct);
     }
-
-    internal static string? AuthorAfter(string key, string title) =>
-        key.StartsWith($"{title} by ", StringComparison.Ordinal) ? key[(title.Length + 4)..]
-        : key.StartsWith($"{title} (", StringComparison.Ordinal) && key.EndsWith(')') ? key[(title.Length + 2)..^1]
-        : null;
-
-    private static bool IsSameBook(KnowledgeEntity entity, IReadOnlyList<string> authors, IReadOnlyList<string> makers, string? url)
-    {
-        if (entity.Url is not null && entity.Url == url)
-        {
-            return true;
-        }
-
-        if (authors.Count > 0 && makers.Count > 0)
-        {
-            return authors.Any(a => makers.Any(m => BookFinder.SameAuthor(m, a)));
-        }
-
-        return entity.Status != EntityStatus.Confirmed || entity.Url is null || BookFinder.IsReplaceable(entity.Url);
-    }
-
-    /// <summary>The earlier things of the post (docs/pipeline-contract.md "Things", "Failure"), or null when it has none.</summary>
-    private async Task<IReadOnlyList<PostThing>?> EarlierAsync(string itemId, CancellationToken ct)
-    {
-        var all = await steps.ListAsync(itemId, ct);
-        var done = all.Where(s => s.Status == StepStatus.Done).ToList();
-        CaptureStep? latest = null;
-        List<PostThing>? things = null;
-        foreach (var step in done.Where(s => s.Step == PipelineSteps.Things).Reverse())
-        {
-            if (step.Result is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("things", out var array) && array.ValueKind == JsonValueKind.Array)
-            {
-                (latest, things) = (step, array.Deserialize<List<PostThing>>(SquirrelJson.Options));
-                break;
-            }
-        }
-
-        things ??= ToolInfo.FromResult(done.LastOrDefault(s => s.Step == PipelineSteps.Repos)?.Result)
-            ?.Select(t => new PostThing(ThingKind.Tool, t.Name, null, null, null, [])
-            {
-                Status = t.Status,
-                Url = t.Url,
-                Title = t.Title,
-            }).ToList();
-
-        var articles = StoredThing.ReplacesArticles(latest) ? [] : OldArticles(all.LastOrDefault(s => s.Step == PipelineSteps.Articles));
-        return articles.Count > 0 ? [.. things ?? [], .. articles] : things;
-    }
-
-    /// <summary>The articles of an <c>articles</c> result of an earlier release that have an address.</summary>
-    private static List<PostThing> OldArticles(CaptureStep? step) =>
-        step is not { Status: StepStatus.Done } ? []
-        : (from entry in AutomaticTags.Entries(step.Result, "articles")
-           let name = AutomaticTags.Text(entry, "about")
-           let status = AutomaticTags.Text(entry, "status")
-           let url = AutomaticTags.Text(entry, "url")
-           where name is not null && url is not null && status is ToolStatus.Confirmed or ToolStatus.Guess
-           select new PostThing(StoredThing.ArticleKind, name, null, null, null, [])
-           {
-               Status = status,
-               Url = url,
-               Title = AutomaticTags.Text(entry, "title"),
-               Details = entry.TryGetProperty("facts", out var facts)
-                   ? new Dictionary<string, object> { ["facts"] = facts.Clone() }
-                   : new Dictionary<string, object>(),
-           }).ToList();
 
     [GeneratedRegex(@"(?<![\p{L}\p{N}.@-])(?:https?://)?(?<rest>(?:[a-z0-9-]+\.)+[a-z]{2,}/[^\s""'<>()\[\]]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Address();

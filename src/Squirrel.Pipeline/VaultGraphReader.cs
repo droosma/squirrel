@@ -93,7 +93,7 @@ public sealed class VaultGraphReader(ICaptureStore captures, IKnowledgeStore kno
 
         var keys = names.Select(BookFinder.TitleKey).ToList();
         var titleKeys = titles.Select(BookFinder.TitleKey).ToList();
-        var authors = titleKeys.SelectMany(t => keys.Select(k => ThingsStep.AuthorAfter(k, t))).OfType<string>().ToList();
+        var authors = titleKeys.SelectMany(t => keys.Select(k => BookFinder.AuthorAfter(k, t))).OfType<string>().ToList();
         var makers = new[] { thing?.EntityMaker, entry.Maker }.OfType<string>().ToList();
         // Two books can have one title: the author tells them apart, where both sides name one.
         return authors.Count > 0 && makers.Count > 0
