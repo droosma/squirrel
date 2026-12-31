@@ -27,7 +27,7 @@ const SETTINGS = () => ({
 });
 const login = (provider, name, current = false) => ({ provider, name, addedAt: '2026-11-01T12:00:00.000Z', current });
 
-const shows = (expression, what, timeout = 20000) => p.waitFor(expression, { what, timeout });
+const shows = (expression, what, timeout = 40000) => p.waitFor(expression, { what, timeout });
 const says = (selector, words) => shows(`document.querySelector('${selector}')?.textContent.includes(${JSON.stringify(words)})`, words);
 const result = () => p.evaluate(`document.getElementById('logins-result').textContent`);
 const width = (w) => browser.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);

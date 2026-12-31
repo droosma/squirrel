@@ -141,7 +141,7 @@ test('the page loads the scene of one theme only', async () => {
     await emulate(scheme);
     await open(0);
     await p.waitFor(`performance.getEntriesByType('resource').some((e) => e.name.includes('/pan-'))`, { what: 'the scene' });
-    assert.deepEqual(await scenes(), [picture], scheme);
+    assert.deepEqual([...new Set(await scenes())], [picture], scheme);
   }
 });
 

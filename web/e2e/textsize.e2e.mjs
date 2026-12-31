@@ -89,6 +89,7 @@ test('the list, its filters and the Add dialog do not scroll sideways, and their
   await fits('row-menu');
   await p.evaluate(`document.querySelector('.account-menu').open = true`);
   await fits('account-menu');
+  await p.waitFor(`[...document.querySelectorAll('.account-panel button')].some((b) => b.textContent.includes('token'))`, { what: 'the token entry' });
   await p.evaluate(`[...document.querySelectorAll('.account-panel button')].find((b) => b.textContent.includes('token')).click()`);
   await p.waitFor(`document.querySelector('dialog[open]') !== null`, { what: 'the token dialog' });
   await fits('tokens');

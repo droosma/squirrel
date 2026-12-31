@@ -30,7 +30,7 @@ const UPDATE = (extra = {}) => ({ current: '0.27.0', latest: '0.27.0', available
 
 const send = (method, params) => browser.send(method, params, p.sessionId);
 const width = (w) => send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
-const shows = (expression, what) => p.waitFor(expression, { what, timeout: 15000 });
+const shows = (expression, what) => p.waitFor(expression, { what });
 const name = (id) => p.evaluate(`document.querySelector('#${id} > summary').getAttribute('aria-label')`);
 const named = (id, words) => shows(`document.querySelector('#${id} > summary').getAttribute('aria-label') === ${JSON.stringify(words)}`, words);
 const shown = (group) => p.evaluate(`[...document.querySelectorAll('#${group} details.row')].filter((r) => r.checkVisibility()).map((r) => r.id)`);

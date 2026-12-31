@@ -185,7 +185,7 @@ test('a new nginx address waits in the pop-up', async () => {
   await p.press('Enter');
   await pop.says(WAITING, 'comes back within 10 minutes');
   await pop.gone({ timeout: 20000 });
-  assert.equal(await p.evaluate(`document.querySelector('[data-section="nginx"] [data-result]').textContent`), '10.0.0.6 works.');
+  await p.waitFor(`document.querySelector('[data-section="nginx"] [data-result]').textContent === '10.0.0.6 works.'`, { what: 'the new address works' });
   assert.equal(await p.evaluate(`document.activeElement === document.querySelector('[data-section="nginx"] [type="submit"]')`), true);
 });
 

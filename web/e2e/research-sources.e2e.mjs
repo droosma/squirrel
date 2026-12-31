@@ -3,7 +3,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
-import { launch } from './browser.mjs';
+import { launch, until } from './browser.mjs';
 import { createMockApi } from './mock-api.mjs';
 
 let mock;
@@ -42,6 +42,11 @@ const CARD = (n) => `.found-card:nth-child(${n})`;
 const control = (card, name) => `[...document.querySelectorAll('${card} button')].find((b) => b.textContent === '${name}')`;
 const LOOK = `document.querySelector('[data-question="q1"] .look button')`;
 const menu = (name) => `[...document.querySelectorAll('.research-menu button')].find((b) => b.textContent === '${name}')`;
+
+async function looking() {
+  await p.waitFor(`${LOOK}.textContent === 'Looking...'`, { what: 'looking' });
+  await until(() => research().questions[0].state === 'looking', 'the look at the server');
+}
 
 async function open({ live = true } = {}) {
   mock.state.live = live;
@@ -154,7 +159,7 @@ test('Look: "Looking...", then the new card shows at once', async () => {
   research().suggestions = [];
   await open();
   await keyboard(LOOK, 'Enter');
-  await p.waitFor(`${LOOK}.textContent === 'Looking...'`, { what: 'looking' });
+  await looking();
   assert.deepEqual(posts(), ['/api/research/res1/questions/q1/look']);
   research().questions[0].state = 'open';
   research().suggestions = [TWO()[1]];
@@ -167,7 +172,7 @@ test('Look: "Looking...", then the new card shows at once', async () => {
 test('without a socket the page polls fast while a look runs', async () => {
   await open({ live: false });
   await p.evaluate(`${LOOK}.click()`);
-  await p.waitFor(`${LOOK}.textContent === 'Looking...'`, { what: 'looking' });
+  await looking();
   research().questions[0].state = 'open';
   await waitText('[data-question="q1"] .look p', 'Nothing new found');
 });
@@ -227,7 +232,7 @@ test('a kept link that is deleted ends the words about a renewed answer', async 
 test('a look that the reader cancels leaves no words at the question', async () => {
   await open();
   await p.evaluate(`${LOOK}.click()`);
-  await p.waitFor(`${LOOK}.textContent === 'Looking...'`, { what: 'looking' });
+  await looking();
   await p.evaluate(`${menu('Stop looking for new sources')}.click()`);
   await p.waitFor(`document.querySelector('.look') === null`, { what: 'no Look' });
   await p.evaluate(`${menu('Look for new sources on the web')}.click()`);
@@ -238,7 +243,7 @@ test('a look that the reader cancels leaves no words at the question', async () 
 test('Look that finds nothing says so', async () => {
   await open();
   await p.evaluate(`${LOOK}.click()`);
-  await p.waitFor(`${LOOK}.textContent === 'Looking...'`, { what: 'looking' });
+  await looking();
   research().questions[0].state = 'open';
   push();
   await waitText('[data-question="q1"] .look p', 'Nothing new found');

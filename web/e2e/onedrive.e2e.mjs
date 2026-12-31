@@ -13,7 +13,7 @@ let p;
 
 const connection = (extra = {}) => ({ account: 'name@example.com', folder: 'Apps/Squirrel', written: 318, waiting: 0, lastSyncedAt: new Date().toISOString(), trouble: null, ...extra });
 const width = (w) => browser.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
-const shows = (expression, what) => p.waitFor(expression, { what, timeout: 15000 });
+const shows = (expression, what) => p.waitFor(expression, { what });
 const text = (id) => p.evaluate(`document.getElementById('${id}').textContent`);
 const says = (id, part) => shows(`document.getElementById('${id}').textContent.includes(${JSON.stringify(part)})`, part);
 const visible = (id) => p.evaluate(`document.getElementById('${id}').checkVisibility()`);
@@ -29,7 +29,7 @@ const enter = async (id) => {
 async function open() {
   await p.goto(`${base}/__mock/blank`);
   await p.goto(`${base}/settings.html#onedrive`);
-  await shows(`document.getElementById('onedrive').checkVisibility()`, 'card');
+  await shows(`document.getElementById('onedrive').checkVisibility() && document.querySelector('#onedrive .row-state').textContent !== ''`, 'card');
 }
 
 before(async () => {
@@ -331,7 +331,7 @@ test('a full OneDrive and a worker that died keep the bar where it was', async (
     await shows(`document.getElementById('onedrive-current').textContent === ''`, 'stopped');
     assert.equal(await text('onedrive-count'), '159 of 318 notes');
     assert.deepEqual(await bar(), ['progressbar', '159', '318', '50%', true]);
-    assert.equal(await art(), 'burying-still.webp');
+    await showsArt('burying-still.webp');
     assert.match(await text('onedrive-advice'), words);
   }
 });

@@ -2,7 +2,7 @@
 // Run: cd web && npm run e2e. Not part of `npm test`, because it needs a browser.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { launch } from './browser.mjs';
+import { launch, until } from './browser.mjs';
 import { ASK_FIXTURE, createMockApi } from './mock-api.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -12,16 +12,6 @@ let mock;
 let base;
 let browser;
 let p;
-
-async function until(fn, what, timeout = 10000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    const value = fn();
-    if (value) return value;
-    await sleep(100);
-  }
-  throw new Error(`Timed out waiting for: ${what}`);
-}
 
 const requests = (method, path) => mock.state.requests.filter((r) => r.method === method && (!path || r.path === path));
 const js = (value) => JSON.stringify(value);

@@ -373,9 +373,8 @@ async function toFinish() {
 
 test('a restart that is not done: Close says what to do, Try again finds the server that is back', async () => {
   Object.assign(mock.state, { restartDelayMs: 0, restartMs: 3_600_000 });
-  // The 60 seconds start when the apply is answered: the first probe of /health shows that they run.
   const minuteIsOver = async () => {
-    await p.waitFor(`performance.getEntriesByType('resource').some((e) => e.name.endsWith('/health'))`, { what: 'first probe' });
+    await p.waitFor(`(() => { const all = performance.getEntriesByType('resource'); const apply = all.find((e) => e.name.endsWith('/setup/apply')); return apply !== undefined && all.some((e) => e.name.endsWith('/health') && e.startTime >= apply.responseEnd); })()`, { what: 'first probe' });
     await p.evaluate(`{ const real = Date.now; Date.now = () => real() + 61000; }`);
   };
   const press = async () => {

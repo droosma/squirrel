@@ -18,7 +18,7 @@ const item = (id, title) => ({ id, title, url: `https://example.com/${id}` });
 
 const width = (w) => browser.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false }, p.sessionId);
 const scheme = (value) => browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }, p.sessionId);
-const shows = (expression, what) => p.waitFor(expression, { what, timeout: 15000 });
+const shows = (expression, what) => p.waitFor(expression, { what });
 const text = (id) => p.evaluate(`document.getElementById('${id}').textContent`);
 const says = (id, part) => shows(`document.getElementById('${id}')?.textContent.includes(${JSON.stringify(part)})`, part);
 const visible = (id) => p.evaluate(`document.getElementById('${id}').checkVisibility()`);
