@@ -188,6 +188,26 @@ test('code, a table and a caption are shown and skipped, a heading has a pause, 
   assert.equal(await p.evaluate(`window.pwned`), undefined);
 });
 
+test('a pause in the middle of a sentence loses no word of the end count', async () => {
+  await aloud({ blocks: [{ kind: 'paragraph', text: 'One two three four five.' }] });
+  await say('four');
+  await click('#aloud-play');
+  await click('#aloud-play');
+  assert.equal(await saying(), 'four five.');
+  await finish();
+  await waitVisible('#end');
+  assert.match(await text('#end-words'), /^You read 5 words /);
+});
+
+test('a long sentence in a low frame: the text follows the spoken word', async () => {
+  await view(320, 480);
+  await aloud({ blocks: [{ kind: 'paragraph', text: `${'and then one more thing, '.repeat(30)}last.` }] });
+  const inside = () => p.evaluate(`(() => { const box = document.querySelector('#aloud-text').getBoundingClientRect(); const word = document.querySelector('#aloud-text [aria-current]').getBoundingClientRect(); return word.top >= box.top && word.bottom <= box.bottom; })()`);
+  await say('last.');
+  assert.equal(await inside(), true);
+  assert.equal(await visible('#to-voice'), false);
+});
+
 test('speed and voice change while it reads, from the same word, and are kept', async () => {
   await aloud();
   await say('beat');
@@ -212,6 +232,9 @@ test('a Dutch text without a Dutch voice says so and does not read with another 
   assert.deepEqual(await spoken(), []);
   await click('#aloud-play');
   assert.deepEqual(await spoken(), []);
+  await p.evaluate(`localStorage.setItem('fake-voices', ${JSON.stringify(JSON.stringify([...VOICES, voice('Xander', 'nl-NL')]))}); speechSynthesis.change()`);
+  assert.deepEqual([await p.evaluate(`document.querySelector('#aloud-voice').value`), await text('#aloud-status')], ['Xander', '']);
+  await p.evaluate(`localStorage.setItem('fake-voices', ${JSON.stringify(JSON.stringify(VOICES))}); speechSynthesis.change()`);
   await set('#aloud-voice', 'Daniel', 'change');
   await click('#aloud-play');
   assert.equal((await last()).voice, 'Daniel');

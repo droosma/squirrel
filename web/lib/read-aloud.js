@@ -125,15 +125,22 @@ export function createSpeaker({
   }
 
   function say(from, to) {
+    const chosen = voice();
+    if (!chosen) {
+      stopped();
+      return;
+    }
     const mine = ++run;
     const { text, starts } = utteranceOf(tokens, from, to);
     current = new Utterance(text);
-    const chosen = voice();
     current.voice = chosen;
     current.lang = chosen.lang;
     current.rate = rate();
     current.onboundary = (event) => {
-      if (mine === run && event.name === 'word') word(tokenAt(starts, from, event.charIndex));
+      if (mine !== run || event.name !== 'word') return;
+      const at = tokenAt(starts, from, event.charIndex);
+      spoken(from, at);
+      word(at);
     };
     current.onerror = () => {
       if (mine === run) stopped();

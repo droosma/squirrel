@@ -49,7 +49,9 @@ export function setUpAloud({ place, moved, entering, started, paused, spoken, en
     $('aloud-voice').replaceChildren(...none, ...group('On this device', local), ...group(SENDS, remote), ...group('Other languages on this device', other));
     $('aloud-voice').value = chosen?.voiceURI ?? '';
     $('aloud-sends').hidden = !chosen || chosen.localService;
-    if (!chosen) say(`This device has no ${languageName(language)} voice. Choose another voice, or add one in the settings of your device.`);
+    const noVoice = `This device has no ${languageName(language)} voice. Choose another voice, or add one in the settings of your device.`;
+    if (!chosen) say(noVoice);
+    else if ($('aloud-status').textContent === noVoice) say('');
   }
 
   const say = (message) => { $('aloud-status').textContent = message; };
@@ -101,7 +103,10 @@ export function setUpAloud({ place, moved, entering, started, paused, spoken, en
       stopFollowing();
       return;
     }
-    text.scrollTop = marked[0].offsetTop - text.clientHeight / 3;
+    const third = text.clientHeight / 3;
+    let top = marked[0].offsetTop - third;
+    if (current && current.offsetTop + current.offsetHeight > top + text.clientHeight) top = current.offsetTop - third;
+    text.scrollTop = top;
     autoTop = text.scrollTop;
   }
 
