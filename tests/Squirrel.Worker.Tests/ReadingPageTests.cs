@@ -178,6 +178,8 @@ public class ReadingPageTests
     [InlineData("<div><h3 role=\"button\" aria-expanded=\"false\">Where is my file</h3><p>It is in the folder of the planner.</p></div>", "heading3: Where is my file", "paragraph: It is in the folder of the planner.")]
     [InlineData("<div><button aria-expanded=\"false\">How do I copy my data?</button><p>Take the file with you to the new machine.</p></div>", "heading3: How do I copy my data?", "paragraph: Take the file with you to the new machine.")]
     [InlineData("<div><div role=\"button\" class=\"copy-question\">How do I copy my data?</div><p>Take the file with you to the new machine.</p></div>", "paragraph: How do I copy my data?", "paragraph: Take the file with you to the new machine.")]
+    [InlineData("<div><div role=\"button\" class=\"copy-question\">如何复制我的数据？</div><p>Take the file with you to the new machine.</p></div>", "paragraph: 如何复制我的数据？", "paragraph: Take the file with you to the new machine.")]
+    [InlineData("<p>Open the file of the planner<button aria-label=\"Copy link\"></button> and read it.</p>", "paragraph: Open the file of the planner and read it.")]
     [InlineData("<div><h3 role=\"button\" aria-expanded=\"false\">Copy my data to a new machine</h3><p>Take the file with you.</p></div>", "heading3: Copy my data to a new machine", "paragraph: Take the file with you.")]
     [InlineData("<p>You might also like to turn off <a href=\"/telemetry\">telemetry</a>.</p>", "paragraph: You might also like to turn off telemetry.")]
     [InlineData("<p>3 March 2026</p><p>The first beans are up.</p>", "paragraph: 3 March 2026", "paragraph: The first beans are up.")]
