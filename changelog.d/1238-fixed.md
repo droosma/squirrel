@@ -1,0 +1,1 @@
+- On your own server, `--help` and `-h` of each Squirrel command show help and change nothing. Before, `squirrel-rollback --help` rolled back. A command without arguments now stops when it gets one. (#1238)

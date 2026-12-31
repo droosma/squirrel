@@ -44,6 +44,29 @@ backfill_done() {
 check "the owner backfill ran after the update and left no job" backfill_done
 check "the update opens no setup port" no_setup_port
 check "the queue row survived the update" health_has '"queue":{"depth":0,"poisoned":1}'
+
+echo "== --help and an unknown argument change nothing (#1238)"
+# There is a previous release ($V1), so a rollback that runs would show here.
+server_state() { lxc "readlink /opt/squirrel/current; cat /opt/squirrel/previous; sha256sum /var/lib/squirrel/update-state.json; ls -l --time-style=full-iso /var/backups/squirrel; systemctl show -p MainPID -p ActiveEnterTimestampMonotonic squirrel-web squirrel-worker postgresql; sha256sum /usr/local/lib/squirrel/ytdlp/yt-dlp; dpkg-query -W | sha256sum"; }
+server_commands="$(lxc "find /usr/local/bin /usr/bin -name 'squirrel-*' -printf '%f\\n' -o -path /usr/bin/update -printf '%f\\n' | sort -u")"
+helps() { local out; out="$(lxc "$1 $2")" || return 1; echo "$out"; [[ "$out" == "usage: $1"* ]]; }
+refuses() {
+    local out rc=0
+    out="$(lxc "$1 --wrong </dev/null 2>&1")" || rc=$?
+    if [ "$rc" != 0 ] && [[ "$out" == *"usage: $1"* || "$out" == *"is not known"* ]]; then return 0; fi
+    echo "$rc $out"; return 1
+}
+state_before="$(server_state)"
+echo "release before: $(lxc "readlink /opt/squirrel/current")"
+for command in $server_commands; do
+    for flag in --help -h; do check "$command $flag shows help" helps "$command" "$flag"; done
+    lxc "$command --help" | sed 's/^/      /'
+done
+echo "release after --help: $(lxc "readlink /opt/squirrel/current")"
+for command in $server_commands; do check "$command --wrong stops" refuses "$command"; done
+lxc "squirrel-rollback --wrong 2>&1" | sed 's/^/      /'
+echo "release after --wrong: $(lxc "readlink /opt/squirrel/current")"
+check "--help and --wrong changed no release, state, backup, service or package" [ "$(server_state)" = "$state_before" ]
 # Both use the current release ($V2), which squirrel-update would accept as "already current" without the checks.
 # --skip-provenance: only the checksum can stop these two.
 check "squirrel-update refuses a tarball without its .sha256" fails lxc "cp /root/$(basename "$(tarball "$V2")") /tmp/nosum.tar.gz && squirrel-update --from /tmp/nosum.tar.gz --skip-provenance"
