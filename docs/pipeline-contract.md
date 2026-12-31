@@ -641,7 +641,7 @@ Some noise in the reading version is acceptable.
 A lost sentence of the article is not.
 
 ```json
-{ "version": 1, "title": "...", "language": "en", "words": 812,
+{ "version": 2, "title": "...", "language": "en", "words": 812,
   "blocks": [ { "kind": "heading", "level": 2, "text": "..." }, { "kind": "paragraph", "text": "..." } ] }
 ```
 
@@ -649,6 +649,8 @@ A lost sentence of the article is not.
 - `kind` is `heading`, `paragraph`, `item`, `quote`, `code`, `table` or `caption`.
   Only a heading has `level`.
   A `code` block keeps its lines, also when the page ends them with `br`; a block element in a `pre` starts a new line.
+  A `code` element that holds all the text of its block, without `pre`, is a code block too.
+  Its block is then an element that holds only text and inline markup, and that is no heading, table cell of a `table` block or `caption`.
   In inline code a `br` is a space.
   A `table` block has one line per row, with ` | ` between the cells.
   A table with at most one cell in each row is layout: it gives no `table` block, and each cell is a block of its own.
@@ -699,6 +701,8 @@ So `CODEJSON`, `PROMPT`, `CODEShell`, `Copy code` and `bash` are labels.
 
 A label goes only in one of two places: in the same small box as a copy control, or directly before a `pre`.
 The text is that of the whole block that holds it, not of one part of its markup.
+Directly before a `pre`, the label can also be a text without an element of its own: then the text and the inline elements directly before it are one line with it.
+A comment in the page is no part of that line.
 A text in `h1` to `h6`, `li`, `td`, `th`, `dt`, `dd`, `pre` or `code` is never a label.
 
 **Bylines.**
@@ -749,11 +753,12 @@ When `reading` fails or runs out of time, the step still ends `done` with its `t
 An empty `reading` is a missing one.
 
 **Saved items.**
-The worker gives an item that was saved before its reading version from the stored `page.html` and `page.json`: no request to the site, no call to Claude, and no count for `Knowledge:BackfillPerDay`.
-At start, a worker that serves the lane `default` queues one job of kind `reading-backfill` when a `web` item has a stored page and no `reading`, unless its status is `captured` or `processing`.
-The job makes each missing `reading` and writes nothing else: the status, the steps and the other artifacts do not change.
-An item without a stored page, or whose page gives no text (too short, too deep or too slow), keeps no `reading`; a later start tries it again, and the job logs the item and the error.
-The job checks the status and the missing `reading` again just before it saves.
+The worker gives an item that was saved without a reading version of the current `version` one from the stored `page.html` and `page.json`: no request to the site, no call to Claude, and no count for `Knowledge:BackfillPerDay`.
+At start, a worker that serves the lane `default` queues one job of kind `reading-backfill` when a `web` item has a stored page and no `reading` of the current `version`, unless its status is `captured` or `processing`.
+The job makes each `reading` that is missing or has a lower `version`, and writes nothing else: the status, the steps and the other artifacts do not change.
+An item without a stored page, or whose page gives no text (too short, too deep or too slow), keeps what it has: no `reading`, or the one with the lower `version`; a later start tries it again, and the job logs the item and the error.
+The job checks the status and the `version` of the stored `reading` again just before it saves.
+A `reading` with a higher `version`, which an update that was rolled back left, stays.
 The check at start runs in the background.
 A second job changes nothing.
 The change needs no database migration.

@@ -242,6 +242,68 @@ public class ReadingRuleTests
     }
 
     [Theory]
+    [InlineData("<p><code>npm i<br>npm start</code></p>")]
+    [InlineData("<div><code>npm i\r\nnpm start\n</code></div>")]
+    [InlineData("<p> <span><code><span>npm i</span><br>npm start</code></span> <!-- end --></p>")]
+    [InlineData("<ul><li><code>npm i<br>npm start</code><button>Copy</button></li></ul>")]
+    public void A_block_with_only_code_is_a_code_block_and_not_in_the_words_to_read(string html)
+    {
+        var result = Build($"<p>{Filler}</p>{html}");
+
+        Assert.Equal(["paragraph: " + Filler, "code: npm i\nnpm start"], Lines(result));
+        Assert.Equal(Build($"<p>{Filler}</p>").Version.Words, result.Version.Words);
+        Assert.Empty(result.RemovedSentences);
+    }
+
+    [Theory]
+    [InlineData("<p>Run <code>npm i<br>npm start</code></p>", "paragraph: Run npm i npm start")]
+    [InlineData("<p><code>npm i</code>.</p>", "paragraph: npm i.")]
+    [InlineData("<p><code>npm i</code> <code>npm start</code></p>", "paragraph: npm i npm start")]
+    [InlineData("<div><code>npm i</code><p>Then wait.</p></div>", "paragraph: npm i||paragraph: Then wait.")]
+    [InlineData("<h2><code>npm start</code></h2>", "heading: npm start")]
+    [InlineData("<table><tr><td><code>npm i</code></td><td>first</td></tr></table>", "table: npm i | first")]
+    [InlineData("<p><kbd>Ctrl C</kbd></p>", "paragraph: Ctrl C")]
+    [InlineData("<figure><figcaption><code>npm start</code></figcaption></figure>", "caption: npm start")]
+    public void Code_that_is_not_all_of_its_block_stays_in_its_sentence(string html, string blocks)
+    {
+        var result = Build($"<p>{Filler}</p>{html}");
+
+        Assert.Equal(["paragraph: " + Filler, .. blocks.Split("||")], Lines(result));
+    }
+
+    [Theory]
+    [InlineData("bash<pre>run</pre>")]
+    [InlineData("<div>\n CODEJSON \n<pre>run</pre></div>")]
+    [InlineData("<div>bash<!-- a comment --><pre>run</pre></div>")]
+    [InlineData("<div>bash<div><pre>run</pre></div></div>")]
+    [InlineData("<div><p>" + Filler + "</p>bash<pre>run</pre></div>")]
+    [InlineData("<div><!-- a comment --><span>bash</span><pre>run</pre></div>")]
+    public void A_bare_label_before_a_code_block_is_out(string html)
+    {
+        var document = new HtmlParser().ParseDocument($"<p>{Filler}</p>{html}");
+
+        ReadingVersion.Mark(document);
+        var result = Build(document.Body!.InnerHtml);
+
+        Assert.DoesNotContain(result.Version.Blocks, b => b.Text is "bash" or "CODEJSON");
+        Assert.Equal("code: run", Lines(result)[^1]);
+        Assert.Equal(1, result.Rules[ReadingVersion.CodeLabels]);
+    }
+
+    [Theory]
+    [InlineData("<div>Install<pre>run</pre></div>")]
+    [InlineData("<div>Then start your <b>own</b> shell<pre>run</pre></div>")]
+    [InlineData("<div><em>Then start your</em><!-- a comment -->shell<pre>run</pre></div>")]
+    [InlineData("<div>Then start your <!-- a comment --><span>shell</span><pre>run</pre></div>")]
+    [InlineData("<ul><li>bash<pre>run</pre></li></ul>")]
+    public void A_bare_word_that_is_no_label_stays_before_a_code_block(string html)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+
+        Assert.Equal(0, ReadingVersion.Mark(document));
+    }
+
+    [Theory]
     [InlineData("<button>Copy</button>", 0)]
     [InlineData("<div><span>Shell</span><i></i><i></i><i></i><i></i><i></i><i></i><i></i><button>Copy</button></div>", 0)]
     [InlineData("<div><div><div><div><pre>run</pre></div></div></div></div>", 0)]
