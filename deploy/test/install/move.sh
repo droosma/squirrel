@@ -176,7 +176,7 @@ on_b() { LXC="$B" LXC_IP="$B_IP" PORT=8181; }
 password='correct-horse-881'
 old_host=squirrel.example.test
 # A: a login, an allowed user, a Claude token, stored settings (one of them a secret), and data of every counted kind.
-timeout 900 docker exec "$A" env SQUIRREL_HOSTNAME=$old_host SQUIRREL_ALLOWED_USERS=github:42 SQUIRREL_GH_CLIENT_ID=env-client-id SQUIRREL_GH_CLIENT_SECRET=test-client-secret SQUIRREL_CLAUDE_TOKEN=test-claude-token SQUIRREL_MS_ACCOUNTS=personal SQUIRREL_ONEDRIVE_CLIENT_ID=$OWN_ONEDRIVE_ID bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null >/dev/null 2>&1 || fail "A gets its settings"
+timeout 600 docker exec "$A" env SQUIRREL_HOSTNAME=$old_host SQUIRREL_ALLOWED_USERS=github:42 SQUIRREL_GH_CLIENT_ID=env-client-id SQUIRREL_GH_CLIENT_SECRET=test-client-secret SQUIRREL_CLAUDE_TOKEN=test-claude-token SQUIRREL_MS_ACCOUNTS=personal SQUIRREL_ONEDRIVE_CLIENT_ID=$OWN_ONEDRIVE_ID bash /usr/local/lib/squirrel/squirrel-install.sh </dev/null >/dev/null 2>&1 || fail "A gets its settings"
 save_stored_setting() {
     local key
     lxc "su -s /bin/sh postgres -c \"psql -q -v ON_ERROR_STOP=1 squirrel -c 'DELETE FROM instance_settings'\""

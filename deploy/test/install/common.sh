@@ -174,13 +174,19 @@ forget_console() {
 login_env() { echo "SQUIRREL_HOSTNAME=$HOST SQUIRREL_NGINX_IP=$NGINX_IP SQUIRREL_PORT=8080 SQUIRREL_ALLOWED_USERS=github:42 SQUIRREL_GH_CLIENT_ID=test-client-id SQUIRREL_GH_CLIENT_SECRET=test-client-secret SQUIRREL_CLAUDE_TOKEN=test-claude-token"; }
 V1_FILE() { echo "/root/$(basename "$(tarball "$V1")")"; }
 # PATH is the one of pct exec, without /usr/local/bin (cosign lives there).
-installer() { timeout 900 docker exec "$LXC" sh -c "env PATH=/sbin:/bin:/usr/sbin:/usr/bin $install_env bash /root/squirrel-install.sh $* </dev/null" 2>&1; }
+installer() {
+    timeout 600 docker exec "$LXC" sh -c "env PATH=/sbin:/bin:/usr/sbin:/usr/bin $install_env bash /root/squirrel-install.sh $* </dev/null" 2>&1 || {
+        local status=$?
+        [ "$status" != 124 ] || echo "error: stopped the installer after 600 s, waited for its last step above (packages: the Ubuntu package server)"
+        return "$status"
+    }
+}
 # install_v1: installs V1 with the settings in install_env.
 install_v1() {
     echo "== Installing $V1 (unattended)"
 # The test tarballs are built here, so they have no attestation: --skip-provenance (the checks above cover cosign).
-# The first install downloads the .NET runtime, PostgreSQL and Claude Code: allow 15 minutes.
-install_output="$(installer "--from $(V1_FILE) --skip-provenance")" || fail "install exits 0"
+# The first install downloads the .NET runtime, PostgreSQL and Claude Code. A failure ends the part: each later step waits too.
+install_output="$(installer "--from $(V1_FILE) --skip-provenance")" || { printf '%s\n' "$install_output"; fail "install exits 0"; exit 1; }
 printf '%s\n' "$install_output"
 }
 # install_server [<more settings>]: the start of a part, a server with V1, a login and an allowed user.
