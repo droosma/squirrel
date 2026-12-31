@@ -123,6 +123,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         private Dictionary<VaultNode, WrittenVaultNote> rows = [];
         private readonly HashSet<string> inside = new(StringComparer.Ordinal);
         private readonly HashSet<VaultNode> searching = [];
+        private readonly Dictionary<string, string> present = new(StringComparer.Ordinal);
         private OneDriveAppFolder? appFolder;
         private int writes;
         private int left;
@@ -154,6 +155,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             var plan = await MakeAsync(graph, []);
             var start = plan.Hashes;
             var working = false;
+            List<string> foreign = [];
             string? trouble = null;
             DateTimeOffset? retryAfter = null;
             var capped = false;
@@ -163,8 +165,9 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 working = Due(plan).Count > 0;
                 if (working)
                 {
-                    var foreign = await ReadFolderAsync();
+                    foreign = await ReadFolderAsync();
                     plan = await MakeAsync(graph, foreign);
+                    await RetitleAsync(plan);
                     capped = await WriteAsync(plan);
                     trouble = unreachable ? VaultTrouble.OutOfReach : null;
                 }
@@ -201,8 +204,30 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 return false;
             }
 
-            return capped || Changed(start, (await MakeAsync(await job.Reader.ReadAsync(owner, ct), [])).Hashes);
+            if (capped)
+            {
+                return true;
+            }
+
+            var after = await MakeAsync(await job.Reader.ReadAsync(owner, ct), foreign);
+            return Changed(start, after.Hashes) || Retitled(after).Count > 0;
         }
+
+        private List<WrittenVaultNote> Retitled(Plan plan) => [.. rows.Values
+            .Where(r => plan.Notes.TryGetValue(r.Node, out var note) && note.Name != r.Name && !IsHeld(r, note.Name))
+            .Select(r => r with { Name = plan.Notes[r.Node].Name, FileName = r.Name })];
+
+        private async Task RetitleAsync(Plan plan)
+        {
+            var retitled = Retitled(plan);
+            if (retitled.Count > 0)
+            {
+                await ChangeAsync([], retitled);
+            }
+        }
+
+        private static bool CanRetitle(WrittenVaultNote row) =>
+            row is { ItemId: not null, FileName: null, NotThere: false, State: VaultNoteStates.Synced };
 
         private static bool Changed(Dictionary<VaultNode, VaultHashes> before, Dictionary<VaultNode, VaultHashes> after) =>
             before.Count != after.Count || after.Any(n => !before.TryGetValue(n.Key, out var hashes) || hashes.Content != n.Value.Content);
@@ -217,7 +242,8 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 kept[VaultNames.Key("file", $"{number++}")] = name;
             }
 
-            var notes = VaultWriter.Write(graph, kept).ToDictionary(NodeOf);
+            var renamable = rows.Values.Where(CanRetitle).Select(r => VaultNames.Key(r.Node.Type, r.Node.Id)).ToHashSet(StringComparer.Ordinal);
+            var notes = VaultWriter.Write(graph, kept, renamable).ToDictionary(NodeOf);
             var ids = graph.Items.Select(i => (VaultNodes.Link, i.Id))
                 .Concat(graph.Learnings.Select(l => (VaultNodes.Learning, l.Learning.Id)))
                 .Concat(graph.Topics.Select(t => (VaultNodes.Topic, t.Id)))
@@ -344,7 +370,13 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             await FindPendingAsync(files.Values.Where(f => !mine.Contains(f.Id) && f.Name.EndsWith(Extension, StringComparison.OrdinalIgnoreCase)).ToList(), mine);
             List<string> foreign = [.. files.Values.Where(f => !mine.Contains(f.Id) && f.Name.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
                 .Select(f => f.Name[..^Extension.Length])];
+            foreach (var file in files.Values.Where(f => f.Name.EndsWith(Extension, StringComparison.OrdinalIgnoreCase)))
+            {
+                present[file.Id] = Stem(file.Name);
+            }
+
             await NameAgainAsync(foreign);
+            await DropHeldRenamesAsync();
             return foreign;
         }
 
@@ -358,6 +390,21 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             if (blocked.Count > 0)
             {
                 await ChangeAsync([], blocked);
+            }
+        }
+
+        private bool IsHeld(WrittenVaultNote row, string name) =>
+            present.Any(f => f.Key != row.ItemId && VaultNames.Comparer.Equals(f.Value, name));
+
+        private async Task DropHeldRenamesAsync()
+        {
+            var dropped = rows.Values
+                .Where(r => r is { FileName: not null, NotThere: false } && IsHeld(r, r.Name) && !IsTaken(r, r.FileName))
+                .Select(r => r with { Name = r.FileName!, FileName = null })
+                .ToList();
+            if (dropped.Count > 0)
+            {
+                await ChangeAsync([], dropped);
             }
         }
 
@@ -840,6 +887,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                         }
 
                         writes++;
+                        present.Remove(item.Id);
                         await ChangeAsync([row.Node], []);
                         return;
                     }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Squirrel.Adapters.Tests;
 using System.Text.RegularExpressions;
 using Squirrel.Core;
 
@@ -113,12 +114,13 @@ public partial class VaultSyncJobTests
 
         output.WriteLine("BEFORE\n" + string.Join('\n', before));
         output.WriteLine("AFTER\n" + string.Join('\n', LinkList(w)));
-        Assert.DoesNotContain(w.Names(), n => Books.Contains(n) || n == "lazygit");
-        Assert.All(Books, b => Assert.Contains($"aliases: [\"{b}\", \"{b} by Some Author\"]", w.Text(Title(b))));
-        Assert.Contains("aliases: [\"jesseduffield/lazygit\", \"lazygit\"]", w.Text("jesseduffield-lazygit"));
+        Assert.All(Books, b => Assert.Contains($"aliases: [\"{Title(b)}\", \"{b} by Some Author\"]", w.Text(b)));
+        Assert.All(Books, b => Assert.Contains("squirrel: link", w.Text(b)));
+        Assert.Contains("aliases: [\"jesseduffield/lazygit\"]", w.Text("lazygit"));
+        Assert.All(Books, b => Assert.Null(w.File(Title(b))));
         Assert.NotNull(w.File("Reading"));
-        Assert.Contains($"[[{Title("Victorious")}]]", w.Text("A reel with ten books"));
-        Assert.DoesNotContain("seen_in", w.Text(Title("Victorious")));
+        Assert.Contains("[[Victorious]]", w.Text("A reel with ten books"));
+        Assert.DoesNotContain("seen_in", w.Text("Victorious"));
         NoBrokenLink(w);
     }
 
@@ -137,13 +139,14 @@ public partial class VaultSyncJobTests
         await FoundAsync(w, "reel", new Thing("book", "book", "Victorious"));
         await w.RunAllAsync();
 
-        var note = w.Text("Victorious by V. E. Schwab");
+        var note = w.Text("Victorious");
         Assert.Contains("seen_in: [\"[[Another reel]]\"]", note);
         Assert.Contains("## You saw this in\n- [[Another reel]]\n", note);
-        Assert.Contains("**Names:** [[Victorious by V. E. Schwab]]", w.Text("Another reel"));
+        Assert.Contains("**Names:** [[Victorious]]", w.Text("Another reel"));
         Assert.DoesNotContain("**Names:**", w.Text("Reel"));
         Assert.DoesNotContain("**Names:**", note);
-        Assert.Null(w.File("Victorious"));
+        Assert.Contains("aliases: [\"Victorious by V. E. Schwab\"]", note);
+        Assert.Null(w.File("Victorious by V. E. Schwab"));
         NoBrokenLink(w);
     }
 
@@ -159,13 +162,13 @@ public partial class VaultSyncJobTests
         await EntityAsync(w, "book", "Victorious", [], ["reel", "other"]);
         await FoundAsync(w, "reel", new Thing("book", "book", "Victorious"));
         await w.RunAllAsync();
-        Assert.Null(w.File("Victorious"));
+        Assert.Contains("squirrel: link", w.Text("Victorious"));
 
         await w.DeleteItemAsync("book");
         await w.RunAllAsync();
 
         Assert.Contains("squirrel: name", w.Text("Victorious"));
-        Assert.Null(w.File("Victorious by V. E. Schwab"));
+        Assert.Null(w.File("Victorious (2)"));
         NoBrokenLink(w);
     }
 
@@ -184,10 +187,10 @@ public partial class VaultSyncJobTests
         await FoundAsync(w, "other", new Thing("third", "book", "Victorious"));
         await w.RunAllAsync();
 
-        Assert.Contains("aliases: [\"Victorious\"]", w.Text("Victorious, second edition"));
+        Assert.Contains("aliases: [\"Victorious, second edition\"]", w.Text("Victorious"));
         foreach (var other in (string[])["Victorious, first edition", "Victorious, third edition"])
         {
-            Assert.Contains("**Names:** [[Victorious, second edition]]", w.Text(other));
+            Assert.Contains("**Names:** [[Victorious]]", w.Text(other));
             Assert.Contains("aliases: []", w.Text(other));
         }
 
@@ -209,6 +212,7 @@ public partial class VaultSyncJobTests
 
         Assert.Contains("> Squirrel no longer has this name. It keeps this note because you wrote in it.", w.Text("Victorious"));
         Assert.Contains(Below, w.Text("Victorious"));
+        Assert.Contains("squirrel: link", w.Text("Victorious by V. E. Schwab"));
         Assert.DoesNotContain("[[Victorious]]", w.Text("Reel"));
         NoBrokenLink(w);
     }
@@ -222,14 +226,14 @@ public partial class VaultSyncJobTests
         await EntityAsync(w, "book", "Victorious", [], ["reel"]);
         await FoundAsync(w, "reel", new Thing("book", "book", "Victorious"));
         await w.RunAllAsync();
-        var file = w.File("Victorious by V. E. Schwab")!;
+        var file = w.File("Victorious")!;
         w.Cloud.Entries[w.Cloud.Entries.IndexOf(file)] = file with { Name = "My favourite.md" };
         await w.Captures.UpdateAsync(new OwnerScope(Me, false), "reel", i => i with { Note = "Read it." }, Ct);
 
         await w.RunAllAsync();
 
         Assert.Contains("**Names:** [[My favourite]]", w.Text("Reel"));
-        Assert.Contains("\"Victorious by V. E. Schwab\", \"Victorious\"]", w.Text("My favourite"));
+        Assert.Contains("aliases: [\"Victorious by V. E. Schwab\", \"Victorious\"]", w.Text("My favourite"));
         NoBrokenLink(w);
     }
 
@@ -251,9 +255,53 @@ public partial class VaultSyncJobTests
         await w.MergeAsync();
         await w.RunAllAsync();
 
-        Assert.Contains("aliases: [\"Victorious\"]", w.Text("Victorious by V. E. Schwab"));
-        Assert.Contains("**Names:** [[Victorious by V. E. Schwab]]", w.Text("Victorious, another edition"));
+        Assert.Contains("aliases: [\"Victorious by V. E. Schwab\"]", w.Text("Victorious"));
+        Assert.Contains("**Names:** [[Victorious]]", w.Text("Victorious, another edition"));
         NoBrokenLink(w);
+    }
+
+    [Fact]
+    public async Task A_title_that_the_user_gave_to_another_note_stays_with_that_note()
+    {
+        var w = await WorldAsync();
+        await PostAsync(w, "reel", "Reel");
+        await w.ItemAsync("book", "Victorious by V. E. Schwab", minute: 1);
+        await EntityAsync(w, "book", "Victorious", [], ["reel"]);
+        await w.RunAllAsync();
+        var reel = w.File("Reel")!;
+        w.Cloud.Entries[w.Cloud.Entries.IndexOf(reel)] = reel with { Name = "Victorious.md" };
+
+        await FoundAsync(w, "reel", new Thing("book", "book", "Victorious"));
+        await w.RunAllAsync();
+
+        Assert.Contains("squirrel: link", w.Text("Victorious by V. E. Schwab"));
+        Assert.Contains("title: \"Reel\"", w.Text("Victorious"));
+    }
+
+    [Fact]
+    public async Task A_rename_that_waits_is_dropped_when_the_user_gives_its_name_to_another_note()
+    {
+        var w = await WorldAsync();
+        await PostAsync(w, "reel", "Reel");
+        await w.ItemAsync("book", "Victorious by V. E. Schwab", minute: 1);
+        await EntityAsync(w, "book", "Victorious", [], ["reel"]);
+        await w.RunAllAsync();
+        w.Cloud.Instead = call => call.Method == HttpMethod.Patch ? FakeMicrosoft.Error(System.Net.HttpStatusCode.ServiceUnavailable, "down") : null;
+        await FoundAsync(w, "reel", new Thing("book", "book", "Victorious"));
+        await w.RunAllAsync();
+        Assert.NotNull(w.File("Victorious by V. E. Schwab"));
+
+        w.Cloud.Instead = null;
+        var reel = w.File("Reel")!;
+        w.Cloud.Entries[w.Cloud.Entries.IndexOf(reel)] = reel with { Name = "Victorious.md" };
+        w.Clock.Now += TimeSpan.FromHours(1);
+        await w.RunAsync();
+        await w.NoteAsync("book", "Read it.");
+        await w.RunAsync();
+
+        Assert.Contains("Read it.", w.Text("Victorious by V. E. Schwab"));
+        Assert.Contains("title: \"Reel\"", w.Text("Victorious"));
+        Assert.Contains("**Names:** [[Victorious by V. E. Schwab]]", w.Text("Victorious"));
     }
 
     [Theory]
@@ -272,7 +320,7 @@ public partial class VaultSyncJobTests
 
         await w.RunAllAsync();
 
-        Assert.Equal(same, w.Text("The page of the book").Contains($"\"{entity}\""));
+        Assert.Equal(same, w.File("The page of the book") is null);
     }
 
     [Fact]
@@ -311,13 +359,67 @@ public partial class VaultSyncJobTests
 
         await w.RunAllAsync();
 
-        Assert.Contains("aliases: [\"Lazygit\"]", w.Text("A tool page"));
-        Assert.Contains("aliases: [\"Victorious\"]", w.Text("A book page"));
+        Assert.Contains("aliases: [\"A tool page\"]", w.Text("Lazygit"));
+        Assert.Contains("aliases: [\"A book page\"]", w.Text("Victorious"));
 
         await FoundAsync(w, "reel", new Thing("tool", "tool", "Lazygit", EntityName: "jesseduffield/lazygit"), new Thing("book", "book", "Victorious"));
         await w.RunAllAsync();
 
-        Assert.Contains("aliases: [\"Lazygit\", \"jesseduffield/lazygit\"]", w.Text("A tool page"));
+        Assert.Contains("aliases: [\"A tool page\", \"jesseduffield/lazygit\"]", w.Text("Lazygit"));
         NoBrokenLink(w);
+    }
+
+    [Fact]
+    public async Task Two_names_that_differ_only_in_case_are_one_alias()
+    {
+        var w = await WorldAsync();
+        await PostAsync(w, "reel", "Reel");
+        await w.ItemAsync("tool", "A tool page", minute: 1);
+        await EntityAsync(w, "project", "Lazygit", [], ["reel"]);
+        await EntityAsync(w, "concept", "lazygit", [], ["reel"]);
+        await FoundAsync(w, "reel", new Thing("tool", "tool", "Lazygit"));
+
+        await w.RunAllAsync();
+
+        Assert.Contains("aliases: [\"A tool page\"]", w.Text("Lazygit"));
+        Assert.Null(w.File("A tool page"));
+    }
+
+    [Fact]
+    public async Task A_note_that_the_user_renamed_or_a_name_that_is_taken_keeps_its_name()
+    {
+        var w = await WorldAsync();
+        await PostAsync(w, "reel", "Reel");
+        await w.ItemAsync("book", "Victorious by V. E. Schwab", minute: 1);
+        await w.ItemAsync("other", "A page about Dune", minute: 2);
+        await EntityAsync(w, "book", "Victorious", [], ["reel"]);
+        await EntityAsync(w, "book", "Dune", [], ["reel"]);
+        await w.RunAllAsync();
+        var file = w.File("Victorious by V. E. Schwab")!;
+        w.Cloud.Entries[w.Cloud.Entries.IndexOf(file)] = file with { Name = "My favourite.md" };
+        w.Cloud.Add("Dune.md", "My own page.");
+
+        await FoundAsync(w, "reel", new Thing("book", "book", "Victorious"), new Thing("other", "book", "Dune"));
+        await w.RunAllAsync();
+
+        Assert.Contains("aliases: [\"Victorious by V. E. Schwab\", \"Victorious\"]", w.Text("My favourite"));
+        Assert.Contains("aliases: [\"Dune\"]", w.Text("A page about Dune"));
+        Assert.Contains("My own page.", w.Text("Dune"));
+    }
+
+    [Theory]
+    [InlineData("V. E. Schwab", true)]
+    [InlineData("Ann Other", false)]
+    public async Task The_author_of_the_entity_of_the_finder_tells_two_books_apart(string entityMaker, bool same)
+    {
+        var w = await WorldAsync();
+        await PostAsync(w, "reel", "Reel");
+        await w.ItemAsync("book", "The page of the book", minute: 1);
+        await EntityAsync(w, "book", "Victorious by V. E. Schwab", [], ["reel"]);
+        await FoundAsync(w, "reel", new Thing("book", "book", "Victorious", EntityMaker: entityMaker));
+
+        await w.RunAllAsync();
+
+        Assert.Equal(same, w.File("The page of the book") is null);
     }
 }

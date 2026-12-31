@@ -31,6 +31,8 @@ EXTENDS Naturals, FiniteSets, Sequences
 CONSTANTS Accounts, Runs, MaxUser, MaxGraph, MaxConn, MaxFail, MaxFormat, Merge, Fault
 
 Names == 1..3
+\* The title of the book or tool that the link is, once Squirrel found it.
+Title == 3
 Slots == 1..5
 Notes == 1..2
 None == <<0, 0, 0, 0, 0>>
@@ -78,7 +80,7 @@ MergeStart ==
 
 Init == /\ conn = CHOOSE a \in Accounts : TRUE
         /\ since = 0
-        /\ node = [there |-> TRUE, content |-> 1, ext |-> 0, ids |-> 0]
+        /\ node = [there |-> TRUE, content |-> 1, ext |-> 0, ids |-> 0, titled |-> FALSE]
         /\ IF Merge THEN MergeStart
            ELSE /\ theirs = NoRow
                 /\ files = [a \in Accounts |-> [k \in Slots |-> NoFile]]
@@ -95,13 +97,22 @@ Init == /\ conn = CHOOSE a \in Accounts : TRUE
 \* no present format version, is due too", "a note with a delete that waits is due too" and "a stored note whose node is
 \* gone is due too, until a run finds it `gone`, `yours` or not there."
 RenameWaits(row) == row.fileName # 0 /\ ~row.notThere /\ Fault # "renameNotDue"
+\* rule: "An item note that is there takes the title, and Squirrel renames its file [...] when all of these hold: the
+\* note is `synced` and in the folder, its name is the one that Squirrel made [...] and no other note and no file of the
+\* user has the title." (vault contract, "The name"). A file of the user with the title keeps the real run due without a
+\* write; the model leaves that out.
+RetitleWaits(row) == /\ node.titled /\ node.there /\ row.row /\ row.state = "synced" /\ row.id # NoId /\ ~row.notThere
+                     /\ row.fileName = 0 /\ row.name # Title
+                     /\ \A m \in Notes : rows[L(row.id[1])][m].row => rows[L(row.id[1])][m].name # Title
+                     /\ \A k \in Slots : files[row.id[1]][k].live = "in" => files[row.id[1]][k].name # Title
+                     /\ files[row.id[1]][row.id[2]].userNamed => Fault = "retitlesUsersName"
 Differs(row) == IF Fault = "formatNotDue"
                 THEN <<row.written[1], row.written[2], row.written[3]>> # <<node.content, node.ext, 0>>
                 ELSE ~PartEq(row.written, Hash)
 Due(row, there) ==
     IF ~row.row THEN there
     ELSE IF row.sending # None \/ row.deleting THEN TRUE
-    ELSE IF there THEN Differs(row) \/ RenameWaits(row) \/ (row.notThere /\ row.format # fmt)
+    ELSE IF there THEN Differs(row) \/ RenameWaits(row) \/ RetitleWaits(row) \/ (row.notThere /\ row.format # fmt)
     ELSE RenameWaits(row) \/ ~(row.notThere \/ row.state = "gone" \/ (row.state = "yours" /\ row.looked))
 
 \* rule: "A run stores the present format version of a note only with a content hash of that version. So a note whose
@@ -179,11 +190,16 @@ Named(r, a, row) ==
          IN IF ~row.notThere THEN seen
             ELSE [seen EXCEPT !.notThere = FALSE, !.sending = IF row.sending # None THEN row.sending ELSE row.written]
 
+\* rule: "The run takes the OneDrive id and the name of the file (not a name that another row has)."
 \* rule: "A file is this note when its properties `squirrel` and `squirrel_id` are those of the note" and "When the
 \* part hash is the pending one, the write is confirmed [...] Else the write stays pending"
-Adopt(a, row, k) == IF files[a][k].line /\ files[a][k].part = row.sending
-                    THEN Confirmed(row, <<a, k>>, row.sending, "synced")
-                    ELSE [row EXCEPT !.id = <<a, k>>, !.unseen = FALSE]
+Adopt(a, row, k) ==
+    LET mate(name) == \E m \in Notes : rows[L(a)][m].row /\ rows[L(a)][m].id # row.id /\ rows[L(a)][m].name = name
+        named == IF files[a][k].name = row.fileName \/ files[a][k].name = row.name \/ mate(files[a][k].name) THEN row
+                 ELSE [row EXCEPT !.name = files[a][k].name, !.fileName = 0]
+    IN IF files[a][k].line /\ files[a][k].part = row.sending
+       THEN Confirmed(named, <<a, k>>, row.sending, "synced")
+       ELSE [named EXCEPT !.id = <<a, k>>, !.unseen = FALSE]
 InSquirrel(a) == {k \in Slots : files[a][k].live = "in" /\ ~files[a][k].other}
 \* rule: "When a file that the run does not know has its stored name, the pending note takes the next number."
 Renumbered(a, row, mate) ==
@@ -210,7 +226,19 @@ ReadNames(r) == /\ run[r].pc = "names"
                    IF ~Same(r) THEN End(r) /\ UNCHANGED <<rows, wrong>>
                    ELSE IF ~Due(Row(r), NodeThere(r)) THEN Go(r, "end") /\ UNCHANGED <<rows, lock, wrong>>
                    ELSE LET new == Found(a, Named(r, a, Row(r)), rows[L(a)][3 - run[r].n])
-                        IN Put(r, new) /\ Taking(a, Row(r), new) /\ Go(r, "note") /\ UNCHANGED lock
+                            retitle == run[r].n = 1 /\ RetitleWaits(new)
+                            \* rule: "A rename that waits is dropped when the file of another note holds its name"
+                            mate == rows[L(a)][3 - run[r].n]
+                            drop == /\ new.fileName # 0 /\ ~new.notThere /\ ~(mate.row /\ mate.name = new.fileName)
+                                    /\ \E k \in InFolder(a, new.name) : <<a, k>> # new.id
+                            next == IF retitle THEN [new EXCEPT !.name = Title, !.fileName = new.name]
+                                    ELSE IF drop THEN [new EXCEPT !.name = new.fileName, !.fileName = 0]
+                                    ELSE new
+                        IN /\ Put(r, next)
+                           /\ IF retitle /\ files[a][new.id[2]].userNamed
+                              THEN wrong' = wrong \cup {"renamedUsersName"}
+                              ELSE Taking(a, Row(r), new)
+                           /\ Go(r, "note") /\ UNCHANGED lock
                 /\ UNCHANGED <<conn, since, node, files, used, late, fmt, theirs>>
 
 \* rule: "When an existing note is not there and its node is there, it has no pending write after this run, unless the
@@ -374,7 +402,9 @@ Refused(r) ==
            req == run[r].req
        IN IF ~Same(r) THEN End(r) /\ UNCHANGED rows
           ELSE /\ UNCHANGED lock
-               /\ IF req.type = "create" THEN Go(r, "next") /\ UNCHANGED rows
+               \* A rename to a name that another file holds is refused at each try; the run leaves the note after the last one.
+               /\ IF req.type = "create" \/ (req.type = "rename" /\ Present(a, req.id) /\ InFolder(a, req.name) # {})
+                  THEN Go(r, "next") /\ UNCHANGED rows
                   ELSE IF Present(a, req.id)
                   THEN /\ Go(r, "read")
                        /\ IF req.type = "delete" THEN Put(r, [Row(r) EXCEPT !.deleting = FALSE]) ELSE UNCHANGED rows
@@ -479,6 +509,8 @@ Graph == used.graph < MaxGraph /\ used' = [used EXCEPT !.graph = @ + 1]
 LinkChanges == Graph /\ node.there /\ node' = [node EXCEPT !.content = @ + 1]
 \* step: A linked note gets a new name, so the part above the line changes and the content does not
 LinkedRename == Graph /\ node.there /\ node' = [node EXCEPT !.ext = @ + 1]
+\* step: Squirrel finds that the link is a book or a tool, so its note wants the title as its name
+Retitles == Graph /\ node.there /\ ~node.titled /\ node' = [node EXCEPT !.titled = TRUE]
 \* step: The link is deleted
 LinkDeleted == Graph /\ node.there /\ node' = [node EXCEPT !.there = FALSE]
 \* step: The node comes back, with the same content or a new one
@@ -532,7 +564,7 @@ Work(r) == ReadNames(r) \/ Note(r) \/ Read(r) \/ Arrives(r) \/ Refused(r) \/ Ask
 Events == \/ \E a \in Accounts, k \in Slots :
                  \/ UserWrites(a, k) \/ RemovesLine(a, k) \/ PutsLineBack(a, k) \/ Deletes(a, k)
                  \/ Renames(a, k) \/ MovesOut(a, k) \/ MovesBack(a, k)
-          \/ LinkChanges \/ LinkedRename \/ LinkDeleted \/ NodeReturns
+          \/ LinkChanges \/ LinkedRename \/ Retitles \/ LinkDeleted \/ NodeReturns
           \/ Disconnects \/ \E a \in Accounts : SignsIn(a)
           \/ NewFormat \/ Merges
 Next == \/ \E r \in Runs : StartRun(r) \/ Work(r) \/ AnswerLost(r) \/ StopsTaken(r) \/ Stops(r)
