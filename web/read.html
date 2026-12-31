@@ -16,7 +16,11 @@
 <body class="reader">
   <header class="read-bar read-fade">
     <a id="back" class="back" href="/index.html"><span aria-hidden="true">‹</span> Back</a>
-    <button type="button" id="settings-open" class="secondary" aria-label="Reading settings" hidden>Aa</button>
+    <div class="read-tools">
+      <button type="button" id="read-aloud" class="secondary" hidden><span aria-hidden="true">▶ </span>Read aloud</button>
+      <button type="button" id="word-by-word" class="secondary" hidden>Word by word</button>
+      <button type="button" id="settings-open" class="secondary" aria-label="Reading settings" hidden>Aa</button>
+    </div>
   </header>
   <main>
     <p id="banner" class="banner" hidden></p>
@@ -52,6 +56,32 @@
       </div>
       <p class="read-facts read-fade"><span id="speed"></span> · <span id="left"></span></p>
       <div id="context" class="read-context" hidden></div>
+    </section>
+
+    <section id="aloud" hidden aria-label="Read aloud">
+      <div class="aloud-frame">
+        <div id="aloud-text" tabindex="0"></div>
+        <button type="button" id="to-voice" hidden>Back to the voice</button>
+      </div>
+      <p id="aloud-status" class="read-facts" role="status"></p>
+      <input type="range" id="aloud-progress" min="0" max="0" value="0" aria-label="Place in the text">
+      <div class="read-controls">
+        <button type="button" id="aloud-back" class="secondary" aria-label="Back to the start of the sentence">⇤</button>
+        <button type="button" id="aloud-play">Play</button>
+        <button type="button" id="aloud-next" class="secondary" aria-label="Next sentence">⇥</button>
+      </div>
+      <div class="aloud-choices">
+        <div class="choice">
+          <label for="aloud-rate">Speed</label>
+          <input type="range" id="aloud-rate" min="0.75" max="2.5" step="0.05">
+          <output id="aloud-rate-value" for="aloud-rate"></output>
+        </div>
+        <div class="choice">
+          <label for="aloud-voice">Voice</label>
+          <select id="aloud-voice" aria-describedby="aloud-sends"></select>
+        </div>
+        <p id="aloud-sends" class="status" hidden>Sends the text to the maker of your browser</p>
+      </div>
     </section>
 
     <section id="end" class="read-card" hidden>

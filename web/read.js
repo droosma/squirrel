@@ -1,4 +1,4 @@
-// read.html?id=<item>: a saved article, one word at a time (capture contract v42, lib/speed-read.js).
+// read.html?id=<item>: a saved article, one word at a time (capture contract v42, lib/speed-read.js), or read aloud (read-aloud.js).
 // Every value from the API is set with textContent (D21). The text stays in memory while the page is open.
 import { isHttpUrl } from './lib/capture.js';
 import { headingOf } from './lib/learnings.js';
@@ -8,6 +8,7 @@ import {
   MAX_SPEED, SPEED_STEP, addSeen, clampSpeed, createPlayer, hashOf, lettersOf, minuteWords, nextSentence, previousSentence, readPlace, readSettings, readingOf,
   secondsLeft, secondsOf, sentenceStart, speedFor, splitWord, wordsSeen, writePlace, writeSettings,
 } from './lib/speed-read.js';
+import { setUpAloud } from './read-aloud.js';
 
 const REQUEST = { credentials: 'same-origin', redirect: 'manual' };
 const SAVE_EVERY = 20;
@@ -18,6 +19,7 @@ const settings = readSettings(localStorage);
 
 let item = null;
 let reading = null;
+let language = null;
 let hash = '';
 let player = null;
 let at = 0;
@@ -26,6 +28,29 @@ let spent = 0;
 let playingSince = null;
 let queued = false;
 let wakeLock = null;
+
+const aloud = setUpAloud({
+  place: () => at,
+  moved: (index) => {
+    at = index;
+    save();
+  },
+  entering: () => pause(),
+  started: () => {
+    if (playingSince === null) playingSince = Date.now();
+    keepAwake();
+  },
+  paused: () => {
+    stopClock();
+    releaseAwake();
+    save();
+  },
+  spoken: (from, to) => {
+    for (let index = from; index < to; index++) seen = addSeen(seen, index);
+  },
+  ended: () => finish(),
+  wordByWord: () => play(at),
+});
 
 startServiceWorker();
 if (id) $('back').href = `/link.html?id=${encodeURIComponent(id)}`;
@@ -61,6 +86,7 @@ async function load() {
   }
   const text = textResponse.ok ? await textResponse.json().catch(() => null) : null;
   reading = readingOf(text?.blocks);
+  language = text?.language ?? null;
   if (!reading.tokens.length) {
     status.textContent = textResponse.ok || textResponse.status === 404 ? 'This link has no text to read here.' : `Could not load the text (HTTP ${textResponse.status}).`;
     return;
@@ -125,6 +151,7 @@ function begin() {
     end: finish,
   });
   $('settings-open').hidden = false;
+  aloud.load({ reading, language, title });
   showStart();
 }
 
@@ -141,6 +168,7 @@ function showStart() {
 }
 
 function play(from = at) {
+  aloud.close();
   $('start').hidden = true;
   $('end').hidden = true;
   $('stage').hidden = false;
@@ -151,6 +179,7 @@ function play(from = at) {
   player.play(from);
   setPlayLabel(true);
   $('word').focus({ preventScroll: true });
+  aloud.offer();
   keepAwake();
 }
 
@@ -188,6 +217,7 @@ function finish() {
   const words = wordsSeen(reading.tokens, seen);
   $('stage').hidden = true;
   $('end').hidden = false;
+  aloud.offer();
   $('end-words').textContent = `You read ${words.toLocaleString('en-US')} ${words === 1 ? 'word' : 'words'} in ${minuteWords(spent / 1000)}`;
   $('mark-read').hidden = !queued;
   $('end-status').textContent = '';
@@ -198,7 +228,7 @@ function finish() {
 }
 
 function save() {
-  if (!$('end').hidden || $('stage').hidden) return;
+  if (!$('end').hidden || $('stage').hidden && !aloud.open) return;
   const running = playingSince === null ? 0 : Date.now() - playingSince;
   writePlace(localStorage, id, { hash, at, seconds: secondsLeft(reading.tokens, at, settings), spent: spent + running, seen });
 }
@@ -277,7 +307,7 @@ async function keepAwake() {
   try {
     const lock = await navigator.wakeLock?.request('screen');
     if (!lock) return;
-    if (!player.playing || wakeLock) await lock.release();
+    if (!player.playing && !aloud.playing || wakeLock) await lock.release();
     else wakeLock = lock;
     lock.addEventListener?.('release', () => { if (wakeLock === lock) wakeLock = null; });
   } catch { /* no wake lock on this device or in this state */ }
