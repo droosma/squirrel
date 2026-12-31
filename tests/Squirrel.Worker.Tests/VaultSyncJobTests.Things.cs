@@ -15,8 +15,8 @@ public partial class VaultSyncJobTests
 
     private sealed record Thing(string Item, string Kind, string Name, string? Maker = null, string? EntityName = null, string? EntityMaker = null);
 
-    private static Task PostAsync(World w, string id, string title, ItemOwner? owner = null) =>
-        w.Captures.CreateIfAbsentAsync(new CaptureItem(id, 2, $"https://www.instagram.com/reel/{id}/", title, null, null, "instagram",
+    private static Task PostAsync(World w, string id, string title, ItemOwner? owner = null, string source = SourceTypes.Instagram) =>
+        w.Captures.CreateIfAbsentAsync(new CaptureItem(id, 2, $"https://www.instagram.com/reel/{id}/", title, null, null, source,
             CaptureStatus.Processed, "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "web", null, [], [], null, "2026-12-01T00:00:00.000Z")
         { Owner = owner ?? Me }, Ct);
 
@@ -147,11 +147,13 @@ public partial class VaultSyncJobTests
         NoBrokenLink(w);
     }
 
-    [Fact]
-    public async Task A_deleted_item_gives_the_name_its_note_again()
+    [Theory]
+    [InlineData(SourceTypes.Instagram)]
+    [InlineData(SourceTypes.YouTube)]
+    public async Task A_deleted_item_gives_the_name_its_note_again(string source)
     {
         var w = await WorldAsync();
-        await PostAsync(w, "reel", "Reel");
+        await PostAsync(w, "reel", "Reel", source: source);
         await PostAsync(w, "other", "Another reel");
         await w.ItemAsync("book", "Victorious by V. E. Schwab", minute: 1);
         await EntityAsync(w, "book", "Victorious", [], ["reel", "other"]);
