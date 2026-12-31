@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eceed0">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101b20">
+  <title>Squirrel: speed read</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/read.css">
+  <script type="module" src="/read.js"></script>
+</head>
+<body class="reader">
+  <header class="read-bar read-fade">
+    <a id="back" class="back" href="/index.html"><span aria-hidden="true">‹</span> Back</a>
+    <button type="button" id="settings-open" class="secondary" aria-label="Reading settings" hidden>Aa</button>
+  </header>
+  <main>
+    <p id="banner" class="banner" hidden></p>
+    <p id="read-status" class="status" role="status"></p>
+
+    <section id="start" class="read-card" hidden>
+      <h1 id="title"></h1>
+      <p id="site" class="status"></p>
+      <p id="time"></p>
+      <div class="actions">
+        <button type="button" id="begin">Start</button>
+        <button type="button" id="again" class="secondary" hidden>Start again</button>
+      </div>
+      <p><a id="as-text" href="#read-text">Read as normal text</a></p>
+    </section>
+
+    <section id="stage" hidden aria-label="Speed reader">
+      <button type="button" id="word" class="read-word" aria-label="Play">
+        <span class="mark above" aria-hidden="true"></span>
+        <span id="line" class="line" aria-hidden="true">
+          <span id="pivot" class="pivot"><span id="before" class="part before"><span id="previous" class="around"></span><span id="before-text"></span></span><span id="letter"></span><span id="after" class="part after"><span id="after-text"></span><span id="next" class="around"></span></span></span>
+        </span>
+        <span id="notice" class="notice" aria-hidden="true"></span>
+        <span class="mark below" aria-hidden="true"></span>
+      </button>
+      <input type="range" id="progress" min="0" max="0" value="0" aria-label="Place in the text">
+      <div class="read-controls read-fade">
+        <button type="button" id="sentence-back" class="secondary" aria-label="Back to the start of the sentence">⇤</button>
+        <button type="button" id="slower" class="secondary" aria-label="Slower">−</button>
+        <button type="button" id="play">Play</button>
+        <button type="button" id="faster" class="secondary" aria-label="Faster">+</button>
+        <button type="button" id="sentence-next" class="secondary" aria-label="Next sentence">⇥</button>
+      </div>
+      <p class="read-facts read-fade"><span id="speed"></span> · <span id="left"></span></p>
+      <div id="context" class="read-context" hidden></div>
+    </section>
+
+    <section id="end" class="read-card" hidden>
+      <h1 id="end-words" tabindex="-1"></h1>
+      <div class="actions">
+        <button type="button" id="mark-read" hidden>Mark as read</button>
+        <a id="original" class="read-key" target="_blank" rel="noopener noreferrer">Open the original</a>
+      </div>
+      <p id="end-status" class="status" role="status"></p>
+    </section>
+
+    <article id="read-text" tabindex="-1" aria-label="The text" hidden></article>
+  </main>
+
+  <dialog id="settings" class="add-dialog" aria-labelledby="settings-title">
+    <form method="dialog">
+      <h2 id="settings-title">Reading</h2>
+      <fieldset class="sizes">
+        <legend>Size of the word</legend>
+        <label class="check"><input type="radio" name="size" value="small"> Small</label>
+        <label class="check"><input type="radio" name="size" value="normal"> Normal</label>
+        <label class="check"><input type="radio" name="size" value="large"> Large</label>
+      </fieldset>
+      <div class="finish">
+        <label for="minutes">Finish in … minutes</label>
+        <input type="number" id="minutes" min="1" step="1" inputmode="numeric">
+        <button type="button" id="finish" class="secondary">Set speed</button>
+      </div>
+      <p id="finish-status" class="status" role="status"></p>
+      <label class="check"><input type="checkbox" id="around"> Show the words around it</label>
+      <label class="check"><input type="checkbox" id="pauses"> Pause at commas and full stops</label>
+      <div class="actions"><button>Done</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

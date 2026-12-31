@@ -54,7 +54,7 @@ const LATE_MS = Number(process.env.MOCK_DELAY_MS ?? 0);
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, answerFailure: 0, making: [], messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [], learningFailures: 0 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, textFailures: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, answerFailure: 0, making: [], messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [], learningFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
     // Contract v29 logins of the signed-in user, of the providers in `providers`. `loginTicket`: the ticket of the last POST.
@@ -362,7 +362,7 @@ export function createMockApi() {
       .filter(([id]) => (!linked || linked.has(id)) && (!tag || state.items.get(id).tags.includes(tag)))
       .map(([id, { queuedAt, estimate }]) => {
         const { title, displayTitle = null, sourceType, summary, tags } = state.items.get(id);
-        return { id, title, displayTitle, sourceType, summary, tags, queuedAt, estimate };
+        return { id, title, displayTitle, sourceType, summary, tags, queuedAt, estimate, hasText: hasText(state.items.get(id)) };
       })
       .sort(order)
       .filter((row) => !after || order(after, row) < 0);
@@ -422,15 +422,18 @@ export function createMockApi() {
     return { name: creatorName, items };
   }
 
+  // Contract v42: a seeded `article` is the reading version of a web item.
+  const hasText = (item) => item.sourceType === 'web' && Boolean(item.article);
+
   function fullItem(item) {
-    const { creatorName, ...rest } = item;
+    const { creatorName, article, ...rest } = item;
     const learnings = itemLearnings(item);
-    return { ...rest, learnings, knownLearnings: learnings && learnings.filter((l) => !l.isNew).length, creator: itemCreator(item) };
+    return { ...rest, hasText: hasText(item), learnings, knownLearnings: learnings && learnings.filter((l) => !l.isNew).length, creator: itemCreator(item) };
   }
 
   // Contract v3: list items and PATCH responses have no text and no steps (BUG-9), and (v17) no related.
   function listItem(item) {
-    const { text, steps, related, learnings, creator, extracts, ...rest } = fullItem(item);
+    const { text, steps, related, learnings, creator, extracts, hasText: _, ...rest } = fullItem(item);
     const suggested = steps.find((s) => s.step === 'summarise')?.result?.suggestedTags;
     return { ...rest, learningCount: learnings && learnings.length, suggestedTags: suggested ?? null };
   }
@@ -788,6 +791,11 @@ export function createMockApi() {
       return send(res, 201, { id: body.id, status: 'captured' });
     }
     const item = state.items.get(id);
+    if (req.method === 'GET' && id && url.pathname.endsWith('/text')) {
+      if (state.textFailures > 0) { state.textFailures--; return send(res, 500, { error: 'server-error', message: 'Test failure.' }); }
+      if (!item) return send(res, 404, { error: 'not-found', message: 'No such item.' });
+      return hasText(item) ? send(res, 200, item.article) : send(res, 404, { error: 'no-text', message: 'The item has no text.' });
+    }
     if (req.method === 'GET' && id && url.pathname.split('/').length === 4) {
       if (state.itemFailures > 0) { state.itemFailures--; return send(res, 500, { error: 'server-error', message: 'Test failure.' }); }
       for (const made of [...state.making]) {

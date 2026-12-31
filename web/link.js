@@ -9,6 +9,7 @@ import { displayUrl, isProblem, problemLine, showsRetry, suggestionPatch, toneFo
 import { forgetTagsToCheck, suggestionsFor } from './lib/suggestions.js';
 import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { mountAir } from './lib/scene.js';
+import { readHref, readLabel } from './lib/speed-read.js';
 import { factsOf, isMaking, siteOf, thingsOf } from './lib/things.js';
 import { focusRow, linksList, thingsSection } from './lib/things-view.js';
 
@@ -22,6 +23,11 @@ mountAir(document.querySelector('header'));
 renderAuthLink($('auth-link'));
 setUpBack($('back'));
 load();
+// Back from the reader can restore this page from the back/forward cache with the old words on the button.
+addEventListener('pageshow', () => {
+  const button = document.querySelector('.speed-read');
+  if (button) button.textContent = readLabel(localStorage, id);
+});
 
 function get(path) {
   return fetch(path, { credentials: 'same-origin', redirect: 'manual' });
@@ -264,6 +270,7 @@ function summarySheet(item) {
     open.rel = 'noopener noreferrer';
     actions.append(open);
   }
+  if (item.hasText) actions.append(anchor(readHref(item.id), 'key quiet speed-read', readLabel(localStorage, item.id)));
   actions.append(anchor(`/index.html?item=${encodeURIComponent(item.id)}&menu=1`, 'key quiet', 'More'));
   return el('section', 'item', summary ? el('p', 'summary', summary) : null, actions);
 }

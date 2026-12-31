@@ -8,6 +8,7 @@ import { fadeOut } from './lib/motion.js';
 import { renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { focusTarget } from './lib/remove-item.js';
 import { mountAir } from './lib/scene.js';
+import { readHref, readLabel } from './lib/speed-read.js';
 import { cachedTags, refreshTagCache } from './lib/tag-cache.js';
 import { renderTagChips } from './lib/tag-filter.js';
 import { normalizeTags } from './lib/tags.js';
@@ -179,6 +180,11 @@ function startPage() {
       action('Done', 'primary', () => markDone(entry.id)),
       action('Archive', 'secondary', () => patchCapture(entry.id, { archived: true })),
     );
+    if (entry.hasText) {
+      const read = el('a', 'read-key speed-read', readLabel(localStorage, entry.id));
+      read.href = readHref(entry.id);
+      actions.prepend(read);
+    }
     li.append(actions);
     return li;
   }
@@ -296,6 +302,9 @@ function startPage() {
   };
   syncSort();
   addEventListener('pageshow', syncSort);
+  addEventListener('pageshow', () => {
+    for (const read of list.querySelectorAll('.speed-read')) read.textContent = readLabel(localStorage, read.closest('li').dataset.id);
+  });
   for (const radio of sortRadios) radio.addEventListener('change', () => navigate({ sort: radio.value }));
   $('more').addEventListener('click', () => load(continuationToken));
   load();

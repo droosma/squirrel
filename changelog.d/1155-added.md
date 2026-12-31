@@ -1,0 +1,1 @@
+- Read a saved article one word at a time, at your own speed. Look for Speed read at a link or in your queue. (#1155)
