@@ -320,17 +320,27 @@ const FETCH_GRACE_MS = 2000;
 
 export function page(send, sessionId, targetId, onEvent) {
   let lostPart = false;
-  let lostFetch = false;
+  const lostFetches = new Set();
+  const urls = new Map();
   onEvent(({ method, params, sessionId: from }) => {
-    if (from !== sessionId || method !== 'Network.loadingFailed' || params.errorText !== 'net::ERR_NETWORK_CHANGED') return;
-    if (PAGE_PARTS.has(params.type)) lostPart = true;
-    if (params.type === 'Fetch') lostFetch = true;
+    if (from !== sessionId) return;
+    if (method === 'Network.requestWillBeSent') urls.set(params.requestId, params.request.url);
+    if (method === 'Network.responseReceived' && params.type === 'Document' && params.frameId === targetId) {
+      lostPart = false;
+      lostFetches.clear();
+    }
+    if (method === 'Network.loadingFinished') lostFetches.delete(urls.get(params.requestId));
+    if (method === 'Network.loadingFailed' && params.errorText === 'net::ERR_NETWORK_CHANGED') {
+      if (PAGE_PARTS.has(params.type)) lostPart = true;
+      if (params.type === 'Fetch') lostFetches.add(urls.get(params.requestId) ?? params.requestId);
+    }
+    if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') urls.delete(params.requestId);
   });
   async function loadAgain(timeout) {
     console.warn('The network of the computer changed and the page lost a part: it loads again.');
     await api.evaluate('window.squirrelLost = true');
     lostPart = false;
-    lostFetch = false;
+    lostFetches.clear();
     await send('Page.reload', {}, sessionId);
     await api.waitFor('!window.squirrelLost', { timeout, what: 'the page that loads again' });
   }
@@ -346,6 +356,7 @@ export function page(send, sessionId, targetId, onEvent) {
      * Polls the expression until it returns a truthy value. Navigation errors count as "not yet".
      * A page that lost a part to a network change of the computer (Chromium then ends its requests) never gets there: it loads again.
      * A lost fetch loads it again only when the wait is not satisfied after a time, because a page that polls gets the data later.
+     * A later good request for the same address, or a new document, repairs the loss.
      */
     async waitFor(expression, { timeout = WAIT_MS, what = expression } = {}) {
       const end = Date.now() + timeout;
@@ -356,7 +367,7 @@ export function page(send, sessionId, targetId, onEvent) {
         loadedAgain = false;
         try {
           const value = await api.evaluate(expression).catch((err) => { last = err; });
-          if (lostPart || (lostFetch && !value && Date.now() >= patient)) {
+          if (lostPart || (lostFetches.size && !value && Date.now() >= patient)) {
             await loadAgain(end - Date.now());
             loadedAgain = true;
           } else if (value) return value;
