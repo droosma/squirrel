@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 4
 older: all
 model: default
 ---
@@ -18,6 +18,7 @@ text: the number, date or name together with what it says, in one sentence of at
 detail: what a reader needs to judge it, such as how or when it was measured, as this page says, at most {maxDetail} characters. Empty when the page says no more.
 quote: the words of the page that say the fact, copied exactly, at most {maxQuote} characters.
 Only facts that the page states. An empty list when it states none, or when the maximum is 0.
+Before you answer, read your learnings again. When two or more of them are cases of one rule that the page states, such as the same choice made for different things, add that rule as one more learning. Its text names none of those things, so that it covers all of them; put it before its cases.
 Return the result only as the structured output.
 # Request
 Write down the learnings and the facts of the page on standard input.

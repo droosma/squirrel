@@ -4,7 +4,7 @@
   "distil.resolve": { "version": 1, "hash": "4895c49e9d7fcd23" },
   "learnings.compare": { "version": 2, "hash": "89708e56c0cd2048" },
   "learnings.confirm": { "version": 2, "hash": "8fed48f6aff9b3b6" },
-  "learnings.extract": { "version": 3, "hash": "853384abbc917d50" },
+  "learnings.extract": { "version": 4, "hash": "f88fdf20ae19bd4d" },
   "research.chat": { "version": 1, "hash": "4a84c07984f0ea9d" },
   "research.choice": { "version": 1, "hash": "a9ddd049f5cc5f69" },
   "research.findings": { "version": 1, "hash": "9f77d3c1375ecc97" },

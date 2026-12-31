@@ -1,0 +1,1 @@
+- Learnings name the general advice of an article more often, next to its cases. After the update, older links get their learnings again, within the daily limit; that uses calls of your Claude plan. (#1245)
