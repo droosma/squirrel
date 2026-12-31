@@ -32,9 +32,11 @@ internal static class EarlierResults
     }
 
     /// <summary>The earlier things of the post (docs/pipeline-contract.md "Things", "Failure"), or null when it has none.</summary>
-    public static async Task<IReadOnlyList<PostThing>?> ThingsAsync(IStepStore steps, string itemId, CancellationToken ct)
+    public static async Task<IReadOnlyList<PostThing>?> ThingsAsync(IStepStore steps, string itemId, CancellationToken ct) =>
+        Things(await steps.ListAsync(itemId, ct));
+
+    private static IReadOnlyList<PostThing>? Things(IReadOnlyList<CaptureStep> all)
     {
-        var all = await steps.ListAsync(itemId, ct);
         var done = all.Where(s => s.Status == StepStatus.Done).ToList();
         CaptureStep? latest = null;
         List<PostThing>? things = null;
