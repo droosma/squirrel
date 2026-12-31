@@ -8,8 +8,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Squirrel.Api.Web;
 using Squirrel.Core;
 
@@ -363,6 +365,9 @@ public sealed class TransferTests : IDisposable
             System.IO.File.WriteAllText(file, "x");
         }
 
+        // Before the host starts: its own sweep can run at any later moment, also after the clock moved.
+        WriteState("import", "running");
+        WriteProcess(100, 5000);
         var host = Host();
         _ = Client(host);
         await TestWait.UntilAsync(() => !System.IO.File.Exists(part));
@@ -383,11 +388,30 @@ public sealed class TransferTests : IDisposable
         Assert.True(System.IO.File.Exists(ImportFile));
 
         clock.Advance(TimeSpan.FromHours(24));
-        WriteState("import", "running");
-        WriteProcess(100, 5000);
         transfer.Sweep();
         Assert.True(System.IO.File.Exists(ImportFile));
         WriteState("import", "failed");
+        transfer.Sweep();
+        Assert.False(System.IO.File.Exists(ImportFile));
+    }
+
+    [Fact]
+    public void An_upload_that_no_import_reads_stays_for_a_day()
+    {
+        System.IO.File.WriteAllText(ImportFile, "x");
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Requests:Folder"] = Requests,
+            ["Transfer:Folder"] = Folder,
+            ["Transfer:StateFolder"] = States,
+        }).Build();
+        var transfer = new Transfer(config, clock, NullLogger<Transfer>.Instance);
+
+        clock.Advance(TimeSpan.FromHours(23));
+        transfer.Sweep();
+        Assert.True(System.IO.File.Exists(ImportFile));
+
+        clock.Advance(TimeSpan.FromHours(1));
         transfer.Sweep();
         Assert.False(System.IO.File.Exists(ImportFile));
     }
