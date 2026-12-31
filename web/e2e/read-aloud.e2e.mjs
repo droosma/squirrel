@@ -183,7 +183,7 @@ test('code, a table and a caption are shown and skipped, a heading has a pause, 
   for (const skipped of ['rm -rf', 'rule | hook', 'A hook at work', 'skipped']) assert.ok(!all.includes(skipped), skipped);
   assert.ok(all.endsWith('is shown as text.'));
   assert.equal(await visible('#end'), true);
-  assert.match(await text('#end-words'), /^You read \d+ words in 1 minute$/);
+  assert.match(await text('#end-words'), /^You read \d+ words$/);
   assert.equal(await visible('#mark-read'), true);
   assert.equal(await p.evaluate(`window.pwned`), undefined);
 });
@@ -196,7 +196,7 @@ test('a pause in the middle of a sentence loses no word of the end count', async
   assert.equal(await saying(), 'four five.');
   await finish();
   await waitVisible('#end');
-  assert.match(await text('#end-words'), /^You read 5 words /);
+  assert.match(await text('#end-words'), /^You read 5 words$/);
 });
 
 test('a long sentence in a low frame: the text follows the spoken word', async () => {
