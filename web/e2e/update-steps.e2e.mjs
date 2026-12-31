@@ -142,14 +142,18 @@ test('a server that is away for 20 seconds: the list stays and "Restarting" runs
   await popup(p).says('Squirrel 0.29.0 is here', '', { timeout: 30000 });
 });
 
-test('a reload while the web host restarts shows the pop-up again when the server answers', async () => {
-  set(at('restart'));
+test('a reload while the web host restarts keeps the steps while the server is away', async () => {
+  set(at('database'));
   await open();
-  await runs('restart');
-  Object.assign(mock.state, { updateAwayFrom: Date.now(), updateAwayUntil: Date.now() + 3000 });
+  await runs('database');
+  Object.assign(mock.state, { updateAwayFrom: Date.now(), updateAwayUntil: Infinity });
   await open();
-  await p.waitFor(`document.getElementById('version-state').textContent === 'Could not check' || document.querySelector('dialog.restart-dialog') !== null`);
+  await popup(p).says('Updating Squirrel to 0.29.0');
   await runs('restart');
+  assert.deepEqual(await rows(), ALL.map((step, i) => `${step}:${i < ALL.indexOf('restart') ? 'done' : step === 'restart' ? 'now' : 'todo'}`));
+  assert.equal(await p.evaluate(`document.getElementById('version-state').textContent`), 'Could not check for a new version');
+  assert.equal(await p.evaluate(`document.querySelector('.update-still').checkVisibility()`), false);
+  mock.state.updateAwayUntil = Date.now();
   set(DONE());
   await popup(p).says('Squirrel 0.29.0 is here', '', { timeout: 15000 });
 });

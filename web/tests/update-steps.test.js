@@ -79,6 +79,12 @@ test('the texts of the row and of a failure', () => {
     reason: 'It stopped at \u201cChecking that all is well\u201d. the backup failed: nothing changed',
     offer: true,
   });
+  const sickSteps = [{ step: 'check' }, { step: 'back' }, { step: 'check' }];
+  assert.deepEqual(versionView({ ...failed, state: 'failed', available: true, step: 'check', steps: sickSteps }), {
+    text: 'The update did not work. Squirrel went back to 0.28.0, but it is not healthy either.',
+    reason: 'It stopped at \u201cChecking that all is well\u201d. the backup failed: nothing changed',
+    offer: true,
+  });
 });
 
 test('the update is asked each second once it tells its step, and each answer is seen', async () => {

@@ -62,10 +62,10 @@ export async function followProxy(address, {
 }
 
 /** What the section Version says for an update shape: { text, reason?, offer? }. `offer`: show the link and the button. */
-export function versionView({ current, latest, available, state, message, step, from }) {
+export function versionView({ current, latest, available, state, message, step, steps, from }) {
   if (state === 'running') return { text: 'Updating\u2026' };
   if (state === 'failed') {
-    const runs = failureSentences({ step, current, from });
+    const runs = failureSentences({ step, steps, current, from });
     const reason = step ? [`It stopped at \u201c${stepName(step === 'back' ? 'check' : step)}\u201d.`, message].filter(Boolean).join(' ') : message ?? '';
     return { text: `The update did not work. ${runs}`, reason, offer: available };
   }
