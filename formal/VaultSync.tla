@@ -18,6 +18,7 @@
 \*   with the same name, or it has none. A run works on one of the two rows.
 \* - Not modelled of a merge: the move of the connection, a second merged account, a row that takes a number because
 \*   of a file that Squirrel did not write, and that each moved row is looked at again.
+\* - With a merge, the settings have at most one step of the user (MaxUser). No planted fault of a merge needs two.
 \* - A new format version comes with a release, so no run is active at that moment.
 \* - A request that Squirrel asks again is one step. That the asking fails is the same as a stop of the run.
 \* - Each file of this model has the properties of the node, so each one fits a pending new note. The limit of 50
