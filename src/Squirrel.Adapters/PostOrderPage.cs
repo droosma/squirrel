@@ -26,13 +26,13 @@ internal static class PostOrderPage
             return 0;
         }
 
-        if (KeysetToken.Decode(query, query.ContinuationToken).Id.Split(',', 2) is not [var number, var id]
-            || !int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var place))
+        var parts = KeysetToken.Decode(query, query.ContinuationToken).Id.Split(',', 2);
+        if (parts.Length != 2 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var place))
         {
             throw new InvalidContinuationTokenException();
         }
 
-        var at = order.IndexOf(id);
+        var at = order.IndexOf(parts[1]);
         return at < 0 ? place : at + 1;
     }
 }
