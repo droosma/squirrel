@@ -312,14 +312,17 @@ public sealed class UpdateTests : IDisposable
         await AssertError(Start(), HttpStatusCode.ServiceUnavailable, "not-supported");
     }
 
-    [Fact]
-    public async Task The_current_version_is_the_VERSION_file_of_the_release_folder()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task The_current_version_is_the_VERSION_file_of_the_release_folder(string? configured)
     {
         var file = Path.Combine(AppContext.BaseDirectory, "..", "VERSION");
         File.WriteAllText(file, "9.8.7\n");
         try
         {
-            var factory = new WebHostFactory("Development", true, ("Requests:Folder", Requests), ("Update:StateFile", StateFile));
+            (string, string)[] settings = [("Requests:Folder", Requests), ("Update:StateFile", StateFile)];
+            var factory = new WebHostFactory("Development", true, configured is null ? settings : [.. settings, ("Update:VersionFile", configured)]);
             var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
                 services.AddHttpClient(UpdateEndpoints.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => gitHub)));
             hosts.Add(host);
