@@ -450,20 +450,59 @@ public sealed class UpdateTests : IDisposable
         AssertNull(await Get(client), "step", "steps");
     }
 
-    [Fact]
-    public async Task The_news_are_the_first_three_lines_of_the_notes_of_the_installed_release()
+    private async Task<List<string>> News(string section)
     {
-        File.WriteAllText(Changelog, $"# Changelog\r\n\r\n## [Unreleased]\r\n\r\nNot out.\r\n\r\n## [0.23.0] - 2026-12-30\r\n\r\nSquirrel now [shows](https://example.com) each step.\r\n\r\n### Added\r\n\r\n- You see **how far** the `download` is. (#1171)\r\n- {new string('x', 300)}\r\n- a fourth line\r\n");
+        File.WriteAllText(Changelog, $"# Changelog\n\n## [Unreleased]\n\nNot out.\n\n## [0.23.0] - 2026-12-30\n\n{section}\n## [0.22.0]\n\nOlder.\n");
+        return (await Get(Start())).GetProperty("news").EnumerateArray().Select(line => line.GetString()!).ToList();
+    }
+
+    [Theory]
+    [InlineData("One sentence.", new[] { "One sentence." })]
+    [InlineData("One. Two! Three?", new[] { "One.", "Two!", "Three?" })]
+    [InlineData("One. Two. Three. Four. Five.", new[] { "One.", "Two.", "Three." })]
+    [InlineData("Version 0.30.0 is out, e.g. Docker and i.e. Proxmox. 2 things are new.", new[] { "Version 0.30.0 is out, e.g. Docker and i.e. Proxmox.", "2 things are new." })]
+    [InlineData("It says \"Done.\" (Then it stops.) The end.", new[] { "It says \"Done.\"", "(Then it stops.)", "The end." })]
+    [InlineData("Squirrel now [shows](https://example.com) **each** `step` (#1171).\r\nA line that\r\ngoes on ([#2](https://example.com/2)).\r\n\r\nA second paragraph.", new[] { "Squirrel now shows each step.", "A line that goes on." })]
+    public async Task The_news_are_the_sentences_of_the_opening_text(string opening, string[] news) =>
+        Assert.Equal(news, await News($"{opening}\n\n### Added\n\n- A tool for developers.\n"));
+
+    [Fact]
+    public async Task A_long_sentence_stays_whole()
+    {
+        var sentence = $"A {new string('x', 300)}.";
+
+        Assert.Equal([sentence], await News($"{sentence}\n"));
+    }
+
+    [Theory]
+    [InlineData("### Added\n\n- You see `how far` it is. More about it.\n- Second.\n\n### Fixed\n\n- A fix that\n  goes on. (#3)\n", new[] { "You see how far it is.", "A fix that goes on." })]
+    [InlineData("### Changed\n\n- Other.\n\n### Fixed\n\n- A fix.\n- Second.\n", new[] { "A fix." })]
+    [InlineData("- A list at the start.\n\n### Added\n\n- New.\n- Second.\n", new[] { "New." })]
+    public async Task Notes_without_an_opening_text_give_the_first_entry_of_added_and_of_fixed(string section, string[] news) =>
+        Assert.Equal(news, await News(section));
+
+    [Fact]
+    public async Task The_news_of_v0_30_0_are_its_opening_text_only()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(folder.FullName, "Squirrel.slnx")))
+        {
+            folder = folder.Parent!;
+        }
+
+        File.Copy(Path.Combine(folder.FullName, "CHANGELOG.md"), Changelog);
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(Changelog)!, "VERSION"), "0.30.0\n");
 
         var news = (await Get(Start())).GetProperty("news").EnumerateArray().Select(line => line.GetString()!).ToList();
 
-        Assert.Equal(["Squirrel now shows each step.", "You see how far the download is.", new string('x', 199) + "\u2026"], news);
+        Assert.Equal(["Books and tools stand in the order of the reel, summaries know what is on the screen, and Squirrel keeps a clean version of each article, the base of the speed reader that comes next."], news);
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("## [0.22.0]\n\nOlder.\n")]
     [InlineData("## [0.23.0]\n\n### Added\n\n## [0.22.0]\n\nOlder.\n")]
+    [InlineData("## [0.23.0]\n\n### Changed\n\n- Only this.\n")]
     public async Task A_release_without_notes_has_no_news(string? changelog)
     {
         if (changelog is not null)

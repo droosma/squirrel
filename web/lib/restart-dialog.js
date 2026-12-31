@@ -170,7 +170,14 @@ export async function whileRestarting(wait, {
         board?.remove();
         dialog.classList.remove('with-board');
         show('stashed', end.title, '');
-        extra.append(...end.lines.map((line) => el('p', '', line)));
+        if (end.lines.length) {
+          const news = el('ul', 'restart-news');
+          news.tabIndex = 0;
+          news.setAttribute('aria-label', 'What is new');
+          news.append(...end.lines.map((line) => el('li', '', line)));
+          extra.append(news);
+        }
+        dialog.classList.add('ended');
         if (end.link) {
           const link = el('a', '', end.link.label);
           link.href = end.link.href;

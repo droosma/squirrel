@@ -32,7 +32,7 @@ const run = (command, args, cwd) => {
   const { NODE_TEST_CONTEXT, ...env } = process.env;
   return spawnSync(command, args, { cwd, env, encoding: 'utf8' });
 };
-const prepare = (dir, version = '0.2.0') => run('bash', [`${dir}deploy/release-prepare.sh`, version, '2026-02-03', 'A & B \\ done.']);
+const prepare = (dir, version = '0.2.0', opening = 'A & B \\ done.') => run('bash', [`${dir}deploy/release-prepare.sh`, version, '2026-02-03', opening]);
 const snapshot = (dir) => [
   readFileSync(`${dir}CHANGELOG.md`, 'utf8'),
   readFileSync(`${dir}site/index.html`, 'utf8'),
@@ -76,3 +76,25 @@ for (const [what, entries, version, message] of [
     assert.ok(existsSync(`${dir}changelog.d/README.md`));
   });
 }
+
+for (const [what, opening, message] of [
+  ['more than 3 sentences', 'One. Two! Three? Four.', /has 4 sentences.*at most 3/],
+  ['more than 300 characters', `A ${'x'.repeat(298)}.`, /has 301 characters.*at most 300/],
+]) {
+  test(`an opening text of ${what} stops the script and nothing changes`, (t) => {
+    const dir = copy(t, { '1-added.md': '- a\n' });
+    const before = snapshot(dir);
+    const result = prepare(dir, '0.2.0', opening);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, message);
+    assert.deepEqual(snapshot(dir), before);
+  });
+}
+
+test('3 sentences of 300 characters pass, and a version number or an abbreviation ends no sentence', (t) => {
+  const start = 'Version 0.30.0 is out, e.g. For Proxmox, i.e. Your server. It is “new.” ';
+  const opening = `${start}A ${'é'.repeat(297 - start.length)}.`;
+  assert.equal(opening.length, 300);
+  const result = prepare(copy(t, { '1-added.md': '- a\n' }), '0.2.0', opening);
+  assert.equal(result.status, 0, result.stderr);
+});

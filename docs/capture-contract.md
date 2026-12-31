@@ -798,7 +798,17 @@ Each 200 answer to `GET` has `Cache-Control: no-store`.
 | `progress` | **(v40)** 0 to 1: how much of the download is there. Null when the step is not `download`, when the state is not `running` or when the size is not known. |
 | `size` | **(v40)** The size of the download in bytes, set together with `progress`, else null. |
 | `steps` | **(v40)** Each step that started, in order, as `{ "step": "…", "at": "…" }`. The last one is `step` and `stepAt`, except when the old release is not healthy either (below the table of steps). A step ends where the next one starts. Null when `step` is null. |
-| `news` | **(v40)** At most three lines of the section `## [<current>]` of `CHANGELOG.md` in the folder of the installed release, as plain text without headings and issue numbers, each at most 200 characters. These are the notes of `current`, not of `latest`. Null when the release has no such file or section, or when the server cannot update from the app. A client renders it as text. |
+| `news` | **(v40)** What is new in `current`, not in `latest`, from the section `## [<current>]` of `CHANGELOG.md` in the folder of the installed release: its opening text, one entry for each sentence, at most 3 (below the table). A client renders each entry as text. Null when there is none, or when the server cannot update from the app. |
+
+The text of `news` **(v40)**:
+
+- The opening text is the first paragraph of the section before its first `###` heading; a list item is not an opening text.
+- A sentence ends at `.`, `!` or `?` when white space and then a capital letter or a digit follow, with quotes or brackets around them allowed.
+- A version number such as `0.30.0` does not end a sentence, and `e.g.`, `i.e.`, `vs.` and `approx.` do not either.
+- A section without an opening text gives the first entry of `### Added` and then the first entry of `### Fixed`, each only its first sentence.
+- A sentence is never cut, also when it is longer than 160 characters.
+- Each entry is plain text without list marks, links, marks for bold and code, and issue numbers in brackets.
+- `deploy/release-prepare.sh` refuses an opening text of more than 3 sentences or 300 characters.
 
 The steps of an update **(v40)**, in this order:
 

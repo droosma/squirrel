@@ -170,7 +170,7 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
         }
     }
 
-    /// <summary>The first lines of the section of the installed version in the CHANGELOG.md of the release folder.</summary>
+    /// <summary>What is new in the installed version, from its section of the CHANGELOG.md of the release folder.</summary>
     private static List<string>? ReadNews(IConfiguration config)
     {
         if (ReadCurrentVersion(config) is not { } version)
@@ -181,24 +181,34 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
         var file = Path.Combine(Path.GetDirectoryName(VersionFile(config))!, "CHANGELOG.md");
         try
         {
-            var lines = File.ReadLines(file)
+            var section = File.ReadLines(file)
                 .SkipWhile(line => !line.StartsWith($"## [{version}]", StringComparison.Ordinal))
                 .Skip(1)
                 .TakeWhile(line => !line.StartsWith("## ", StringComparison.Ordinal))
                 .Select(line => line.Trim())
-                .Where(line => line.Length > 0 && line[0] != '#')
-                .Select(line => Markup().Replace(line, "$1").Trim())
-                .Where(line => line.Length > 0)
-                .Select(line => line.Length > 200 ? $"{line[..199].TrimEnd()}\u2026" : line)
-                .Take(3)
                 .ToList();
-            return lines.Count > 0 ? lines : null;
+            var opening = Block(section.TakeWhile(line => !line.StartsWith("###", StringComparison.Ordinal)));
+            var news = opening.Length > 0 && !ListMark().IsMatch(opening)
+                ? Sentences(opening).Take(3).ToList()
+                : new[] { "### Added", "### Fixed" }.SelectMany(heading => FirstEntry(section, heading)).ToList();
+            return news.Count > 0 ? news : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return null;
         }
     }
+
+    /// <summary>The first paragraph or list item of these lines, as one line.</summary>
+    private static string Block(IEnumerable<string> lines) => string.Join(' ', lines
+        .SkipWhile(line => line.Length == 0)
+        .TakeWhile((line, index) => line.Length > 0 && line[0] != '#' && (index == 0 || !ListMark().IsMatch(line))));
+
+    private static IEnumerable<string> FirstEntry(List<string> section, string heading) =>
+        Sentences(Block(section.SkipWhile(line => line != heading).Skip(1))).Take(1);
+
+    private static IEnumerable<string> Sentences(string block) =>
+        SentenceEnd().Split(Markup().Replace(block, "$1").Trim()).Where(sentence => sentence.Length > 0);
 
     private sealed record UpdateState(
         string State, string? From, string? To, string? Message, int Pid, long Start,
@@ -241,8 +251,15 @@ public sealed partial class UpdateEndpoints(IHttpClientFactory clients, IConfigu
     private static partial Regex VersionPattern();
 
     /// <summary>A list mark at the start, an issue number in brackets, the address of a link, bold and code marks.</summary>
-    [GeneratedRegex(@"^[-*+]\s+|\s*\(#\d+\)|\*\*|`|\[([^\]]*)\]\([^)]*\)")]
+    [GeneratedRegex(@"^[-*+]\s+|\s*\(\[#\d+\]\([^)]*\)\)|\s*\(#\d+\)|\*\*|`|\[([^\]]*)\]\([^)]*\)")]
     private static partial Regex Markup();
+
+    [GeneratedRegex(@"^[-*+]\s")]
+    private static partial Regex ListMark();
+
+    /// <summary>The white space between two sentences (docs/capture-contract.md, `news`).</summary>
+    [GeneratedRegex(@"(?<=[.!?][""')\]\u201D\u2019]*)(?<!\b(?:e\.g|i\.e|vs|approx)\.)\s+(?=[""'(\[\u201C\u2018]*[\p{Lu}\p{Nd}])")]
+    private static partial Regex SentenceEnd();
 
     private static Version? Parse(string version) => VersionPattern().IsMatch(version) ? Version.Parse(version) : null;
 

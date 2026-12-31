@@ -109,7 +109,7 @@ test('each step shows in turn; done steps have seconds; done says what is new an
   set(DONE());
   await popup(p).says('Squirrel 0.29.0 is here');
   assert.deepEqual(await buttons(), ['Go on']);
-  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('.restart-end p')].map((e) => e.textContent)`), NEWS);
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('.restart-end li')].map((e) => e.textContent)`), NEWS);
   assert.deepEqual(await p.evaluate(`[document.querySelector('.restart-end a').textContent, document.querySelector('.restart-end a').href, document.activeElement.textContent]`), ['All news', NOTES, 'Go on']);
   await look('done');
   await p.evaluate(`window.old = true`);
@@ -164,7 +164,43 @@ test('a done update to a release that is not the latest has the news of its own 
   await runs('check');
   set({ ...DONE(), latest: '0.30.0', available: true });
   await popup(p).says('Squirrel 0.29.0 is here', '', { timeout: 15000 });
-  assert.deepEqual(await p.evaluate(`[document.querySelectorAll('.restart-end p').length, document.querySelectorAll('.restart-end a').length]`), [NEWS.length, 0]);
+  assert.deepEqual(await p.evaluate(`[document.querySelectorAll('.restart-end li').length, document.querySelectorAll('.restart-end a').length]`), [NEWS.length, 0]);
+});
+
+test('the news of v0.30.0 is its opening text', async () => {
+  const opening = 'Books and tools stand in the order of the reel, summaries know what is on the screen, and Squirrel keeps a clean version of each article, the base of the speed reader that comes next.';
+  set(at('check'));
+  await open();
+  await runs('check');
+  set({ ...DONE(), current: '0.30.0', latest: '0.30.0', to: '0.30.0', news: [opening] });
+  await popup(p).says('Squirrel 0.30.0 is here', '', { timeout: 15000 });
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('.restart-end li')].map((e) => e.textContent)`), [opening]);
+  await look('news');
+});
+
+/** The names of "All news" and "Go on" that are not fully on the screen or are covered; empty when both are in view. */
+const outOfView = () => p.evaluate(`(() => [...document.querySelectorAll('.restart-end a, .restart-dialog button')].filter((e) => e.checkVisibility()).filter((e) => {
+  const r = e.getBoundingClientRect();
+  return r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth || !e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+}).map((e) => e.textContent))()`);
+
+test('with long news "All news" and "Go on" stay in view, also on a small screen with large text', async (t) => {
+  const fontSize = (standard) => browser.send('Page.setFontSizes', { fontSizes: { standard } }, p.sessionId);
+  t.after(() => fontSize(16));
+  set(at('check'));
+  await open();
+  await runs('check');
+  set({ ...DONE(), news: [1, 2, 3].map((n) => `${n} ${'Squirrel says in a long sentence what is new for you. '.repeat(3).trim()}`) });
+  await popup(p).says('Squirrel 0.29.0 is here', '', { timeout: 15000 });
+  for (const [w, height, font] of [[390, 800, 16], [320, 568, 16], [390, 800, 32], [320, 568, 24], [320, 568, 32]]) {
+    await fontSize(font);
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: w, height, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+    const size = `${w}x${height} at ${font}px`;
+    if (process.env.SHOT && font === 32 && w === 320) await writeFile(`${process.env.SHOT}-large-text.png`, Buffer.from((await browser.send('Page.captureScreenshot', { format: 'png' }, p.sessionId)).data, 'base64'));
+    assert.deepEqual(await outOfView(), [], size);
+    assert.equal(await p.evaluate(`(() => { const d = document.querySelector('dialog.restart-dialog'); return d.getBoundingClientRect().height <= innerHeight && d.scrollHeight <= d.clientHeight && d.scrollWidth <= d.clientWidth; })()`), true, size);
+  }
+  assert.equal(await p.evaluate(`(() => { const list = document.querySelector('.restart-news'); return list.scrollHeight > list.clientHeight; })()`), true, 'the news scrolls inside the window');
 });
 
 test('Try again keeps the title of the steps, not that of the failure', async () => {

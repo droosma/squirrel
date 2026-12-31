@@ -655,7 +655,8 @@ The release notes are the section `## [<version>]` of [CHANGELOG.md](CHANGELOG.m
 
 To publish a release:
 
-1. On a release branch, run `bash deploy/release-prepare.sh <version> <yyyy-mm-dd> "<one sentence>"`. It writes the section
+1. On a release branch, run `bash deploy/release-prepare.sh <version> <yyyy-mm-dd> "<opening text>"`. The app shows the opening text
+   as new after an update, so the script refuses more than 3 sentences or 300 characters. It writes the section
    `## [<version>] - <date>` in `CHANGELOG.md` from the files in [changelog.d/](changelog.d/README.md), deletes them and sets the
    version in `site/index.html`. Then add the compare link of the version at the end of `CHANGELOG.md`.
 2. Bring `site/index.html` up to the new section: "What it does today" and the steps. To make new screenshots, run
