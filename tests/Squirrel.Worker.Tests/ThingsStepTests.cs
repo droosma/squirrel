@@ -23,6 +23,8 @@ public class ThingsStepTests
 
         public string Name => "stub";
 
+        public IEntityRule? Entities { get; init; }
+
         public string? SearchAddress(ThingToFind thing) => $"https://search.example/?q={thing.Name}";
 
         public Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct)
@@ -625,6 +627,66 @@ public class ThingsStepTests
 
         Assert.Equal(int.Parse(plain.Version, CultureInfo.InvariantCulture) + 5, int.Parse(other.Version, CultureInfo.InvariantCulture));
         Assert.Contains("limit=7", other.Configuration);
+    }
+
+    private sealed class SameYear : IEntityRule
+    {
+        public IReadOnlyList<string> Names(PostThing thing) => [thing.Name, $"{thing.Name} ("];
+
+        public EntityChoice? Choose(PostThing thing, IReadOnlyList<KnowledgeEntity> entities)
+        {
+            if (thing.Name == "Unsure")
+            {
+                return null;
+            }
+
+            var same = entities.Where(e => e.Name.EndsWith("(1982)", StringComparison.Ordinal) || e.Name.EndsWith("(cut)", StringComparison.Ordinal))
+                .OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
+            return new EntityChoice(same[0].Name, same[0].Id, same.Skip(1).Select(e => e.Id).ToList(), ["Ridley's film"]);
+        }
+    }
+
+    [Fact]
+    public async Task A_finder_with_a_rule_of_its_own_says_which_entity_is_the_same()
+    {
+        await knowledge.UpsertEntityAsync(Me, "concept", "Runner (1982)", [], Ct);
+        await knowledge.UpsertEntityAsync(Me, "concept", "Runner (cut)", [], Ct);
+        await knowledge.UpsertEntityAsync(Me, "concept", "Runner (2049)", [], Ct);
+        var item = await SaveAsync();
+        var finder = new StubFinder(things => new FinderResult(things.Select(t =>
+            new FinderAnswer(ToolStatus.Confirmed, [], $"https://films.example/{t.Name}", t.Name, Entity: "concept")).ToList(), null))
+        {
+            Entities = new SameYear(),
+        };
+        var cli = new QueueClaude(Recognised(Entry("Runner", "film"), Entry("Unsure", "film")));
+
+        await Step(cli, finder, Kind("film")).RunAsync(new PipelineContext(item), Ct);
+
+        var entities = await knowledge.FindEntityCandidatesAsync(Me, "Runner", 10, Ct);
+        Assert.Equal(["Runner (1982)", "Runner (2049)"], entities.Select(e => e.Name).Order(StringComparer.Ordinal));
+        var same = entities.Single(e => e.Name == "Runner (1982)");
+        Assert.Contains("Ridley's film", same.Aliases);
+        Assert.Equal(("https://films.example/Runner", "confirmed"), (same.Url, same.Status));
+        Assert.Equal(same.Id, Assert.Single(await knowledge.NeighboursAsync(Me, KnowledgeModel.Item, "a", 1, Ct)).Id);
+        Assert.Empty(await knowledge.FindEntityCandidatesAsync(Me, "Unsure", 10, Ct));
+    }
+
+    [Fact]
+    public void The_step_names_no_kind_and_no_finder()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(folder.FullName, "Squirrel.slnx")))
+        {
+            folder = folder.Parent ?? throw new InvalidOperationException("Squirrel.slnx was not found above the test folder.");
+        }
+
+        var source = File.ReadAllText(Path.Combine(folder.FullName, "src", "Squirrel.Pipeline", "Things", "ThingsStep.cs"))
+            .Replace(nameof(ToolStatus), "", StringComparison.Ordinal);
+        var names = TestKinds.All.Select(k => k.Name)
+            .Concat(ThingKind.FinderNames)
+            .Concat(typeof(IThingFinder).Assembly.GetTypes().Where(t => t.IsClass && typeof(IThingFinder).IsAssignableFrom(t)).Select(t => t.Name));
+
+        Assert.DoesNotContain(names, name => source.Contains(name, StringComparison.OrdinalIgnoreCase));
     }
 
     private sealed class VersionedFinder : IThingFinder

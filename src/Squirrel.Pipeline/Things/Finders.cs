@@ -40,6 +40,15 @@ public sealed class FinderStoppedException(string status, string error) : Except
     public string Status => status;
 }
 
+public sealed record EntityChoice(string Name, string? Into, IReadOnlyList<string> Merged, IReadOnlyList<string> Aliases);
+
+public interface IEntityRule
+{
+    IReadOnlyList<string> Names(PostThing thing);
+
+    EntityChoice? Choose(PostThing thing, IReadOnlyList<KnowledgeEntity> entities);
+}
+
 public interface IThingFinder
 {
     string Name { get; }
@@ -49,6 +58,8 @@ public interface IThingFinder
 
     /// <summary>What changes the answers of the finder.</summary>
     string Configuration => "";
+
+    IEntityRule? Entities => null;
 
     string? SearchAddress(ThingToFind thing);
 

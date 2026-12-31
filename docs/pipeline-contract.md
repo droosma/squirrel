@@ -1480,7 +1480,7 @@ read -> recognise -> find -> choose -> item with tag and link back
 |---|---|---|---|---|
 | Reader (`IPostReader`) | Gets the text of one source of a post | The item, its stored data, and on request its media | Blocks `{ source, text }` | Kinds, finders, things, other readers, items that are made |
 | Kind (a file `Things/<kind>.md`) | Says how to recognise one sort of thing | Nothing: it is data | Its header and its text | Readers and sources, the other kinds, how its finder works |
-| Finder (`IThingFinder`) | Says where a thing can be | Things | Candidates or an answer that needs no choice, and a search address | Readers, kind files, the model call that chooses, items, stores |
+| Finder (`IThingFinder`) | Says where a thing can be, and, with a rule of its own, which entity it is | Things | Candidates or an answer that needs no choice, and a search address | Readers, kind files, the model call that chooses, items, stores |
 | Flow (step `things`, then step `found`) | Joins the parts | All of the above | The things of the post, items, tags and links | The name of a kind, of a source or of a site. The exceptions are the field `tools` ("From `tools` to `things`"), the order of the sources in `seen` and in the merge, and the stored blocks of `screen` ("Readers") |
 
 A thing:
@@ -1618,7 +1618,9 @@ public sealed record ThingToFind(string Kind, string Name, string? Maker, string
 public sealed record Candidate(string Url, string Title, string Evidence, IReadOnlyDictionary<string, object>? Details, string? Text, string? Maker, string? EntityName);
 public sealed record FinderAnswer(string? Status, IReadOnlyList<Candidate> Candidates, string? Url, string? Title, IReadOnlyDictionary<string, object>? Details, string? Text, string? Entity, string? Maker, bool Failed, string? EntityName, JsonObject? Trace);
 public sealed record FinderResult(IReadOnlyList<FinderAnswer> Answers, string? Error, int Calls);
-public interface IThingFinder { string Name { get; } int Version { get; } string Configuration { get; } string? SearchAddress(ThingToFind thing); Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct); }
+public sealed record EntityChoice(string Name, string? Into, IReadOnlyList<string> Merged, IReadOnlyList<string> Aliases);
+public interface IEntityRule { IReadOnlyList<string> Names(PostThing thing); EntityChoice? Choose(PostThing thing, IReadOnlyList<KnowledgeEntity> entities); }
+public interface IThingFinder { string Name { get; } int Version { get; } string Configuration { get; } string? SearchAddress(ThingToFind thing); IEntityRule? Entities { get; } Task<FinderResult> CandidatesAsync(IReadOnlyList<ThingToFind> things, CancellationToken ct); }
 ```
 
 A finder gets all things of one run that its name is for, of all kinds, in one call.
@@ -1640,6 +1642,12 @@ A `guess` has `details` `{}`; a `guess` keeps its `url` and `title`, so that the
 `Entity` of an answer is optional (`project` or `book`: the type of the knowledge entity of this thing).
 `EntityName` of a candidate or of an answer is optional: the name of that entity, when it is not the name that the post writes.
 So two posts that name one thing with two titles give one entity.
+`Entities` is optional: the rule of the finder of a kind for "is this the same one".
+Without it, the step takes the entity whose name or alias is `entityName`, else the name, first one of the type of the thing, and else it makes one.
+With it, the step asks the store for the entities of each of `Names`, and `Choose` gets the thing, with the values of the answer, and those entities.
+The step then merges each entity of `Merged` into `Into`, and finds or creates the entity `Name`, of the type of the thing, with `Aliases`.
+A null choice gives the thing no entity.
+The rule makes no request and no write: the step does all work of the store.
 `SearchAddress` gives an `https` address that searches for the thing, or null.
 It makes no request, so it also works when the source of the finder is down.
 A thing with `status` `none` gets it as its `url`: after an answer with `Status` `none`, after a choice of none and after a failure.
@@ -1885,10 +1893,11 @@ A thing with status `none` that still has none takes the next one that is `confi
 The step result is `{ "things": [...], "kinds": ["article", "book", "tool"], "readers": [{ "source", "error" }], "calls": 2 }`, where `kinds` names the kinds that the run knew, with `error` when a part failed, and `cut`, the sources of the blocks that were cut, when there are any.
 Each thing also keeps the `entity` and `text` of its finder, and its search address as `search`.
 For a `confirmed` or `guess` thing with an `entity`, the step finds or creates that entity by `entityName`, else by name, and writes the address to it, with the rules of `repos`: a guess is never stored as `confirmed`, and a confirmed address is not replaced by a guess.
-A `book` uses only an entity of type `book` of the same book, see "The entity of a book".
+A kind whose finder has a rule of its own for the entity uses that rule ("Finders"); so a `book` uses only an entity of type `book` of the same book, see "The entity of a book".
 Each thing also keeps the `entityMaker` of its finder: the maker as the finder knows it, which can differ from the `maker` of the post.
 
 **The entity of a book.**
+This is the rule of the finder `books`.
 The address of a book is not its identity: it changes with the edition and the catalogue.
 A book is its title and its author.
 The titles are `entityName` (else the name) and, for a `confirmed` thing, the name in the post.
