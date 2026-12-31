@@ -53,7 +53,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
         var claude = new TryClaude(environment, jobs);
         var texts = new Dictionary<string, CaseText>(StringComparer.Ordinal);
         var errors = new List<string>();
-        foreach (var url in cases.SelectMany(c => (c.Together ?? []).Select(t => t[0]).Prepend(c.Url)).Distinct())
+        foreach (var url in cases.SelectMany(Links).Distinct())
         {
             if (await TextAsync(url, fetch, claude, ct) is { } text)
             {
@@ -116,8 +116,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
 
                     var scored = await ScoreAsync(one, run, cases, own, texts, outcomes, matches, claude, ct);
                     scores.AddRange(scored);
-                    var urls = (one.Together ?? []).Select(t => t[0]).Prepend(one.Url).ToList();
-                    if (urls.All(u => outcomes.TryGetValue(u, out var o) && o.Errors.Count == 0))
+                    if (Links(one).All(u => outcomes.TryGetValue(u, out var o) && o.Errors.Count == 0))
                     {
                         progress.Add(run, one.Name, scored);
                     }
@@ -175,6 +174,8 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
         return ct.IsCancellationRequested ? 130 : failed || stopped is not null ? 1 : 0;
     }
 
+    private static IEnumerable<string> Links(ExtractionCase one) => (one.Together ?? []).Select(t => t[0]).Prepend(one.Url);
+
     private int MaxCalls(CaseText text) =>
         (text.Artifacts[Artifacts.Text].Length > environment.Claude.MaxInputChars ? ClaudeCodeHeadless.MaxParts + 1 : 1) + 2 + 2 + 4 + 3;
 
@@ -195,7 +196,7 @@ public sealed class CaseRunner(CaseSettings settings, TryEnvironment environment
 
                 var calls = 1 + 3 * (one.Together?.Count ?? 0) + 2 * (one.Apart?.Count ?? 0)
                     + (one.Extracts?.Keys.Sum(n => n == ExtractKinds.Facts ? 1 : 2) ?? 0)
-                    + (one.Together ?? []).Select(t => t[0]).Prepend(one.Url).Where(u => texts.ContainsKey(u) && seen.Add(u)).Sum(u => MaxCalls(texts[u]));
+                    + Links(one).Where(u => texts.ContainsKey(u) && seen.Add(u)).Sum(u => MaxCalls(texts[u]));
                 if (batches.Count == 0 || batches[^1].Calls + calls > TryCommand.MaxCalls)
                 {
                     batches.Add((0, []));

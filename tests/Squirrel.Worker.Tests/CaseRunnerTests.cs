@@ -300,6 +300,17 @@ public sealed class CaseRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_kind_of_thing_of_which_nothing_is_found_is_missing()
+    {
+        Case("a", new { url = Article, things = new { tool = new[] { "Stitch Skills" } } });
+
+        var (exit, output) = await RunAsync();
+
+        Assert.True(exit == 0, output);
+        Assert.StartsWith("0 of 1 1 0", Row(output, "a", "things.tool"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_case_with_an_unknown_kind_of_thing_is_refused_before_any_call()
     {
         Case("a", new { url = Article, things = new { nosuchkind = new[] { "Arrival" } } });
