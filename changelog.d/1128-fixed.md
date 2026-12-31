@@ -1,0 +1,1 @@
+- A run that lost its job to another run no longer writes knowledge, learnings, extracts or found items after that. (#1128)

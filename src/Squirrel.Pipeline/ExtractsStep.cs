@@ -61,6 +61,7 @@ public sealed class ItemExtracts(IClaudeCli cli, IExtractStore extracts, Extract
                 }
 
                 var found = LearningPrompt.KindEntries(output.Stdout, kind.Max, text);
+                await context.ConfirmLeaseAsync(cancellationToken);
                 if (await extracts.ReplaceAsync(item.Id, kind.Name, found, prompt.Version, cancellationToken))
                 {
                     entries += found.Count;

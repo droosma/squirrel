@@ -182,6 +182,7 @@ public sealed partial class KnowledgeDistil(IClaudeCli cli, IKnowledgeStore know
             }
         }
 
+        await context.ConfirmLeaseAsync(cancellationToken);
         var topicResults = new JsonArray();
         var topicIds = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var topic in picked)

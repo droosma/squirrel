@@ -228,7 +228,7 @@ public sealed class JobProcessor(IProcessingQueue queue, ICaptureStore store, IS
         string? error = null;
         try
         {
-            result = await kind.RunAsync(job.Message, job.Attempts >= options.MaxAttempts, run.Token);
+            result = await kind.RunAsync(job.Message, job.Attempts >= options.MaxAttempts, lease.ConfirmAsync, run.Token);
         }
         catch (OperationCanceledException) when (run.IsCancellationRequested)
         {
@@ -414,7 +414,13 @@ internal sealed class LeaseKeeper
     public async Task ConfirmAsync(CancellationToken cancellationToken)
     {
         await RenewAsync(cancellationToken);
-        run.Token.ThrowIfCancellationRequested();
+        // Not run.Token: after a shutdown the lease is still held, and a handler then stores what it did.
+        if (Lost)
+        {
+            throw new OperationCanceledException(run.Token);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     /// <summary>Stops renewing and waits for a renewal in flight. Safe to call twice.</summary>

@@ -83,6 +83,7 @@ public sealed class FoundItems(
                 // A merge of users can have moved the source item: write for the owner that it has now.
                 await instanceOwner.HeldAsync(hold.Owner, cancellationToken);
                 var (knowledgeOwner, owner, scope) = OwnersOf(hold.Owner);
+                await context.ConfirmLeaseAsync(cancellationToken);
 
                 var created = false;
                 string? skipped = null;
@@ -151,12 +152,13 @@ public sealed class FoundItems(
             // Last, so a run that stops before this leaves the tags to the retry.
             if (!tagsApplied)
             {
+                await context.ConfirmLeaseAsync(cancellationToken);
                 tagsApplied = await ApplyTagsAsync(source, cancellationToken);
             }
         }
         catch (Exception ex)
         {
-            await KeepProgressAsync(source.Id, Result(results, tagsApplied, seen), results.Count, ex);
+            await KeepProgressAsync(context, Result(results, tagsApplied, seen), results.Count, ex);
             throw;
         }
 
@@ -213,8 +215,9 @@ public sealed class FoundItems(
     /// <summary>
     /// A run that stops half way, also by a cancel, stores what it did as a failed result. So a retry counts the items made for the limit of the item.
     /// </summary>
-    private async Task KeepProgressAsync(string itemId, JsonObject progress, int count, Exception error)
+    private async Task KeepProgressAsync(PipelineContext context, JsonObject progress, int count, Exception error)
     {
+        var itemId = context.Item.Id;
         if (count == 0)
         {
             return;
@@ -224,6 +227,7 @@ public sealed class FoundItems(
         var result = JsonSerializer.SerializeToElement(progress);
         try
         {
+            await context.ConfirmLeaseAsync(CancellationToken.None);
             await steps.AddAsync(itemId, new CaptureStep(Step, Name, Version, StepStatus.Failed, null, now, result, error.Message), CancellationToken.None);
         }
         catch (Exception ex)

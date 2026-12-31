@@ -51,6 +51,15 @@ public sealed class PipelineContext(CaptureItem item)
     /// <summary>Set by the links step (D59). The runner stores it as the item links.</summary>
     public IReadOnlyList<ItemLink>? Links { get; set; }
 
+    /// <summary>The worker's renewal of the lease of the run. Absent without a worker.</summary>
+    public Func<CancellationToken, Task>? LeaseCheck { private get; init; }
+
+    /// <summary>
+    /// A handler calls this before it writes into its own store (docs/pipeline-contract.md "Worker rules").
+    /// Throws <see cref="OperationCanceledException"/> when the lease is lost.
+    /// </summary>
+    public Task ConfirmLeaseAsync(CancellationToken cancellationToken) => LeaseCheck?.Invoke(cancellationToken) ?? Task.CompletedTask;
+
     /// <summary>The fetched page (artifacts page.html and page.json).</summary>
     public FetchedPage? Page
     {

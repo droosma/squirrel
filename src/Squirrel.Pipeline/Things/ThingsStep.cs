@@ -111,7 +111,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         var startedAt = Now();
         try
         {
-            var blocks = await ReadAsync(context.Item, run, cancellationToken);
+            var blocks = await ReadAsync(context, run, cancellationToken);
             var earlier = await EarlierAsync(context.Item.Id, cancellationToken);
             var recognised = blocks.Count > 0 ? await RecogniseAsync(blocks, earlier, run, cancellationToken) : run.Readers.Count > 0 ? null : [];
             if (recognised is null)
@@ -137,7 +137,9 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
                 return StepOutcome.Done(new JsonObject());
             }
 
-            await WriteEntitiesAsync(await instanceOwner.HeldAsync(hold.Owner, cancellationToken), context.Item.Id, things, cancellationToken);
+            var owner = await instanceOwner.HeldAsync(hold.Owner, cancellationToken);
+            await context.ConfirmLeaseAsync(cancellationToken);
+            await WriteEntitiesAsync(owner, context.Item.Id, things, cancellationToken);
             await steps.AddAsync(context.Item.Id, ReposResult(things, run, startedAt), cancellationToken);
             return Outcome(things, run);
         }
@@ -195,8 +197,9 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
         return new CaptureStep(PipelineSteps.Repos, Name, Version, StepStatus.Done, startedAt, Now(), JsonSerializer.SerializeToElement(result), null);
     }
 
-    private async Task<List<PostBlock>> ReadAsync(CaptureItem item, Run run, CancellationToken ct)
+    private async Task<List<PostBlock>> ReadAsync(PipelineContext context, Run run, CancellationToken ct)
     {
+        var item = context.Item;
         string? folder = null;
         Task<PostMedia?>? download = null;
         var source = new PostSource(item, token =>
@@ -217,7 +220,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
                 blocks.AddRange(await TryReadAsync(reader, source, run, ct) ?? []);
             }
 
-            blocks.AddRange(await ScreenAsync(source, () => download is { IsCompletedSuccessfully: true, Result: not null }, run, ct));
+            blocks.AddRange(await ScreenAsync(context, source, () => download is { IsCompletedSuccessfully: true, Result: not null }, run, ct));
         }
         finally
         {
@@ -250,7 +253,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
     }
 
     /// <summary>The stored blocks of <c>screen</c> when their prompt version is the current one, else a new call that is stored (docs/pipeline-contract.md "Readers").</summary>
-    private async Task<IReadOnlyList<PostBlock>> ScreenAsync(PostSource source, Func<bool> hasMedia, Run run, CancellationToken ct)
+    private async Task<IReadOnlyList<PostBlock>> ScreenAsync(PipelineContext context, PostSource source, Func<bool> hasMedia, Run run, CancellationToken ct)
     {
         var stored = await ScreenBlocks.ReadAsync(content, source.Item.Id, ct);
         var version = ScreenReader.Prompt.Version;
@@ -260,6 +263,7 @@ public sealed partial class ThingsStep(IClaudeCli cli, IReadOnlyList<IPostReader
             return stored?.Blocks ?? [];
         }
 
+        await context.ConfirmLeaseAsync(ct);
         await content.SaveAsync(source.Item.Id, Artifacts.Screen, JsonSerializer.Serialize(new ScreenBlocks(version, blocks), SquirrelJson.Options), ct);
         return blocks;
     }
