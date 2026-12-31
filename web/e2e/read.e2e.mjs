@@ -235,7 +235,7 @@ const readToTheEnd = async () => {
 test('the end of a link in the queue: words and time, Mark as read, Open the original', async () => {
   await open();
   await readToTheEnd();
-  assert.match(await text('#end-words'), /^You read \d+ words in 1 minute$/);
+  assert.match(await text('#end-words'), /^You read \d+ words$/);
   assert.equal(await p.evaluate(`document.querySelector('#original').href`), ITEM.url);
   await waitVisible('#mark-read');
   mock.state.offline = true;
@@ -293,7 +293,7 @@ test('"Start again" forgets the place, the words that were seen and the time', a
   await p.speedUp(20);
   await click('#play');
   await waitVisible('#end');
-  assert.equal(await text('#end-words'), 'You read 3 words in 1 minute');
+  assert.equal(await text('#end-words'), 'You read 3 words');
 });
 
 test('the size of the word and the pauses apply and are kept', async () => {

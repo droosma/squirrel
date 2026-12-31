@@ -5,7 +5,7 @@ import { headingOf } from './lib/learnings.js';
 import { failureMessage, markDone } from './lib/list-api.js';
 import { el, setUpBack, showAuthProblem, startServiceWorker } from './lib/page.js';
 import {
-  MAX_SPEED, SPEED_STEP, addSeen, clampSpeed, createPlayer, hashOf, lettersOf, minuteWords, nextSentence, previousSentence, readPlace, readSettings, readingOf,
+  MAX_SPEED, SPEED_STEP, addSeen, clampSpeed, createPlayer, hashOf, lettersOf, minuteWords, nextSentence, previousSentence, readPlace, readSentence, readSettings, readingOf,
   secondsLeft, secondsOf, sentenceStart, speedFor, splitWord, wordsSeen, writePlace, writeSettings,
 } from './lib/speed-read.js';
 import { setUpAloud } from './read-aloud.js';
@@ -221,7 +221,7 @@ function finish() {
   $('stage').hidden = true;
   $('end').hidden = false;
   aloud.offer();
-  $('end-words').textContent = `You read ${words.toLocaleString('en-US')} ${words === 1 ? 'word' : 'words'} in ${minuteWords(spent / 1000)}`;
+  $('end-words').textContent = readSentence(words, spent / 1000);
   $('mark-read').hidden = !queued;
   $('end-status').textContent = '';
   $('end-words').focus();
