@@ -262,7 +262,7 @@ public static partial class ReadingVersion
         walker.Children(body, "paragraph");
         walker.Flush("paragraph");
 
-        var blocks = WithoutRepeats(WithoutHeader(walker.Blocks, title, author, rules), rules);
+        var blocks = WithoutRepeats(WithoutHeader(walker.Blocks, title, author, rules), walker.Cells, rules);
         rules[SetApart] = blocks.Count(b => b.Kind is "code" or "table" or "caption");
 
         var rough = blocks.Sum(b => Words(b.Text)) * 2 < Words(text);
@@ -394,13 +394,17 @@ public static partial class ReadingVersion
         return result;
     }
 
-    private static List<ReadingBlock> WithoutRepeats(List<ReadingBlock> blocks, Dictionary<string, int> rules)
+    private static List<ReadingBlock> WithoutRepeats(List<ReadingBlock> blocks, HashSet<ReadingBlock> cells, Dictionary<string, int> rules)
     {
-        var seen = new HashSet<(string, string)>();
+        var paragraphs = blocks.Where(b => b.Kind == "paragraph").Select(b => Normal(b.Text)).ToList();
         var result = new List<ReadingBlock>(blocks.Count);
         foreach (var block in blocks)
         {
-            if (block.Kind is not ("heading" or "code" or "table") && Words(block.Text) > ShortWords && !seen.Add((block.Kind, Normal(block.Text))))
+            var text = Normal(block.Text);
+            var twice = block.Kind is not ("heading" or "code" or "table") && !cells.Contains(block)
+                && result is [.., var last] && last.Kind == block.Kind && Normal(last.Text) == text;
+            var pulled = block.Kind == "quote" && paragraphs.Any(p => p.Contains(text, StringComparison.Ordinal));
+            if (Words(text) > ShortWords && (twice || pulled))
             {
                 rules[HeaderAndRepeats]++;
                 continue;
@@ -417,6 +421,9 @@ public static partial class ReadingVersion
         private readonly StringBuilder line = new();
 
         public List<ReadingBlock> Blocks { get; } = [];
+
+        // By reference: two cells with the same text give two blocks that are equal as values.
+        public HashSet<ReadingBlock> Cells { get; } = new(ReferenceEqualityComparer.Instance);
 
         public void Flush(string kind, int? level = null)
         {
@@ -529,8 +536,13 @@ public static partial class ReadingVersion
                     "blockquote" => "quote",
                     _ => kind,
                 };
+                var first = Blocks.Count;
                 Children(element, inner);
                 Flush(inner);
+                if (tag is "td" or "th")
+                {
+                    Cells.UnionWith(Blocks.Skip(first));
+                }
             }
         }
 
