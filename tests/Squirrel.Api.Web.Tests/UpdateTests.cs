@@ -321,7 +321,7 @@ public sealed class UpdateTests : IDisposable
         File.WriteAllText(file, "9.8.7\n");
         try
         {
-            (string, string)[] settings = [("Requests:Folder", Requests), ("Update:StateFile", StateFile)];
+            (string, string?)[] settings = [("Requests:Folder", Requests), ("Update:StateFile", StateFile)];
             var factory = new WebHostFactory("Development", true, configured is null ? settings : [.. settings, ("Update:VersionFile", configured)]);
             var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
                 services.AddHttpClient(UpdateEndpoints.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => gitHub)));
