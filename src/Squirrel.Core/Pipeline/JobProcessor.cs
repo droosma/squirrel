@@ -518,11 +518,6 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
         }
 
         var ids = await steps.ListItemIdsAsync(PipelineSteps.Answers, cancellationToken);
-        if (ids.Count == 0)
-        {
-            return 0;
-        }
-
         var things = await steps.LatestStepsAsync(ids, PipelineSteps.Things, cancellationToken);
         var repos = await steps.LatestStepsAsync(ids, PipelineSteps.Repos, cancellationToken);
         var given = await steps.LatestStepsAsync(ids, PipelineSteps.Answers, cancellationToken);
@@ -535,7 +530,7 @@ public sealed class Sweeper(ICaptureStore store, IResearchStore research, IProce
             var stored = ThingAnswer.Of(step);
             var due = StoredThing.Of(things.GetValueOrDefault(id), repos.GetValueOrDefault(id), step)
                 .Select(t => t.Waiting(stored, found.GetValueOrDefault(id), now))
-                .Any(w => w is { Answer.At: { } at } && now - CaptureValidator.ParseTimestamp(at) >= AnswerGrace);
+                .Any(w => w is not null && CaptureValidator.ParseTimestamp(w.Answer.At ?? string.Empty).GetValueOrDefault() <= now - AnswerGrace);
             if (!due || (answerQueued.TryGetValue(id, out var last) && now - last < AnswerAgain)
                 || await jobs.HasWaitingAsync(JobKinds.ThingAnswer, id, cancellationToken))
             {
