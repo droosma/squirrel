@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayHeading, entryOf, kindWord, madeWords, problemWords, untilMidnight } from '../lib/overview.js';
+import { dayHeading, entryOf, firstSentence, kindWord, madeWords, problemWords, untilMidnight } from '../lib/overview.js';
 
 test('each kind of source has its word', () => {
   const table = [
@@ -28,6 +28,13 @@ test('the day headings at midnight and at New Year', () => {
   assert.equal(dayHeading(at(2027, 0, 1), new Date(2027, 0, 1, 23)), 'Today');
   assert.equal(dayHeading('not a time', newYear), null);
   assert.equal(untilMidnight(new Date(2026, 11, 31, 23, 59, 59)), 1000);
+});
+
+test('the first sentence of a summary', () => {
+  assert.equal(firstSentence('One thing. And more.'), 'One thing.');
+  assert.equal(firstSentence('Version 1.5 is out! Read it.'), 'Version 1.5 is out!');
+  assert.equal(firstSentence('No end\nSecond line.'), 'No end');
+  assert.equal(firstSentence(null), '');
 });
 
 test('finds are counted by their kind, and more than the names end with dots', () => {

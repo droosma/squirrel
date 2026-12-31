@@ -1,5 +1,5 @@
 // One row of the overview (capture contract v39): the link, its state line and its finds. Every value is set with textContent (D21).
-import { kindWord, madeWords, problemWords } from './overview.js';
+import { firstSentence, kindWord, madeWords, problemWords } from './overview.js';
 import { itemHref } from './found.js';
 import { linkHref } from './learnings.js';
 import { el } from './page.js';
@@ -37,7 +37,8 @@ function wordsLine(entry, word) {
 
 function rowLink(entry) {
   const word = kindWord(entry.sourceType, entry.url);
-  const a = el('a', 'row-link', icon(word), el('span', 'row-text', el('h3', '', titleOf(entry)), wordsLine(entry, word)));
+  const summary = firstSentence(entry.summary);
+  const a = el('a', 'row-link', icon(word), el('span', 'row-text', el('h3', '', titleOf(entry)), wordsLine(entry, word), summary ? el('span', 'row-summary', summary) : null));
   a.href = linkHref(entry.id);
   return a;
 }

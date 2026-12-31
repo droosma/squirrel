@@ -35,7 +35,7 @@ public class OverviewTests
             "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "pwa/1", null, [], null, "2026-12-01T00:00:00.000Z");
         OverviewNode Find(string id, string sourceType, string? title) =>
             new(id, CaptureClients.Found, "https://example.com/" + id, sourceType, title, false, "2026-12-01T00:00:00.000Z");
-        var row = new OverviewRow(post, null, [Find("book", "web", "Page of the book"), Find("repo", "github", "octo/tool"), Find("bare", "github", null)]);
+        var row = new OverviewRow(post with { Summary = "Three finds. More text." }, null, [Find("book", "web", "Page of the book"), Find("repo", "github", "octo/tool"), Find("bare", "github", null)]);
         var result = JsonSerializer.SerializeToElement(new { found = new[] { new { itemId = "book", kind = "book", name = "The Book" } } });
         store.History.Add(("post", new CaptureStep(PipelineSteps.Found, "FoundItems", "1", StepStatus.Done, null, null, result, null)));
         var service = new CaptureService(store, new FakeProcessingQueue(), TimeProvider.System, new ListLogger<CaptureService>(), store,
@@ -43,6 +43,7 @@ public class OverviewTests
 
         var answer = await service.OverviewAsync(new OwnerScope(new ItemOwner("test", "a"), IncludeUnowned: false), new CaptureQuery([], [], null, 50), null, CancellationToken.None);
 
+        Assert.Equal("Three finds. More text.", Assert.Single(answer.Items).Summary);
         var made = Assert.Single(answer.Items).Made!;
         Assert.Equal((3, MadeKind.Mixed), (made.Count, made.Kind));
         Assert.Equal(["The Book", "octo/tool", "https://example.com/bare"], made.Names);

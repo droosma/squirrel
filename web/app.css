@@ -480,6 +480,7 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
   body.filters-collapsed .pane-head h2, body.filters-collapsed .filter-body { display: none; }
   body.filters-collapsed .pane-head { justify-content: center; }
   .overview #server-list, .overview #local-list, .overview .saved-head, .overview #more { max-width: 820px; }
+  .overview .row-summary { display: -webkit-box; -webkit-line-clamp: 1; line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: 0.9rem; }
 }
 
 /* Desktop, other views. */
@@ -507,6 +508,7 @@ label.check { font-weight: 400; display: flex; gap: 0.5rem; align-items: center;
 .row-found a { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 8px 0 16px; margin: -8px 0 -16px; }
 .row-card > :is(.row-found, .row-state) { margin-top: -4px; }
 .row-fresh { color: var(--leaf); font-weight: 600; }
+.row-summary { display: none; }
 .row-card .row-menu { top: 4px; right: 4px; }
 .row-card .row-menu, .row-found a, .row-finds, .row-card .row-tail { position: relative; z-index: 1; }
 .row-card .row-menu { position: absolute; }

@@ -443,7 +443,7 @@ export function createMockApi() {
     const made = folding ? findsOf(item.id).filter((f) => f.client === 'squirrel/found' && f.archivedAt === null) : [];
     const kinds = new Set(made.map((f) => f.thingKind ?? (f.sourceType === 'github' ? 'tool' : 'article')));
     return {
-      id: item.id, url: item.url, sourceType: item.sourceType, capturedAt: item.capturedAt, title: item.displayTitle ?? item.title,
+      id: item.id, url: item.url, sourceType: item.sourceType, capturedAt: item.capturedAt, title: item.displayTitle ?? item.title, summary: item.summary,
       state: OVERVIEW_STATES[item.status] ?? null, minutes: entry?.estimate ? Math.max(1, Math.round(entry.estimate.seconds / 60)) : null,
       newLearnings: learningCount ? learningCount - (knownLearnings ?? learningCount) : 0, queued: Boolean(entry && !entry.done),
       made: made.length ? { count: made.length, kind: kinds.size === 1 ? [...kinds][0] : 'mixed', names: made.slice(0, 5).map((f) => f.title ?? f.url) } : null,

@@ -181,7 +181,7 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             var entry = queued?.GetValueOrDefault(item.Id);
             return new OverviewEntry(item.Id, item.Url, item.SourceType, item.CapturedAt, item.DisplayTitle ?? item.Title, OverviewState.Of(item.Status),
                 entry?.Estimate is { } estimate ? Math.Max(1, (int)Math.Round(estimate.Seconds / 60d, MidpointRounding.AwayFromZero)) : null,
-                learned?.GetValueOrDefault(item.Id)?.NewOpen ?? 0, entry?.Unread == true, MadeOf(row.Made, found?.GetValueOrDefault(item.Id)), row.Via);
+                learned?.GetValueOrDefault(item.Id)?.NewOpen ?? 0, entry?.Unread == true, MadeOf(row.Made, found?.GetValueOrDefault(item.Id)), row.Via, item.Summary);
         }).ToList();
         return new OverviewResponse(entries, page.ContinuationToken);
     }

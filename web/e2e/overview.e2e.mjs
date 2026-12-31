@@ -348,14 +348,18 @@ test('from 900 px the tags to check show in the open filter pane', async () => {
   await p.waitFor(`!document.getElementById('tags-to-check').hidden`, { what: 'tags to check' });
 });
 
-test('from 900 px one column of at most 820 px next to the filters, without summary', async () => {
+test('from 900 px one column of at most 820 px next to the filters, with the first sentence of the summary', async () => {
   mock.seed([item('a'), item('b', { capturedAt: minutesAgo(2) })]);
   await view(1280, 800);
   await open(2);
-  assert.equal(await q(`/First sentence/.test(${row('a')}.textContent)`), false);
+  assert.equal(await q(`${row('a')}.querySelector('.row-summary').textContent`), 'First sentence.');
+  assert.equal(await q(`${row('a')}.querySelector('.row-summary').checkVisibility()`), true);
+  assert.equal(await q(`/Second sentence/.test(${row('a')}.textContent)`), false);
   assert.ok(await q(`${row('a')}.getBoundingClientRect().width`) <= 820);
   await view(900, 800);
   assert.equal(await q(`getComputedStyle(document.getElementById('filter-panel')).position`), 'fixed');
+  await view(899, 800);
+  assert.equal(await q(`${row('a')}.querySelector('.row-summary').checkVisibility()`), false);
 });
 
 test('320 px and a large font do not scroll sideways', async () => {

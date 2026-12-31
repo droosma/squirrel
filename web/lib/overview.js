@@ -23,6 +23,12 @@ export function madeWords(made) {
   return { count: `${made.count} ${made.count === 1 ? one : more}`, names: `${names.join(', ')}${made.count > names.length ? '…' : ''}` };
 }
 
+export function firstSentence(text) {
+  if (typeof text !== 'string') return '';
+  const line = text.trim().split('\n')[0];
+  return /^.*?[.!?](?=\s|$)/.exec(line)?.[0] ?? line;
+}
+
 function newOf(item) {
   if (Array.isArray(item.learnings)) return item.learnings.filter((l) => l?.isNew && !l.done).length;
   if (Number.isInteger(item.learningCount)) return Math.max(0, item.learningCount - (item.knownLearnings ?? item.learningCount));
@@ -46,6 +52,7 @@ export function entryOf(item, previous = null) {
     state: STATES[item.status] ?? null,
     newLearnings: newOf(item) ?? previous?.newLearnings ?? 0,
     via: item.foundVia ?? previous?.via ?? null,
+    summary: item.summary ?? null,
     archived: Boolean(item.archivedAt),
   };
 }
