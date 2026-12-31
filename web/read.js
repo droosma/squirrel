@@ -1,0 +1,410 @@
+// read.html?id=<item>: a saved article, one word at a time (capture contract v42, lib/speed-read.js).
+// Every value from the API is set with textContent (D21). The text stays in memory while the page is open.
+import { isHttpUrl } from './lib/capture.js';
+import { headingOf } from './lib/learnings.js';
+import { failureMessage, markDone } from './lib/list-api.js';
+import { el, setUpBack, showAuthProblem, startServiceWorker } from './lib/page.js';
+import {
+  MAX_SPEED, SPEED_STEP, addSeen, clampSpeed, createPlayer, hashOf, lettersOf, minuteWords, nextSentence, previousSentence, readPlace, readSettings, readingOf,
+  secondsLeft, secondsOf, sentenceStart, speedFor, splitWord, wordsSeen, writePlace, writeSettings,
+} from './lib/speed-read.js';
+
+const REQUEST = { credentials: 'same-origin', redirect: 'manual' };
+const SAVE_EVERY = 20;
+const CONTEXT_WORDS = 300;
+const $ = (id) => document.getElementById(id);
+const id = new URLSearchParams(location.search).get('id');
+const settings = readSettings(localStorage);
+
+let item = null;
+let reading = null;
+let hash = '';
+let player = null;
+let at = 0;
+let seen = [];
+let spent = 0;
+let playingSince = null;
+let queued = false;
+let wakeLock = null;
+
+startServiceWorker();
+if (id) $('back').href = `/link.html?id=${encodeURIComponent(id)}`;
+setUpBack($('back'));
+load();
+
+async function load() {
+  const status = $('read-status');
+  const gone = 'This item does not exist anymore.';
+  if (!id) {
+    status.textContent = gone;
+    return;
+  }
+  status.textContent = 'Loading...';
+  let responses;
+  try {
+    const path = `/api/captures/${encodeURIComponent(id)}`;
+    responses = await Promise.all([fetch(path, REQUEST), fetch(`${path}/text`, REQUEST)]);
+  } catch {
+    offline();
+    return;
+  }
+  if (responses.some((res) => res.status === 401 || res.status === 403 || res.type === 'opaqueredirect')) {
+    status.textContent = '';
+    await showAuthProblem($('banner'));
+    return;
+  }
+  const [itemResponse, textResponse] = responses;
+  item = itemResponse.ok ? await itemResponse.json().catch(() => null) : null;
+  if (!item) {
+    status.textContent = itemResponse.status === 404 ? gone : `Could not load the item (HTTP ${itemResponse.status}).`;
+    return;
+  }
+  const text = textResponse.ok ? await textResponse.json().catch(() => null) : null;
+  reading = readingOf(text?.blocks);
+  if (!reading.tokens.length) {
+    status.textContent = textResponse.ok || textResponse.status === 404 ? 'This link has no text to read here.' : `Could not load the text (HTTP ${textResponse.status}).`;
+    return;
+  }
+  status.textContent = '';
+  hash = hashOf(reading.blocks);
+  begin();
+  queued = await isQueued();
+  if (!$('end').hidden) $('mark-read').hidden = !queued;
+}
+
+function offline() {
+  const retry = el('button', 'secondary', 'Try again');
+  retry.type = 'button';
+  retry.addEventListener('click', load);
+  $('read-status').replaceChildren('Offline. The text cannot be loaded. ', retry);
+}
+
+/** Whether the link is unread in the queue. The item does not say it, so the queue is read; false when that fails. */
+async function isQueued() {
+  let token = null;
+  try {
+    do {
+      const query = new URLSearchParams({ pageSize: '100' });
+      if (token) query.set('continuationToken', token);
+      const res = await fetch(`/api/queue?${query}`, REQUEST);
+      const body = res.ok ? await res.json() : null;
+      if (!body) return false;
+      if (body.items.some((entry) => entry.id === id)) return true;
+      token = body.continuationToken;
+    } while (token);
+  } catch { /* offline: no button */ }
+  return false;
+}
+
+function begin() {
+  const title = headingOf(item);
+  document.title = `Squirrel: ${title}`;
+  $('title').textContent = title;
+  $('site').textContent = isHttpUrl(item.url) ? new URL(item.url).hostname.replace(/^www\./, '') : '';
+  $('original').hidden = !isHttpUrl(item.url);
+  if (isHttpUrl(item.url)) $('original').href = item.url;
+  $('read-text').replaceChildren(el('h1', '', title), ...reading.blocks.map(normalBlock));
+  $('progress').max = String(reading.tokens.length - 1);
+
+  const place = readPlace(localStorage, id);
+  const same = place?.hash === hash && place.at < reading.tokens.length;
+  if (place && !same) writePlace(localStorage, id, null);
+  at = same ? sentenceStart(reading.tokens, place.at) : 0;
+  seen = same && Array.isArray(place.seen) ? place.seen : [];
+  spent = same && Number.isFinite(place.spent) ? place.spent : 0;
+
+  player = createPlayer({
+    count: reading.tokens.length,
+    secondsFor: (index, shown) => secondsOf(reading.tokens, index, { ...settings, shown }),
+    show: (index) => {
+      at = index;
+      seen = addSeen(seen, index);
+      draw();
+      if (index % SAVE_EVERY === 0) save();
+    },
+    end: finish,
+  });
+  $('settings-open').hidden = false;
+  showStart();
+}
+
+function normalBlock({ kind, text }) {
+  const tags = { heading: 'h2', item: 'p', quote: 'blockquote', code: 'pre', table: 'pre' };
+  return el(tags[kind] ?? 'p', '', text);
+}
+
+function showStart() {
+  $('start').hidden = false;
+  $('begin').textContent = at > 0 ? `Go on reading, ${minuteWords(secondsLeft(reading.tokens, at, settings))} left` : 'Start';
+  $('again').hidden = at === 0;
+  $('time').textContent = `${minuteWords(secondsLeft(reading.tokens, at, settings))} at ${settings.speed.toLocaleString('en-US')} words a minute`;
+}
+
+function play(from = at) {
+  $('start').hidden = true;
+  $('end').hidden = true;
+  $('stage').hidden = false;
+  $('context').hidden = true;
+  if (playingSince === null) playingSince = Date.now();
+  document.body.classList.add('playing');
+  player.play(from);
+  setPlayLabel(true);
+  $('word').focus({ preventScroll: true });
+  keepAwake();
+}
+
+function stopClock() {
+  if (playingSince !== null) spent += Date.now() - playingSince;
+  playingSince = null;
+}
+
+function pause() {
+  if (!player?.playing) return;
+  player.pause();
+  stopClock();
+  document.body.classList.remove('playing');
+  setPlayLabel(false);
+  releaseAwake();
+  save();
+  showContext();
+}
+
+function toggle() {
+  if (player.playing) pause();
+  else play(reading.tokens[at].notice && !$('context').hidden && at + 1 < reading.tokens.length ? at + 1 : at);
+}
+
+function setPlayLabel(playing) {
+  $('play').textContent = playing ? 'Pause' : 'Play';
+  $('word').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+}
+
+function finish() {
+  stopClock();
+  document.body.classList.remove('playing');
+  releaseAwake();
+  writePlace(localStorage, id, null);
+  const words = wordsSeen(reading.tokens, seen);
+  $('stage').hidden = true;
+  $('end').hidden = false;
+  $('end-words').textContent = `You read ${words.toLocaleString('en-US')} ${words === 1 ? 'word' : 'words'} in ${minuteWords(spent / 1000)}`;
+  $('mark-read').hidden = !queued;
+  $('end-status').textContent = '';
+  $('end-words').focus();
+  at = 0;
+  seen = [];
+  spent = 0;
+}
+
+function save() {
+  if (!$('end').hidden || $('stage').hidden) return;
+  const running = playingSince === null ? 0 : Date.now() - playingSince;
+  writePlace(localStorage, id, { hash, at, seconds: secondsLeft(reading.tokens, at, settings), spent: spent + running, seen });
+}
+
+function seek(index) {
+  if (player.playing) {
+    player.play(index);
+    return;
+  }
+  at = index;
+  draw();
+  save();
+  showContext();
+}
+
+function draw() {
+  const { tokens } = reading;
+  const token = tokens[at];
+  const [before, letter, after] = token.notice ? ['', '', ''] : splitWord(token.text);
+  const beside = (index) => (settings.around && !token.notice && tokens[index]?.block === token.block ? tokens[index].text : '');
+  $('notice').textContent = token.notice ? token.text : '';
+  $('before-text').textContent = before;
+  $('letter').textContent = letter;
+  $('after-text').textContent = after;
+  $('previous').textContent = beside(at - 1);
+  $('next').textContent = beside(at + 1);
+  $('line').classList.toggle('long', !token.notice && lettersOf(token.text) > 16);
+  $('line').classList.toggle('head', reading.blocks[token.block].kind === 'heading');
+  $('word').dataset.size = settings.size;
+  fit();
+  $('progress').value = String(at);
+  $('speed').textContent = `${settings.speed.toLocaleString('en-US')} words a minute`;
+  $('left').textContent = `${minuteWords(secondsLeft(tokens, at, settings))} left`;
+}
+
+/** Makes a word that is wider than the screen smaller. The marked letter stays where it is. */
+function fit() {
+  const line = $('line');
+  line.style.fontSize = '';
+  const box = $('word').getBoundingClientRect();
+  const pivot = $('pivot').getBoundingClientRect();
+  const center = pivot.left + pivot.width / 2;
+  const margin = box.width * 0.07;
+  const half = $('letter').getBoundingClientRect().width / 2;
+  const need = (part) => $(part).getBoundingClientRect().width + half;
+  const scale = Math.min(1, (center - box.left - margin) / need('before-text'), (box.right - margin - center) / need('after-text'));
+  if (scale < 1) line.style.fontSize = `${parseFloat(getComputedStyle(line).fontSize) * scale * 0.98}px`;
+}
+
+/** The paragraph around the word, with the word marked. A tap on a word goes on from there. */
+function showContext() {
+  const box = $('context');
+  const token = reading.tokens[at];
+  const block = reading.blocks[token.block];
+  box.hidden = false;
+  if (token.notice) {
+    box.replaceChildren(el('pre', '', block.text));
+    box.scrollTop = 0;
+    return;
+  }
+  const from = Math.max(block.from, at - CONTEXT_WORDS);
+  const words = reading.tokens.slice(from, Math.min(block.to, at + CONTEXT_WORDS)).flatMap((word, i) => {
+    const index = from + i;
+    const button = el('button', 'context-word', word.text);
+    button.type = 'button';
+    if (index === at) button.setAttribute('aria-current', 'true');
+    button.addEventListener('click', () => play(index));
+    return [button, ' '];
+  });
+  box.replaceChildren(el('p', '', ...words));
+  const marked = box.querySelector('[aria-current]');
+  box.scrollTop = marked.offsetTop - box.clientHeight / 2;
+}
+
+async function keepAwake() {
+  try {
+    const lock = await navigator.wakeLock?.request('screen');
+    if (!lock) return;
+    if (!player.playing || wakeLock) await lock.release();
+    else wakeLock = lock;
+    lock.addEventListener?.('release', () => { if (wakeLock === lock) wakeLock = null; });
+  } catch { /* no wake lock on this device or in this state */ }
+}
+
+function releaseAwake() {
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+
+function changed() {
+  writeSettings(localStorage, settings);
+  if (!reading?.tokens.length) return;
+  if (!$('start').hidden) showStart();
+  else if (!$('stage').hidden) {
+    draw();
+    save();
+  }
+}
+
+function setSpeed(speed) {
+  settings.speed = clampSpeed(speed);
+  changed();
+}
+
+function openSettings() {
+  pause();
+  for (const radio of document.querySelectorAll('input[name="size"]')) radio.checked = radio.value === settings.size;
+  $('around').checked = settings.around;
+  $('pauses').checked = settings.pauses;
+  $('finish-status').textContent = '';
+  $('settings').showModal();
+}
+
+function finishIn() {
+  const minutes = Number($('minutes').value);
+  const status = $('finish-status');
+  if (!(minutes > 0)) {
+    status.textContent = 'Give a number of minutes.';
+    return;
+  }
+  const from = $('end').hidden ? at : 0;
+  const speed = speedFor(reading.tokens, from, minutes, settings);
+  if (speed === null) {
+    status.textContent = `That needs more than ${MAX_SPEED.toLocaleString('en-US')} words a minute. The speed stays as it was.`;
+    return;
+  }
+  setSpeed(speed);
+  status.textContent = `${speed.toLocaleString('en-US')} words a minute: ${minuteWords(secondsLeft(reading.tokens, from, settings))}.`;
+}
+
+$('begin').addEventListener('click', () => play());
+$('again').addEventListener('click', () => {
+  writePlace(localStorage, id, null);
+  at = 0;
+  seen = [];
+  spent = 0;
+  play();
+});
+$('play').addEventListener('click', toggle);
+$('word').addEventListener('click', toggle);
+$('slower').addEventListener('click', () => setSpeed(settings.speed - SPEED_STEP));
+$('faster').addEventListener('click', () => setSpeed(settings.speed + SPEED_STEP));
+$('sentence-back').addEventListener('click', () => seek(previousSentence(reading.tokens, at)));
+$('sentence-next').addEventListener('click', () => seek(nextSentence(reading.tokens, at)));
+$('progress').addEventListener('input', () => {
+  pause();
+  seek(Number($('progress').value));
+});
+$('settings-open').addEventListener('click', openSettings);
+$('finish').addEventListener('click', finishIn);
+$('minutes').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  finishIn();
+});
+$('around').addEventListener('change', () => { settings.around = $('around').checked; changed(); });
+$('pauses').addEventListener('change', () => { settings.pauses = $('pauses').checked; changed(); });
+for (const radio of document.querySelectorAll('input[name="size"]')) {
+  radio.addEventListener('change', () => { settings.size = radio.value; changed(); });
+}
+
+$('as-text').addEventListener('click', (event) => {
+  event.preventDefault();
+  $('read-text').hidden = false;
+  $('read-text').focus();
+});
+
+$('mark-read').addEventListener('click', async () => {
+  $('mark-read').disabled = true;
+  $('end-status').textContent = '';
+  const result = await markDone(id);
+  $('mark-read').disabled = false;
+  if (result.ok) {
+    queued = false;
+    $('mark-read').hidden = true;
+    $('end-status').textContent = 'Marked as read.';
+    return;
+  }
+  $('end-status').textContent = failureMessage(result, 'Not marked');
+  if (result.status === 401 || result.status === 403) await showAuthProblem($('banner'));
+});
+
+// While it plays, the controls are faded: a tap anywhere brings them back.
+document.addEventListener('click', (event) => {
+  if (player?.playing && !event.target.closest('button, a, input, dialog')) pause();
+});
+
+document.addEventListener('keydown', (event) => {
+  if (!player || $('stage').hidden && $('start').hidden || $('settings').open || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === ' ') {
+    if (event.target.closest('button, a')) return;
+    event.preventDefault();
+    if ($('start').hidden) toggle();
+    else play();
+  } else if (!$('stage').hidden && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    event.preventDefault();
+    seek((event.key === 'ArrowLeft' ? previousSentence : nextSentence)(reading.tokens, at));
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') pause();
+});
+addEventListener('pagehide', () => {
+  pause();
+  if (player) save();
+});
+addEventListener('resize', () => {
+  if (player && !$('stage').hidden) fit();
+});
