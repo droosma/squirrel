@@ -174,4 +174,15 @@ The tables name each event of a model that is no event of its own in the random 
 | The host finds that the user is now the instance owner, and does not delete | It needs items with no owner, and the world of the test has none. So the instance owner is an ordinary user. |
 | The events of the account `d` | The test has no second account for `p2`. A user who can be deleted adds a login also without it: the user of `a`. |
 
+Next to the random orders, each of `LoginOrderTests` and `VaultOrderTests` has a list `FixedOrders`: the steps that TLC prints for a planted fault that the random orders do not find, as events of the test. A failing random order can be added to the list. Each event of a fixed order must happen, else the test fails.
+
+| Planted fault | Where to plant it in the code |
+|---|---|
+| `Logins.planted-NothingWithoutUser-add-for-a-gone-user` | `LoginRules.Add` accepts a login for a user that is gone. |
+| `VaultSync.planted-NotDueIsCurrent-format-not-due` | `VaultSyncJob.IsDue` compares the content hash, not the part hash. |
+
+For the first one, the test checks the rule at the write: each login that the store takes has a user. A later look finds nothing, because the store deletes a login without a user at its next read.
+
+For the second one, the fixed order has its own event, "a release with a new format version starts that keeps the content hashes": a release that changes only how a note names another note. The event of the random orders changes both hashes, so the fault stays hidden there.
+
 An order comes from its number. The `Logins` test runs four orders side by side, each with stores of its own. `SQUIRREL_ORDERS` sets how many numbers run (default 200; the nightly workflow `orders` runs 5000). A failure prints its number and the shortest order that still fails. `SQUIRREL_ORDER=<number>` runs that one again. The runner is [EventOrders.cs](../tests/Squirrel.Adapters.Tests/EventOrders.cs).

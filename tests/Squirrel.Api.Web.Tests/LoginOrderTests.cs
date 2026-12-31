@@ -31,6 +31,31 @@ public class LoginOrderTests
         ["c"] = ("p2", new("github", "88")),
     };
 
+    // The steps that TLC prints for a planted fault of formal/Logins.tla, as events of this test.
+    private static readonly string[] AddForAGoneUser =
+    [
+        // Logins.planted-NothingWithoutUser-add-for-a-gone-user. The second admin can delete the user of a.
+        "p1 makes an admin of user c",
+        "p1 adds a GitHub account, and the request stops before it stores the login",
+        "p2 deletes user a",
+        "the stopped request goes on",
+    ];
+
+    public static TheoryData<string, string[]> FixedOrders => new()
+    {
+        { OrderStores.InMemory, AddForAGoneUser },
+        { OrderStores.Postgres, AddForAGoneUser },
+    };
+
+    [Theory]
+    [MemberData(nameof(FixedOrders))]
+    public async Task The_logins_keep_the_rules_of_the_model_in_a_fixed_order(string adapter, string[] order)
+    {
+        var free = new ConcurrentBag<OrderStores>();
+        await EventOrders.CheckFixedAsync(() => World.CreateAsync(new OrderStores(adapter), free), Events(), order,
+            w => w.RulesAsync(), w => w.AtEndAsync());
+    }
+
     [Theory]
     [InlineData(OrderStores.InMemory)]
     [InlineData(OrderStores.Postgres)]
@@ -38,6 +63,12 @@ public class LoginOrderTests
     {
         // Orders run side by side, so CI does not take longer (#1192). Each one takes stores that no other order has now.
         var free = new ConcurrentBag<OrderStores>();
+        await EventOrders.CheckAsync(() => World.CreateAsync(free.TryTake(out var stores) ? stores : new OrderStores(adapter), free),
+            Events(), 40, w => w.RulesAsync(), w => w.AtEndAsync(), atOnce: 4);
+    }
+
+    private static List<OrderEvent<World>> Events()
+    {
         List<OrderEvent<World>> events = [];
 
         // A whole request, and the same request with a stop at each of its steps. The weight is for the whole one.
@@ -118,9 +149,7 @@ public class LoginOrderTests
 
         events.AddRange(Times(40, "the stopped request goes on", w => w.GoOnAsync()));
         events.AddRange(Times(9, "the web host reads the users and their logins", w => w.ReadUsersAsync()));
-
-        await EventOrders.CheckAsync(() => World.CreateAsync(free.TryTake(out var stores) ? stores : new OrderStores(adapter), free),
-            events, 40, w => w.RulesAsync(), w => w.AtEndAsync(), atOnce: 4);
+        return events;
     }
 
     private static Point Before<T>(string method) => new(typeof(T), method, false);
@@ -182,12 +211,13 @@ public class LoginOrderTests
     {
         private T store = null!;
         private Func<Type, string, bool, Task?> stop = null!;
+        private Func<object?[], Task, Task> stored = null!;
 
-        public static T Around(T store, Func<Type, string, bool, Task?> stop)
+        public static T Around(T store, Func<Type, string, bool, Task?> stop, Func<object?[], Task, Task> stored)
         {
             var proxy = Create<T, Stops<T>>();
             var stops = (Stops<T>)(object)proxy;
-            (stops.store, stops.stop) = (store, stop);
+            (stops.store, stops.stop, stops.stored) = (store, stop, stored);
             return proxy;
         }
 
@@ -199,7 +229,10 @@ public class LoginOrderTests
                 return Held(method.ReturnType, async () =>
                 {
                     await before;
-                    return (Task)Call()!;
+                    var held = (Task)Call()!;
+                    await held;
+                    await stored(args!, held);
+                    return held;
                 });
             }
 
@@ -209,6 +242,7 @@ public class LoginOrderTests
                 ? Held(method.ReturnType, async () =>
                 {
                     await done;
+                    await stored(args!, done);
                     await (stop(typeof(T), method.Name, true) ?? Task.CompletedTask);
                     return done;
                 })
@@ -241,6 +275,7 @@ public class LoginOrderTests
         private readonly List<Flight> flights = [];
         private readonly Lock gate = new();
         private Point? armed;
+        private RuleBrokenException? broken;
         private Flight? stopped;
         private Queues queues = null!;
         private OrderStores stores = null!;
@@ -286,7 +321,7 @@ public class LoginOrderTests
         private void PutStoresAround(IServiceCollection services)
         {
             T Around<T>(IServiceProvider provider)
-                where T : class => Stops<T>.Around(provider.GetRequiredService<T>(), Stop);
+                where T : class => Stops<T>.Around(provider.GetRequiredService<T>(), Stop, StoredAsync);
 
             services.AddSingleton(p => ActivatorUtilities.CreateInstance<CaptureService>(p, Around<ICaptureStore>(p)));
             services.AddSingleton(p => ActivatorUtilities.CreateInstance<AccessRequests>(p, Around<IUserStore>(p)));
@@ -294,6 +329,16 @@ public class LoginOrderTests
                 Around<IUserLogins>(p), Around<IUserStore>(p), Around<IUserDataStore>(p)));
             services.AddTransient(p => ActivatorUtilities.CreateInstance<UserEndpoints>(p,
                 Around<IUserStore>(p), Around<IUserDataStore>(p), Around<ICaptureStore>(p), Around<IUserLogins>(p)));
+        }
+
+        // Checked at the write: the store deletes a login of a user that is gone at its next read, so no later look finds it.
+        private async Task StoredAsync(object?[] args, Task done)
+        {
+            if (args is [UserLogin login, ..] && done is Task<LoginChange> { Result: LoginChange.Done }
+                && !(await Users.ListAsync(default)).Any(u => new ItemOwner(u.Provider, u.UserId) == login.User))
+            {
+                broken ??= new RuleBrokenException("NothingWithoutUser", "The store takes a login of a user that is gone.");
+            }
         }
 
         private Task? Stop(Type store, string method, bool after)
@@ -516,6 +561,11 @@ public class LoginOrderTests
 
         public async Task RulesAsync()
         {
+            if (broken is not null)
+            {
+                throw broken;
+            }
+
             var users = await Users.ListAsync(default);
             var keys = users.Select(u => new ItemOwner(u.Provider, u.UserId)).ToHashSet();
             RuleBrokenException.Unless(users.Any(u => u.IsAdmin), "ThereIsAnAdmin");

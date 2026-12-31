@@ -27,12 +27,38 @@ public class VaultOrderTests
     private const string NoLine = "(the line was here)";
     private const string OldFormat = "> old format\n";
 
+    // Only for the fixed orders: the random ones stay as they are.
+    private const string NewNamesFormat = "a release with a new format version starts that keeps the content hashes";
+
+    // The steps that TLC prints for a planted fault of formal/VaultSync.tla, as events of this test.
+    public static TheoryData<string, string[]> FixedOrders => new()
+    {
+        // VaultSync.planted-NotDueIsCurrent-format-not-due.
+        { OrderStores.InMemory, ["run 1 starts", "run 1 goes on to its end", NewNamesFormat] },
+        { OrderStores.Postgres, ["run 1 starts", "run 1 goes on to its end", NewNamesFormat] },
+    };
+
+    [Theory]
+    [MemberData(nameof(FixedOrders))]
+    public async Task The_vault_sync_keeps_the_rules_of_the_model_in_a_fixed_order(string adapter, string[] order)
+    {
+        var stores = new OrderStores(adapter);
+        await EventOrders.CheckFixedAsync(async () => await World.CreateAsync(stores), Events(), order, w => w.RulesAsync(),
+            w => w.AtEndAsync());
+    }
+
     [Theory]
     [InlineData(OrderStores.InMemory)]
     [InlineData(OrderStores.Postgres)]
     public async Task The_vault_sync_keeps_the_rules_of_the_model(string adapter)
     {
         var stores = new OrderStores(adapter);
+        var events = Events().Where(e => e.Name != NewNamesFormat).ToList();
+        await EventOrders.CheckAsync(async () => await World.CreateAsync(stores), events, 40, w => w.RulesAsync(), w => w.AtEndAsync());
+    }
+
+    private static List<OrderEvent<World>> Events()
+    {
         List<OrderEvent<World>> events =
         [
             .. Times(3, "the link is deleted", w => w.DeleteLinkAsync()),
@@ -51,6 +77,7 @@ public class VaultOrderTests
             .. Times(1, "another user with a note of a link is merged into this one", w => w.MergeAsync(false)),
             .. Times(1, "another user with a note of a deleted link is merged into this one", w => w.MergeAsync(true)),
             .. Times(2, "a release with a new format version starts", w => w.NewFormatAsync()),
+            .. Times(1, NewNamesFormat, w => w.NewFormatAsync(keepsContent: true)),
         ];
         foreach (var run in new[] { 0, 1 })
         {
@@ -64,7 +91,7 @@ public class VaultOrderTests
             events.AddRange(Times(1, $"{name} stops", w => w.Runs[run].StopAsync()));
         }
 
-        await EventOrders.CheckAsync(async () => await World.CreateAsync(stores), events, 40, w => w.RulesAsync(), w => w.AtEndAsync());
+        return events;
     }
 
     private static IEnumerable<OrderEvent<World>> Times(int weight, string name, Func<World, Task<bool>> run) =>
@@ -217,9 +244,10 @@ public class VaultOrderTests
 
         /// <summary>
         /// A new format version, as the next release finds it: each row has an older version and the hashes of other bytes, and a note
-        /// that the older release confirmed holds those bytes.
+        /// that the older release confirmed holds those bytes. With <paramref name="keepsContent"/>, the release changes only how a note
+        /// names another note: the part hash differs and the content hash does not.
         /// </summary>
-        public async Task<bool> NewFormatAsync()
+        public async Task<bool> NewFormatAsync(bool keepsContent = false)
         {
             if (Runs.Any(r => !r.Idle))
             {
@@ -232,7 +260,7 @@ public class VaultOrderTests
             {
                 var id = $"tenant:{account}";
                 await Vault.SignInAsync(Me, id, "name", Clouds[account].NewRefreshToken(), clock.Now, Ct);
-                var rows = (await Vault.ListNotesAsync(Me, id, Ct)).Select(r => InOldFormat(account, r)).ToList();
+                var rows = (await Vault.ListNotesAsync(Me, id, Ct)).Select(r => InOldFormat(account, r, keepsContent)).ToList();
                 await Vault.ChangeNotesAsync(Me, id, clock.Now, [], rows, Ct);
             }
 
@@ -248,7 +276,7 @@ public class VaultOrderTests
             return true;
         }
 
-        private WrittenVaultNote InOldFormat(int account, WrittenVaultNote row)
+        private WrittenVaultNote InOldFormat(int account, WrittenVaultNote row, bool keepsContent)
         {
             var older = row with { Format = VaultWriter.FormatVersion - 1 };
             if (row.Written is not { } written)
@@ -268,7 +296,7 @@ public class VaultOrderTests
                 part = Hash(bytes.AsSpan(0, line + Encoding.UTF8.GetByteCount(OldFormat)));
             }
 
-            return older with { Written = new VaultHashes(part, $"old:{written.Content}") };
+            return older with { Written = new VaultHashes(part, keepsContent ? written.Content : $"old:{written.Content}") };
         }
 
         private static string Hash(ReadOnlySpan<byte> part) => Convert.ToHexStringLower(SHA256.HashData(part));

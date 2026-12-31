@@ -60,6 +60,29 @@ public static class EventOrders
     private static int? Read(string variable) =>
         int.TryParse(Environment.GetEnvironmentVariable(variable), CultureInfo.InvariantCulture, out var value) ? value : null;
 
+    /// <summary>
+    /// Runs one order that is written down, such as the steps to a planted fault of a model. Each event is given by its name and
+    /// must happen, so an order that no longer leads where it did fails.
+    /// </summary>
+    public static async Task CheckFixedAsync<TWorld>(Func<Task<TWorld>> create, IReadOnlyList<OrderEvent<TWorld>> events,
+        IReadOnlyList<string> order, Func<TWorld, Task> rules, Func<TWorld, Task>? atEnd = null)
+        where TWorld : IAsyncDisposable
+    {
+        var steps = order.Select(name => events.FirstOrDefault(e => e.Name == name)
+            ?? throw new ArgumentException($"No event has the name '{name}'.", nameof(order))).ToList();
+        await using var world = await create();
+        foreach (var step in steps)
+        {
+            Assert.True(await step.Run(world).WaitAsync(TestWait.Hang), $"The event '{step.Name}' cannot happen now.");
+            await rules(world);
+        }
+
+        if (atEnd is not null)
+        {
+            await atEnd(world).WaitAsync(TestWait.Hang);
+        }
+    }
+
     public static async Task CheckAsync<TWorld>(Func<Task<TWorld>> create, IReadOnlyList<OrderEvent<TWorld>> events, int length,
         Func<TWorld, Task> rules, Func<TWorld, Task>? atEnd = null, IEnumerable<int>? numbers = null, int atOnce = 1)
         where TWorld : IAsyncDisposable
