@@ -72,6 +72,8 @@ public static partial class ReadingVersion
         "thead", "tr", "ul",
     };
 
+    private static readonly HashSet<string> TypedTypes = new(StringComparer.OrdinalIgnoreCase) { "", "text", "email", "tel", "search" };
+
     private static readonly HashSet<string> NotOfALine = new(StringComparer.Ordinal) { "pre", "script", "style", "svg" };
 
     private static readonly HashSet<string> NotOutside = new(NotOfALine, StringComparer.Ordinal) { "code", "h1", "h2", "h3", "h4", "h5", "h6" };
@@ -251,7 +253,7 @@ public static partial class ReadingVersion
     }
 
     private static bool IsTypedIn(IElement field) =>
-        field.LocalName == "textarea" || (field.GetAttribute("type") ?? "").ToLowerInvariant() is "" or "text" or "email" or "tel" or "search";
+        field.LocalName == "textarea" || TypedTypes.Contains(field.GetAttribute("type") ?? "");
 
     private static IElement BlockOf(IText text, IElement box)
     {
