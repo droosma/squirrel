@@ -142,6 +142,35 @@ So the models do not say that Squirrel has no faults.
 
 ## The order tests
 
-The classes `*OrderTests` take their events from `Jobs`, `VaultSync` (with `VaultWrite`) and `Logins`, and check rules of the model after each event. The comment at the top of each class says what it runs. For example, the `VaultSync` test runs no merge and no new format version, and in the `Logins` test each event is a whole request.
+The classes `*OrderTests` take their events from `Jobs`, `VaultSync` (with `VaultWrite`) and `Logins`, and check rules of the model after each event. The comment at the top of each class says what it runs.
+
+In the `Logins` test, a request is whole, or it stops before or after a store call until a later event lets it go on. One request stops at a time. A merge, a delete or a request for access can wait for it. The test sees that wait in private fields of the web host, so the product has no code for the test.
+
+The tables name each event of a model that is no event of its own in the random orders.
+
+`Jobs`:
+
+| Event of the model | Why it is not in the orders |
+|---|---|
+| The steps of a worker between its claim and its end: check, start, store, finish, follow, complete, abandon, release, give up, poison, notice of a lost lease | They run inside "a worker takes a job" and "the call gets an answer". A worker stops only in the call of Claude, so no event comes between them. |
+| The handler writes into its own store | The handlers of the test have no store of their own. |
+| The lease of a job ends, and time passes | One event does both: "time passes and each lease ends". |
+
+`VaultSync` and `VaultWrite`:
+
+| Event of the model | Why it is not in the orders |
+|---|---|
+| A linked note gets a new name | The world of the test has links and no knowledge graph, so no note names another note. |
+| Squirrel finds that the link is a book or a tool | It needs the stored result of the step `things`, and the world of the test has none. |
+| A merge of two users with a note of the same node | Two users cannot have the same link, and the world of the test has no topic or entity. The merged user has another link with the same name. |
+
+`Logins`:
+
+| Event of the model | Why it is not in the orders |
+|---|---|
+| A request checks that a login stays, and removes it in a second step | The model has these two steps only for a planted fault. |
+| A browser starts a request, and the host lets it in | It is the first part of each request that stops. |
+| A user adds the account `a` (Microsoft) | The test signs in for a new login only at the stand-in of GitHub. |
+| The host finds that the user is now the instance owner, and does not delete | The instance owner moves only when a user adds the account `a`. |
 
 An order comes from its number. `SQUIRREL_ORDERS` sets how many numbers run (default 200; the nightly workflow `orders` runs 5000). A failure prints its number and the shortest order that still fails. `SQUIRREL_ORDER=<number>` runs that one again. The runner is [EventOrders.cs](../tests/Squirrel.Adapters.Tests/EventOrders.cs).
