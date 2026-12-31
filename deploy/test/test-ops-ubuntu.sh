@@ -117,6 +117,43 @@ done
 check "requests: both units installed, the path unit enabled" '[ -f /etc/systemd/system/squirrel-requests.path ] && [ -f /etc/systemd/system/squirrel-requests.service ] && grep -qx "enable --now squirrel-requests.path squirrel-setup-close.timer" /tmp/systemctl.log'
 check "setup: the timer and its service are installed, squirrel-setup is linked" '[ -f /etc/systemd/system/squirrel-setup-close.timer ] && [ -f /etc/systemd/system/squirrel-setup-close.service ] && [ -L /usr/local/bin/squirrel-setup ]'
 
+# #1238: --help of each command of the server shows help and does nothing else. The loop takes each installed link,
+# so a new command without help fails here. README.md has a row for each command.
+README=/repo/proxmox/README.md
+commands="$(find /usr/local/bin /usr/bin -name 'squirrel-*' -printf '%f\n' -o -path /usr/bin/update -printf '%f\n' | sort -u)"
+server_state() { { ls -lR --time-style=full-iso /etc/squirrel /etc/cron.daily /opt /var/backups /var/lib/squirrel /var/lib/squirrel-models /var/log/squirrel /usr/local/lib/squirrel /usr/local/bin /run/squirrel-update.lock 2>/dev/null; dpkg-query -W; } | sha256sum; }
+before="$(server_state)"
+rows=0
+for command in $commands; do
+    path="$(command -v "$command")"
+    out="$("$path" --help 2>&1)"; rc=$?
+    usage="$(head -n 1 <<< "$out")" what="$(sed -n 2p <<< "$out")"
+    check "help: $command --help is a usage line and one line" '{ [ $rc = 0 ] && [ "$(wc -l <<< "$out")" = 2 ] && [[ "$usage" == "usage: $command" || "$usage" == "usage: $command "* ]] && [ -n "$what" ]; } || { echo "$out"; false; }'
+    printf '     %s\n     %s\n' "$usage" "$what"
+    short="$("$path" -h 2>&1)"; rc=$?
+    check "help: $command -h is the same" '[ $rc = 0 ] && [ "$short" = "$out" ]'
+    later="$("$path" --wrong --help 2>&1)"; rc=$?
+    check "help: $command --wrong --help is help" '[ $rc = 0 ] && [ "$later" = "$out" ]'
+    wrong="$("$path" --wrong 2>&1 </dev/null)"; rc=$?
+    if [ "$usage" = "usage: $command" ]; then
+        check "help: $command --wrong: exit 2 and the usage" '{ [ $rc = 2 ] && grep -qx "usage: $command" <<< "$wrong"; } || { echo "$rc $wrong"; false; }'
+    else
+        check "help: $command --wrong stops" '[ $rc != 0 ] || { echo "$wrong"; false; }'
+    fi
+    if [ "$command" != squirrel-update ]; then
+        row="${usage#usage: }"; row="| \`${row//|/\\|}\` | $what"
+        check "help: README.md has the row of $command" 'grep -qF -- "$row" "$README" || { echo "$row"; false; }'
+        rows=$((rows + 1))
+    fi
+done
+check "help: README.md names no other command" '[ "$(grep -cE "^\| \`(update|squirrel-)" "$README")" = "$rows" ]'
+check "help: squirrel.sh <command> --help" '[ "$(bash "$SH" rollback --help | head -n 1)" = "usage: squirrel.sh rollback" ]'
+bash "$SH" try --cases --wrong > /dev/null 2>&1; rc=$?
+check "help: squirrel-try --cases --wrong stops" '[ $rc != 0 ]'
+bash "$SH" try --cases wrong > /dev/null 2>&1; rc=$?
+check "help: squirrel-try --cases with a step stops" '[ $rc != 0 ]'
+check "help: no command changed a file or a package" '[ "$(server_state)" = "$before" ]'
+
 # A stored Claude token (D122): the folder as the worker unit makes it, the file as the worker writes it, the installed launcher.
 TOKEN=/run/squirrel-claude/token
 LAUNCHER=/usr/local/lib/squirrel/squirrel-claude-run.sh

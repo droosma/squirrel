@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Squirrel operations inside the LXC (DESIGN.md D33, D34, D37). Installed as /usr/local/lib/squirrel/squirrel.sh.
 # Run it through the links update (/usr/bin/update, the same as squirrel-update), squirrel-update, squirrel-rollback, squirrel-status, squirrel-backup, squirrel-os-upgrade,
-# squirrel-setup, squirrel-export, squirrel-import and squirrel-try (the three also in /usr/bin), or as: squirrel.sh <update|fetch|rollback|status|backup|os-upgrade|setup|export|import|try> [args].
+# squirrel-setup, squirrel-export, squirrel-import and squirrel-try (the three also in /usr/bin), squirrel-ytdlp-update, squirrel-media-selftest and
+# squirrel-browser-selftest, or as: squirrel.sh <command> [args]. Each of them answers --help and -h (COMMAND_TABLE) and changes nothing then.
 #
 #   update [--version <tag> | --from <tarball>] [--skip-provenance]   (root; the output is also in /var/log/squirrel/update.log)
 #                         It waits until no job runs, makes a backup, then installs. A closed terminal stops it with nothing
@@ -57,7 +58,23 @@ BACKUP_DIR=/var/backups/squirrel
 LIB_DIR=/usr/local/lib/squirrel
 KEEP_RELEASES=3
 KEEP_BACKUPS="${SQUIRREL_KEEP_BACKUPS:-14}"
-COMMANDS="update rollback status backup os-upgrade setup export import try"
+# The commands of the server: name;arguments;what it does. Each one has a link squirrel-<name> and answers --help with this.
+# A command without arguments here refuses each argument. deploy/proxmox/README.md has the same rows.
+COMMAND_TABLE=(
+    "update;[--version <tag> | --from <tarball>] [--skip-provenance];Installs the latest release, or the one you give, after a backup."
+    "rollback;;Switches back to the previous release."
+    "status;;Shows the release, the services, the health and the newest backup."
+    "backup;;Makes a dump of the database now."
+    "os-upgrade;;Updates the packages of the system and restarts Squirrel when one changed."
+    "setup;[--reopen];Makes a new setup key and opens the setup page to the local network."
+    "export;[<file>];Writes the whole Squirrel to one file that a password protects."
+    "import;[--replace] <file>;Puts an export in place on this server."
+    "try;<step> (--item <id or address> | --items newest:<n>|topic:<name>) [options];Runs a step of the pipeline on saved links and saves no result."
+    "ytdlp-update;;Installs the newest yt-dlp."
+    "media-selftest;;Measures yt-dlp and whisper on this server."
+    "browser-selftest;;Measures the browser on this server."
+)
+COMMANDS="$(printf '%s\n' "${COMMAND_TABLE[@]}" | cut -d ';' -f 1 | paste -sd ' ')"
 SERVICES="squirrel-web squirrel-worker"
 UPDATE_LOG=/var/log/squirrel/update.log
 UPDATE_LOCK=/run/squirrel-update.lock
@@ -392,9 +409,6 @@ install_tools() {
     ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/squirrel-export
     ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/squirrel-import
     ln -sfn "$LIB_DIR/squirrel.sh" /usr/bin/squirrel-try
-    ln -sfn "$LIB_DIR/squirrel-ytdlp-update.sh" /usr/local/bin/squirrel-ytdlp-update
-    ln -sfn "$LIB_DIR/squirrel-media-selftest.sh" /usr/local/bin/squirrel-media-selftest
-    ln -sfn "$LIB_DIR/squirrel-browser-selftest.sh" /usr/local/bin/squirrel-browser-selftest
 }
 
 # put_file <mode> <file>: writes stdin to <file>, only when the content differs.
@@ -2028,7 +2042,7 @@ EOF
 }
 
 cmd_try() {
-    local rc=0 json="" args=()
+    local rc=0 json="" cases="" step="" args=()
     [ "$(id -u)" = 0 ] || die "only root can run squirrel-try"
     [ -r "$WORKER_ENV" ] || die "$WORKER_ENV is missing. Run squirrel-install.sh first."
     TRY_DIR="$(mktemp -d "${SQUIRREL_TRY_TMP:-/run}/squirrel-try.XXXXXX")"
@@ -2048,17 +2062,20 @@ cmd_try() {
                 args+=("$1" "$TRY_DIR/result.json")
                 shift 2
                 ;;
-            --cases)
-                export SQUIRREL_CASES_DIR="${SQUIRREL_CASES_DIR:-/var/lib/squirrel/cases}"
-                mkdir -p "$SQUIRREL_CASES_DIR"
-                chmod 0700 "$SQUIRREL_CASES_DIR"
-                chown -R squirrel-worker:squirrel-worker "$SQUIRREL_CASES_DIR"
-                args+=("$1")
-                shift
-                ;;
-            *) args+=("$1"); shift ;;
+            --cases) cases=1; args+=("$1"); shift ;;
+            --item | --items | --runs | --against | --owner) args+=("${@:1:2}"); shift; [ $# = 0 ] || shift ;;
+            --yes | --no-wait | --fetch) args+=("$1"); shift ;;
+            -*) die "'$1' is not known. squirrel-try without arguments shows the usage." ;;
+            *) step="$1"; args+=("$1"); shift ;;
         esac
     done
+    if [ -n "$cases" ]; then
+        [ -z "$step" ] || die "'$step' is not known: --cases takes no step."
+        export SQUIRREL_CASES_DIR="${SQUIRREL_CASES_DIR:-/var/lib/squirrel/cases}"
+        mkdir -p "$SQUIRREL_CASES_DIR"
+        chmod 0700 "$SQUIRREL_CASES_DIR"
+        chown -R squirrel-worker:squirrel-worker "$SQUIRREL_CASES_DIR"
+    fi
     chown -R squirrel-worker:squirrel-worker "$TRY_DIR"
     (
         set -a
@@ -2071,14 +2088,33 @@ cmd_try() {
     return "$rc"
 }
 
+# check_arguments <name> <command> [args]: before anything else. --help and -h show the help of a command of
+# COMMAND_TABLE and end the script; a command without arguments ends it with exit 2 when it gets one.
+check_arguments() {
+    local name="$1" cmd="$2" entry arguments text arg
+    shift 2
+    for entry in "${COMMAND_TABLE[@]}"; do
+        [ "${entry%%;*}" = "$cmd" ] || continue
+        IFS=';' read -r _ arguments text <<< "$entry"
+        for arg; do
+            case "$arg" in --help | -h) printf 'usage: %s%s\n%s\n' "$name" "${arguments:+ $arguments}" "$text"; exit 0 ;; esac
+        done
+        if [ -z "$arguments" ] && [ $# -gt 0 ]; then
+            printf 'error: %s takes no argument: %s\nusage: %s\n' "$name" "$1" "$name" >&2
+            exit 2
+        fi
+    done
+}
+
 main() {
-    local cmd stamp
-    cmd="$(basename "$0")"
-    case "$cmd" in
-        squirrel-*) cmd="${cmd#squirrel-}" ;;
-        update) ;;
-        *) cmd="${1:-}"; shift || true ;;
+    local cmd name stamp
+    name="$(basename "$0")"
+    case "$name" in
+        squirrel-*) cmd="${name#squirrel-}" ;;
+        update) cmd=update ;;
+        *) cmd="${1:-}"; shift || true; name="squirrel.sh $cmd" ;;
     esac
+    check_arguments "$name" "$cmd" "$@"
     case "$cmd" in
         update) cmd_update "$@" ;;
         fetch) cmd_fetch "$@" ;;
@@ -2109,6 +2145,7 @@ main() {
         import) cmd_import "$@" ;;
         try) cmd_try "$@" ;;
         os-upgrade) cmd_os_upgrade ;;
+        ytdlp-update | media-selftest | browser-selftest) exec bash "$LIB_DIR/squirrel-$cmd.sh" ;;
         wait-quiet) cmd_wait_quiet "${1:-}" ;;
         wait-healthy) wait_healthy "${1:?usage: squirrel.sh wait-healthy <utc-time-before-restart>}" ;;
         *) die "usage: squirrel.sh <${COMMANDS// /|}> [args]" ;;

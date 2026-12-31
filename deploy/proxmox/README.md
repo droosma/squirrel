@@ -453,12 +453,21 @@ When another apt run holds a lock (for example `apt-daily.service`), the update 
 
 | Command | Does |
 |---|---|
-| `update [--version <tag> \| --from <tarball>] [--skip-provenance]` | Gets and checks a release, waits until no job runs, makes a backup, then installs. Without options: the latest release. `squirrel-update` is the same |
+| `update [--version <tag> \| --from <tarball>] [--skip-provenance]` | Installs the latest release, or the one you give, after a backup. It checks the release and waits until no job runs. `squirrel-update` is the same |
 | `squirrel-rollback` | Switches back to the previous release. Run it again to go forward |
-| `squirrel-status` | Release, services, `/health`, newest backup, the OAuth callback URLs |
-| `squirrel-backup` | A `pg_dump` now |
-| `squirrel-setup` | Makes a new setup key, opens the app port to the subnet of `eth0` for 24 hours and prints the link with the key, and the key. On a server with an admin it asks first: this is the way back in when no admin can sign in. |
+| `squirrel-status` | Shows the release, the services, the health and the newest backup. Also the OAuth callback URLs |
+| `squirrel-backup` | Makes a dump of the database now. |
+| `squirrel-os-upgrade` | Updates the packages of the system and restarts Squirrel when one changed. It runs each night |
+| `squirrel-setup [--reopen]` | Makes a new setup key and opens the setup page to the local network. The port stays open for 24 hours. It prints the link with the key, and the key. On a server with an admin it asks first: this is the way back in when no admin can sign in |
+| `squirrel-export [<file>]` | Writes the whole Squirrel to one file that a password protects. See "Move to another server" |
+| `squirrel-import [--replace] <file>` | Puts an export in place on this server. See "Move to another server" |
+| `squirrel-try <step> (--item <id or address> \| --items newest:<n>\|topic:<name>) [options]` | Runs a step of the pipeline on saved links and saves no result. See "Try a prompt" |
+| `squirrel-ytdlp-update` | Installs the newest yt-dlp. It runs each night |
+| `squirrel-media-selftest` | Measures yt-dlp and whisper on this server. |
+| `squirrel-browser-selftest` | Measures the browser on this server. |
 | `bash /usr/local/lib/squirrel/squirrel.sh wait-quiet <seconds>` | Waits until no job runs, for example before an update (`0` = check once). Exit 0 quiet, 1 still busy (prints the kind of each running job and the time since it was queued), 2 the check failed |
+
+Each command in this table answers `--help` and `-h` with its usage and what it does, and changes nothing. A command without arguments stops with exit code 2 when it gets one.
 
 `pct enter` and `pct exec <ctid> --` have no `/usr/local/bin` in their PATH. Use the full path, for example `pct exec <ctid> -- /usr/local/bin/squirrel-status`.
 
