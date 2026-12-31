@@ -42,7 +42,7 @@ test('3 tries of the default limit cost at most 10 minutes', () => {
 test('each call of a package server in the workflows and the container tests has the time limit', () => {
   const files = ['.github/workflows/ci.yml', '.github/workflows/deploy-tests.yml', '.github/workflows/mutation.yml',
     'deploy/build-whisper.sh', 'deploy/test/install/common.sh', 'deploy/test/test-guest-config.sh', 'deploy/test/test-ops-ubuntu.sh'];
-  const call = /apt-get (-\S+ )*(install|update)\b|apk add|dotnet (tool )?restore|squirrel\.sh runtime|"\$SH" runtime > \/tmp\/runtime|docker build/;
+  const call = /apt-get (-\S+ )*(install|update)\b|apk add|dotnet (tool )?restore|dotnet ef migrations bundle|squirrel\.sh runtime|"\$SH" runtime > \/tmp\/runtime|docker build/;
   // These lines name a call and make none, or ask no server.
   const none = /^\s*#|check "|apt-get install --simulate|grep -q/;
   let seen = 0;
@@ -53,6 +53,27 @@ test('each call of a package server in the workflows and the container tests has
       assert.match(line, /retry\.sh/, `${file}: ${line.trim()}`);
     }
   }
-  assert.ok(seen >= 17, `${seen} calls`);
+  assert.ok(seen >= 18, `${seen} calls`);
   assert.doesNotMatch(read('.github/workflows/ci.yml'), /dotnet build (?!.*--no-restore).*\n|dotnet test tests\/.*-c Release --filter/);
+});
+
+test('a package server that does not answer ends a container test at the first call that gives up', () => {
+  for (const file of ['deploy/test/test-ops-ubuntu.sh', 'deploy/test/test-guest-config.sh']) {
+    const lines = read(file).split('\n');
+    lines.forEach((line, i) => {
+      if (!line.includes('retry.sh')) return;
+      const stops = /exit 1; \}$|\|\| exit 1$/.test(line) || lines.slice(i + 1, i + 3).includes('[ $rc = 0 ] || exit 1');
+      assert.ok(stops, `${file}: ${line.trim()}`);
+    });
+  }
+});
+
+test('the install test stops the installer after at most 10 minutes, says so and ends the part', () => {
+  const common = read('deploy/test/install/common.sh');
+  assert.ok(Number(/installer\(\) \{\s+timeout (\d+) /.exec(common)[1]) <= 600);
+  assert.match(common, /\[ "\$status" != 124 \] \|\| echo "error: stopped the installer after 600 s, waited for/);
+  assert.match(common, /fail "install exits 0"; exit 1; \}/);
+  for (const part of ['common', 'install', 'update', 'move']) {
+    for (const [, limit] of read(`deploy/test/install/${part}.sh`).matchAll(/timeout (\d+) docker exec .*squirrel-install\.sh/g)) assert.ok(Number(limit) <= 600, `${part}: ${limit}`);
+  }
 });

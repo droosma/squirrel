@@ -173,7 +173,7 @@ jobs:
       - name: Restore
         run: sh deploy/retry.sh "nuget.org (restore)" sh -c 'dotnet tool restore && dotnet restore src/Squirrel.Adapters'
       - name: Build the bundle
-        run: dotnet ef migrations bundle --project src/Squirrel.Adapters --configuration Release --target-runtime linux-x64 --output bundle/efbundle
+        run: sh deploy/retry.sh "nuget.org (migration bundle)" dotnet ef migrations bundle --project src/Squirrel.Adapters --configuration Release --target-runtime linux-x64 --output bundle/efbundle --force
       # Proof that the bundle runs where it will run: Ubuntu 24.04 with the apt .NET runtime. A second run must find nothing to apply.
       # The runtime comes from the same command as on the LXC (squirrel.sh runtime).
       - name: Run the bundle on Ubuntu against Postgres

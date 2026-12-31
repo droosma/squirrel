@@ -22,7 +22,7 @@ pkgs="$(sed -n 's/^    apt_get install \(.*\) >\/dev\/null$/\1/p' "$INSTALL/squi
 check "packages exist" "apt-get install --simulate $pkgs >/dev/null"
 
 # Units are valid.
-sh /src/deploy/retry.sh "the Ubuntu package server (systemd, postgresql, nftables)" sh -c 'dpkg --configure -a && apt-get install -y -q --no-install-recommends systemd postgresql nftables >/dev/null 2>&1'
+sh /src/deploy/retry.sh "the Ubuntu package server (systemd, postgresql, nftables)" sh -c 'dpkg --configure -a && apt-get install -y -q --no-install-recommends systemd postgresql nftables >/dev/null 2>&1' || exit 1
 useradd --system --no-create-home --shell /usr/sbin/nologin --user-group squirrel
 useradd --system --no-create-home --shell /usr/sbin/nologin --user-group squirrel-worker
 cp /bin/true /usr/bin/dotnet
