@@ -33,7 +33,7 @@ public static class VaultWriter
         private readonly Dictionary<string, string> _groupOfEntity = [];
         private readonly Dictionary<string, HashSet<string>> _namesOfItem = [];
         private readonly Dictionary<string, HashSet<string>> _postsOfItem = [];
-        private readonly Dictionary<string, VaultEntity> _titleOfItem = [];
+        private readonly Dictionary<string, List<VaultEntity>> _titleOfItem = [];
         private readonly List<(string Item, string Target)> _toItem = [];
         private readonly ILookup<string, string> _mentions;
         private readonly ILookup<string, string> _mentionedBy;
@@ -143,14 +143,10 @@ public static class VaultWriter
             {
                 _namesOfItem[item] = names = new HashSet<string>(StringComparer.Ordinal);
                 _postsOfItem[item] = new HashSet<string>(StringComparer.Ordinal);
+                _titleOfItem[item] = [];
             }
 
-            var first = entities[0];
-            if (!_titleOfItem.TryGetValue(item, out var title) || first.CreatedAt < title.CreatedAt
-                || (first.CreatedAt == title.CreatedAt && string.CompareOrdinal(first.Entity.Id, title.Entity.Id) < 0))
-            {
-                _titleOfItem[item] = first;
-            }
+            _titleOfItem[item].Add(entities[0]);
 
             names.UnionWith(entities.SelectMany(e => e.Entity.Aliases.Prepend(e.Entity.Name))
                 .Select(n => VaultNames.OneLine(n).Trim()).Where(n => n.Length > 0));
@@ -186,7 +182,9 @@ public static class VaultWriter
 
         private string? TitleName(Node node) => node.Type switch
         {
-            VaultNodes.Link => _titleOfItem.TryGetValue(node.Id, out var entity) ? VaultNames.Clean(entity.Entity.Name) : null,
+            VaultNodes.Link => _titleOfItem.TryGetValue(node.Id, out var entities)
+                ? VaultNames.Clean(entities.OrderBy(e => e.CreatedAt).ThenBy(e => e.Entity.Id, StringComparer.Ordinal).First().Entity.Name)
+                : null,
             VaultNodes.Entity when node.Folder == "Names" => VaultNames.Clean(node.Title),
             _ => null,
         };
