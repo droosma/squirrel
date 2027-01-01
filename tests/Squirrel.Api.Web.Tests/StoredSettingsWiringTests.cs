@@ -11,7 +11,7 @@ namespace Squirrel.Tests;
 
 /// <summary>Program.cs reads the stored settings before it registers the login, and stops the host after a change (D118, D120).</summary>
 [Trait("Backend", "Postgres")]
-public sealed class StoredSettingsWiringTests : IAsyncLifetime
+public sealed class StoredSettingsWiringTests : IAsyncLifetime, IDisposable
 {
     private readonly PostgreSqlContainer server = new PostgreSqlBuilder("postgres:17").Build();
     private readonly TempFolder keyFolder = new("key");
@@ -19,9 +19,11 @@ public sealed class StoredSettingsWiringTests : IAsyncLifetime
 
     public Task InitializeAsync() => server.StartAsync();
 
+    // xUnit calls this also when InitializeAsync fails, and then does not call DisposeAsync (#1283).
+    public void Dispose() => keyFolder.Dispose();
+
     public async Task DisposeAsync()
     {
-        keyFolder.Dispose();
         await server.DisposeAsync();
     }
 

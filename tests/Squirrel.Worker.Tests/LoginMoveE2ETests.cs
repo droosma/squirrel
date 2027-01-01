@@ -28,7 +28,7 @@ namespace Squirrel.Tests;
 /// GitHub, Microsoft, Claude Code and the page fetch are stand-ins.
 /// </summary>
 [Trait("Backend", "Postgres")]
-public sealed class LoginMoveE2ETests(ITestOutputHelper output) : IAsyncLifetime
+public sealed class LoginMoveE2ETests(ITestOutputHelper output) : IAsyncLifetime, IDisposable
 {
     private const string ClientId = "11111111-1111-1111-1111-111111111111";
     private const string ObjectId = "00000000-0000-0000-0000-000000000001";
@@ -52,10 +52,12 @@ public sealed class LoginMoveE2ETests(ITestOutputHelper output) : IAsyncLifetime
         await File.WriteAllBytesAsync(KeyFile, new byte[32]);
     }
 
+    // xUnit calls this also when InitializeAsync fails, and then does not call DisposeAsync (#1283).
+    public void Dispose() => keys.Dispose();
+
     public Task DisposeAsync()
     {
         signIn.Dispose();
-        keys.Dispose();
         return Task.CompletedTask;
     }
 

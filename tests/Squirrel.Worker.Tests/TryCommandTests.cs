@@ -779,6 +779,7 @@ public class TryCommandTests : IAsyncLifetime
     [InlineData("-INT")]
     [InlineData("-TERM")]
     [InlineData("-HUP")]
+    [InlineData("-QUIT")]
     public async Task A_stop_signal_during_a_call_leaves_no_temporary_folder(string signal)
     {
         if (OperatingSystem.IsWindows())
