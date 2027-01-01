@@ -278,7 +278,7 @@ public sealed class MergeDuringRunTests : IAsyncDisposable
         protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
         {
             var result = targetMethod!.Invoke(inner, args);
-            if (targetMethod.Name == nameof(IKnowledgeStore.GetEntityAsync) && Interlocked.Exchange(ref merge, null) is { } run)
+            if (targetMethod.Name == nameof(IKnowledgeStore.GetEntitiesAsync) && Interlocked.Exchange(ref merge, null) is { } run)
             {
                 run();
             }

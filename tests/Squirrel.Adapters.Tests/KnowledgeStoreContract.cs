@@ -543,6 +543,129 @@ public abstract class KnowledgeStoreContract
         Assert.Empty(await k.NeighboursAsync(Other, "item", "a", 2, Ct));
     }
 
+    [Fact]
+    public async Task Neighbours_of_many_nodes_are_the_neighbours_of_each_node_alone()
+    {
+        var k = await StoreWithItemsAsync("a", "b", "c", "d");
+        var t1 = await TopicAsync(k, "t1");
+        var t2 = await TopicAsync(k, "t2");
+        var theirs = await TopicAsync(k, "t1", Other);
+        var first = await k.UpsertEntityAsync(Me, "concept", "First", [], Ct);
+        var second = await k.UpsertEntityAsync(Me, "concept", "Second", [], Ct);
+        var last = await k.UpsertEntityAsync(Me, "concept", "Last", [], Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", t1.Id, "owner"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "b", t1.Id, "owner"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "b", t2.Id, "owner"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("related", t1.Id, t1.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("related", t1.Id, t2.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("related", t2.Id, t1.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "a", first.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "c", second.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("entity-topic", last.Id, t1.Id, "model"), Ct);
+        await k.AddLinkAsync(Other, new KnowledgeLink("item-topic", "a", theirs.Id, "owner"), Ct);
+        Assert.True(await k.MergeEntityAsync(Me, first.Id, second.Id, Ct));
+        Assert.True(await k.MergeEntityAsync(Me, second.Id, last.Id, Ct));
+
+        foreach (var owner in new[] { Me, Other })
+        {
+            foreach (var (type, ids) in new (string, string[])[]
+            {
+                (KnowledgeModel.Item, ["a", "b", "c", "d", "a", "missing"]),
+                (KnowledgeModel.Topic, [t1.Id, t2.Id, theirs.Id, "missing"]),
+                (KnowledgeModel.Entity, [first.Id, second.Id, last.Id, "missing"]),
+            })
+            {
+                var all = await k.NeighboursOfAsync(owner, type, ids, Ct);
+
+                Assert.Equal(ids.Distinct().Order(), all.Keys.Order());
+                foreach (var id in ids)
+                {
+                    Assert.Equal(await k.NeighboursAsync(owner, type, id, 1, Ct), all[id]);
+                }
+            }
+        }
+
+        Assert.NotEmpty((await k.NeighboursOfAsync(Me, KnowledgeModel.Entity, [first.Id], Ct))[first.Id]);
+        Assert.Empty(await k.NeighboursOfAsync(Me, KnowledgeModel.Item, [], Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => k.NeighboursOfAsync(Me, "claim", ["a"], Ct));
+    }
+
+    [Fact]
+    public async Task Neighbours_and_entities_of_more_than_1000_ids_are_all_there()
+    {
+        var k = await StoreWithItemsAsync("a");
+        var topic = await TopicAsync(k, "t");
+        var entity = await k.UpsertEntityAsync(Me, "concept", "E", [], Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "a", topic.Id, "owner"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "a", entity.Id, "model"), Ct);
+        var unknown = Enumerable.Range(0, 999).Select(i => "none" + i).ToList();
+
+        // "a" and the entity are the first and the last of 1,001 ids.
+        var items = await k.NeighboursOfAsync(Me, KnowledgeModel.Item, [.. unknown, "none999", "a"], Ct);
+        var entities = await k.GetEntitiesAsync(Me, [.. unknown, "none999", entity.Id], Ct);
+
+        Assert.Equal(1001, items.Count);
+        Assert.Equal([entity.Id, topic.Id], items["a"].Select(n => n.Id));
+        Assert.Equal([entity.Id], entities.Keys);
+    }
+
+    [Fact]
+    public async Task Many_entities_are_each_as_one_entity_alone()
+    {
+        var k = await StoreWithItemsAsync();
+        var first = await k.UpsertEntityAsync(Me, "project", "First", ["zeta", "Alpha"], Ct);
+        var second = await k.UpsertEntityAsync(Me, "project", "Second", [], Ct);
+        var last = await k.UpsertEntityAsync(Me, "project", "Last", ["End"], Ct);
+        var theirs = await k.UpsertEntityAsync(Other, "project", "First", [], Ct);
+        await k.SetEntityCheckAsync(Me, last.Id, "https://github.com/acme/last", EntityStatus.Confirmed, Ct);
+        Assert.True(await k.MergeEntityAsync(Me, first.Id, second.Id, Ct));
+        Assert.True(await k.MergeEntityAsync(Me, second.Id, last.Id, Ct));
+        string[] ids = [first.Id, second.Id, last.Id, theirs.Id, "missing", first.Id];
+
+        foreach (var owner in new[] { Me, Other })
+        {
+            var all = await k.GetEntitiesAsync(owner, ids, Ct);
+
+            foreach (var id in ids)
+            {
+                var alone = await k.GetEntityAsync(owner, id, Ct);
+                Assert.Equal(alone is not null, all.TryGetValue(id, out var found));
+                Assert.Equal((alone?.Id, alone?.Name, alone?.Url, alone?.Status, alone?.CheckedAt), (found?.Id, found?.Name, found?.Url, found?.Status, found?.CheckedAt));
+                Assert.Equal(alone?.Aliases, found?.Aliases);
+            }
+        }
+
+        Assert.Equal(last.Id, (await k.GetEntitiesAsync(Me, [first.Id], Ct))[first.Id].Id);
+        Assert.Empty(await k.GetEntitiesAsync(Me, [], Ct));
+    }
+
+    [Fact]
+    public async Task The_last_captured_date_is_of_the_newest_item_of_each_topic_of_one_owner()
+    {
+        var k = await StoreWithItemsAsync();
+        foreach (var (id, day) in new[] { ("a", "03"), ("b", "05"), ("c", "04") })
+        {
+            await items.CreateIfAbsentAsync(Item(id) with { CapturedAt = $"2026-11-{day}T00:00:00.000Z" }, Ct);
+        }
+
+        var topic = await TopicAsync(k, "t1");
+        var other = await TopicAsync(k, "t2");
+        await TopicAsync(k, "empty");
+        foreach (var id in new[] { "b", "a" })
+        {
+            await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", id, topic.Id, "owner"), Ct);
+        }
+
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "c", other.Id, "owner"), Ct);
+
+        var last = await k.ListLastCapturedAtAsync(Me, Ct);
+
+        Assert.Equal(
+            new[] { (topic.Id, "2026-11-05T00:00:00.000Z"), (other.Id, "2026-11-04T00:00:00.000Z") }.OrderBy(x => x.Item1, StringComparer.Ordinal),
+            last.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => (x.Key, x.Value)));
+        Assert.Empty(await k.ListLastCapturedAtAsync(Other, Ct));
+    }
+
     private static async Task<IEnumerable<(string, string)>> EdgesAsync(IKnowledgeStore k, KnowledgeOwner owner, params string[] ids) =>
         (await k.ListItemEdgesAsync(owner, ids, Ct)).Select(e => (e.FromId, e.ToId));
 

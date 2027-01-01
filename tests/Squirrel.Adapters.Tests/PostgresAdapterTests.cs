@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Squirrel.Adapters;
 using Squirrel.Adapters.Postgres;
@@ -579,21 +580,6 @@ public class PostgresLearningStoreTests(PostgresDatabase database, ITestOutputHe
         return string.Join('\n', lines);
     }
 
-    private sealed class StatementRecorder : DbCommandInterceptor
-    {
-        private readonly Dictionary<string, NpgsqlParameter[]> statements = new(StringComparer.Ordinal);
-
-        public void Clear() => statements.Clear();
-
-        public IReadOnlyList<(string Sql, NpgsqlParameter[] Parameters)> Take() => statements.Select(s => (s.Key, s.Value)).ToList();
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
-            CancellationToken cancellationToken = default)
-        {
-            statements[command.CommandText] = command.Parameters.Cast<NpgsqlParameter>().Select(p => p.Clone()).ToArray();
-            return ValueTask.FromResult(result);
-        }
-    }
 }
 
 [Trait("Backend", "Postgres")]
@@ -651,12 +637,119 @@ public class PostgresStepStoreTests(PostgresDatabase database) : StepStoreContra
 }
 
 [Trait("Backend", "Postgres")]
-public class PostgresKnowledgeStoreTests(PostgresDatabase database) : KnowledgeStoreContract, IClassFixture<PostgresDatabase>
+public class PostgresKnowledgeStoreTests(PostgresDatabase database, ITestOutputHelper output) : KnowledgeStoreContract, IClassFixture<PostgresDatabase>
 {
     protected override async Task<(ICaptureStore Items, IKnowledgeStore Knowledge)> EmptyStoresAsync()
     {
         await database.TruncateAsync();
         return (new PostgresCaptureStore(database.Contexts), new PostgresKnowledgeStore(database.Contexts));
+    }
+
+    /// <summary>#1266: a topic opens with the same number of questions, whatever the number of its items and entities.</summary>
+    [Fact]
+    public async Task A_topic_and_the_list_of_topics_take_the_same_number_of_questions_for_5_and_for_50_items()
+    {
+        var (items, knowledge) = await EmptyStoresAsync();
+        var owner = new KnowledgeOwner("github", "1");
+        var caller = new CallerIdentity(owner.Provider, owner.UserId, null);
+        var ids = new List<string>();
+        foreach (var count in new[] { 5, 50 })
+        {
+            var topic = (await knowledge.CreateTopicAsync(owner, "of " + count, "topic", "active", null, null, CancellationToken.None))!;
+            ids.Add(topic.Id);
+            for (var i = 0; i < count; i++)
+            {
+                var id = $"{count}-{i}";
+                await items.CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "captured", "2026-11-01T00:00:00.000Z",
+                    "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z"), CancellationToken.None);
+                var entity = await knowledge.UpsertEntityAsync(owner, "concept", id, ["also " + id], CancellationToken.None);
+                await knowledge.AddLinkAsync(owner, new KnowledgeLink("item-topic", id, topic.Id, "owner"), CancellationToken.None);
+                await knowledge.AddLinkAsync(owner, new KnowledgeLink("item-entity", id, entity.Id, "model"), CancellationToken.None);
+            }
+        }
+
+        var counter = new QuestionCounter();
+        var contexts = database.ContextsWith(counter);
+        var topics = new TopicEndpoints(new PostgresKnowledgeStore(contexts), AllowList.Parse("github:1"), NullLogger<TopicEndpoints>.Instance,
+            new PostgresResearchStore(contexts, TimeProvider.System));
+        var asked = new List<int>();
+        foreach (var id in ids)
+        {
+            counter.Count = 0;
+            var result = await topics.GetAsync(caller, id, CancellationToken.None);
+            Assert.NotEmpty(((TopicDetail)result.Body!).Entities["concept"]);
+            asked.Add(counter.Count);
+        }
+
+        counter.Count = 0;
+        await topics.ListAsync(caller, null, CancellationToken.None);
+
+        Assert.Equal(asked[0], asked[1]);
+        Assert.InRange(asked[0], 1, 12);
+        // The researches, the newest dates, the topics and the digest run: none for each topic.
+        Assert.Equal(4, counter.Count);
+    }
+
+    /// <summary>#1266: the question for neighbours reads the index of each end, not the whole table.</summary>
+    [Fact]
+    public async Task The_question_for_neighbours_uses_both_indexes_of_20000_links()
+    {
+        await database.TruncateAsync();
+        await using (var owned = await database.Owner.CreateDbContextAsync())
+        {
+            await owned.Database.ExecuteSqlRawAsync("""
+                INSERT INTO links (provider, user_id, kind, from_type, from_id, to_type, to_id, origin, created_at)
+                SELECT 'github', '1', 'item-entity', 'item', 'i' || n, 'entity', 'e' || (n % 5000), 'model', now() FROM generate_series(1, 20000) AS n;
+                """);
+            await owned.Database.ExecuteSqlRawAsync("ANALYZE links");
+        }
+
+        var statements = new StatementRecorder();
+        var store = new PostgresKnowledgeStore(database.ContextsWith(statements));
+        var owner = new KnowledgeOwner("github", "1");
+        foreach (var length in new[] { 1, 1000 })
+        {
+            statements.Clear();
+            var found = await store.NeighboursOfAsync(owner, KnowledgeModel.Item, [.. Enumerable.Range(1, length).Select(n => "i" + n)], CancellationToken.None);
+            var plan = await PlansAsync(statements);
+
+            output.WriteLine($"{length} ids:\n{plan}");
+            Assert.Equal(length, found.Values.Sum(v => v.Count));
+            Assert.Contains("ix_links_provider_user_id_from_type_from_id", plan);
+            Assert.Contains("ix_links_provider_user_id_to_type_to_id", plan);
+            Assert.DoesNotContain("Seq Scan on links", plan);
+        }
+    }
+
+    private async Task<string> PlansAsync(StatementRecorder statements)
+    {
+        await using var db = await database.Contexts.CreateDbContextAsync();
+        await db.Database.OpenConnectionAsync(CancellationToken.None);
+        var lines = new List<string>();
+        foreach (var (sql, parameters) in statements.Take())
+        {
+            await using var explain = new NpgsqlCommand("EXPLAIN " + sql, (NpgsqlConnection)db.Database.GetDbConnection());
+            explain.Parameters.AddRange(parameters);
+            await using var reader = await explain.ExecuteReaderAsync(CancellationToken.None);
+            while (await reader.ReadAsync(CancellationToken.None))
+            {
+                lines.Add(reader.GetString(0));
+            }
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    private sealed class QuestionCounter : DbCommandInterceptor
+    {
+        public int Count { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Count++;
+            return ValueTask.FromResult(result);
+        }
     }
 
     /// <summary>
@@ -1629,5 +1722,21 @@ public class PostgresSettingsStoreTests(PostgresDatabase database) : SettingsSto
         Assert.DoesNotContain("sk-ant-", raw, StringComparison.Ordinal);
         var stored = Assert.Single((await store.ReadAsync(CancellationToken.None)).Settings);
         Assert.Equal(secret, cipher.TryUnprotect(stored.Name, stored.Data));
+    }
+}
+
+internal sealed class StatementRecorder : DbCommandInterceptor
+{
+    private readonly Dictionary<string, NpgsqlParameter[]> statements = new(StringComparer.Ordinal);
+
+    public void Clear() => statements.Clear();
+
+    public IReadOnlyList<(string Sql, NpgsqlParameter[] Parameters)> Take() => statements.Select(s => (s.Key, s.Value)).ToList();
+
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+        CancellationToken cancellationToken = default)
+    {
+        statements[command.CommandText] = command.Parameters.Cast<NpgsqlParameter>().Select(p => p.Clone()).ToArray();
+        return ValueTask.FromResult(result);
     }
 }

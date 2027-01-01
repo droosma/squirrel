@@ -402,6 +402,27 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         }
     }
 
+    public async Task<IReadOnlyDictionary<string, string>> ListLastCapturedAtAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    {
+        (string TopicId, string ItemId)[] linked;
+        lock (gate)
+        {
+            linked = links.Where(l => l.Owner == owner && l.Link.Kind == "item-topic").Select(l => (l.Link.ToId, l.Link.FromId)).ToArray();
+        }
+
+        var last = new Dictionary<string, string>();
+        foreach (var (topicId, itemId) in linked)
+        {
+            if (await items.GetAsync(itemId, cancellationToken) is { } item
+                && (!last.TryGetValue(topicId, out var newest) || string.CompareOrdinal(item.CapturedAt, newest) > 0))
+            {
+                last[topicId] = item.CapturedAt;
+            }
+        }
+
+        return last;
+    }
+
     public Task<KnowledgeTopic?> GetTopicAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken)
     {
         lock (gate)
@@ -447,6 +468,20 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         {
             return Task.FromResult(entities.TryGetValue(entityId, out var e) && e.Owner == owner ? ToEntity(Resolve(e)) : null);
         }
+    }
+
+    public async Task<IReadOnlyDictionary<string, KnowledgeEntity>> GetEntitiesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> entityIds, CancellationToken cancellationToken)
+    {
+        var found = new Dictionary<string, KnowledgeEntity>();
+        foreach (var id in entityIds.Distinct())
+        {
+            if (await GetEntityAsync(owner, id, cancellationToken) is { } entity)
+            {
+                found[id] = entity;
+            }
+        }
+
+        return found;
     }
 
     public Task<bool> SetEntityCheckAsync(KnowledgeOwner owner, string entityId, string? url, string status, CancellationToken cancellationToken)
@@ -706,6 +741,19 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
 
             return result.OrderBy(n => n.Depth).ThenBy(n => n.Type, StringComparer.Ordinal).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
         }
+    }
+
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<KnowledgeNeighbour>>> NeighboursOfAsync(KnowledgeOwner owner, string nodeType,
+        IReadOnlyCollection<string> nodeIds, CancellationToken cancellationToken)
+    {
+        KnowledgeModel.Require([KnowledgeModel.Item, KnowledgeModel.Topic, KnowledgeModel.Entity], nodeType, nameof(nodeType));
+        var result = new Dictionary<string, IReadOnlyList<KnowledgeNeighbour>>();
+        foreach (var id in nodeIds.Distinct())
+        {
+            result[id] = await NeighboursAsync(owner, nodeType, id, 1, cancellationToken);
+        }
+
+        return result;
     }
 
     public async Task<KnowledgeGraph> ReadGraphAsync(KnowledgeOwner owner, CancellationToken cancellationToken)

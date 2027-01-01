@@ -186,6 +186,9 @@ public interface IKnowledgeStore
     /// <summary>The owner's topics by name, with item counts. Null state means all states.</summary>
     Task<IReadOnlyList<KnowledgeTopicSummary>> ListTopicsAsync(KnowledgeOwner owner, string? state, CancellationToken cancellationToken);
 
+    /// <summary>The <c>capturedAt</c> of the newest item of each of the owner's topics that has an item, by topic id.</summary>
+    Task<IReadOnlyDictionary<string, string>> ListLastCapturedAtAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
+
     Task<KnowledgeTopic?> GetTopicAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken);
 
     /// <summary>
@@ -235,6 +238,12 @@ public interface IKnowledgeStore
     Task<KnowledgeEntity?> GetEntityAsync(KnowledgeOwner owner, string entityId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// <see cref="GetEntityAsync"/> for each of the ids, by the id asked for. An id that the owner has no entity for is not in the result.
+    /// The number of questions to the database grows with each 1,000 ids and each step of a merge chain, not with each id.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, KnowledgeEntity>> GetEntitiesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> entityIds, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Merges <paramref name="fromId"/> into <paramref name="intoId"/> (both resolved first): names become aliases, links move to the target. Nothing is deleted (the old id keeps resolving).
     /// False when either entity is unknown, the types differ or both are the same entity.
     /// </summary>
@@ -266,6 +275,12 @@ public interface IKnowledgeStore
 
     /// <summary>The nodes within <paramref name="depth"/> (1 or 2) links of the node, following links in both directions, nearest first. The node itself is not returned.</summary>
     Task<IReadOnlyList<KnowledgeNeighbour>> NeighboursAsync(KnowledgeOwner owner, string nodeType, string nodeId, int depth, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <see cref="NeighboursAsync"/> with depth 1 for each of the nodes of one type, by the id asked for. Each id has an entry, also with no neighbours.
+    /// The number of questions to the database grows with each 1,000 ids, not with each id.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, IReadOnlyList<KnowledgeNeighbour>>> NeighboursOfAsync(KnowledgeOwner owner, string nodeType, IReadOnlyCollection<string> nodeIds, CancellationToken cancellationToken);
 
     Task<KnowledgeGraph> ReadGraphAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
 
