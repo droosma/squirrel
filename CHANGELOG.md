@@ -11,6 +11,16 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.35.0] - 2027-01-01
+
+The page of a topic is short and calm: the answer first, and the sources, tools and books unfold with a tap.
+
+### Changed
+
+- Keeping Obsidian up to date takes less memory when you have thousands of links. (#1276)
+- The page of a topic is short and calm: the answer first in normal letters, five findings, and the sources, tools and books unfold with a tap. (#1278)
+- In the lists of a topic the number of links stands apart from the name. (#1284)
+
 ## [0.34.0] - 2027-01-01
 
 Topics and the page of a link open much faster, also when you have saved thousands of links. A large topic shows its links in parts.
