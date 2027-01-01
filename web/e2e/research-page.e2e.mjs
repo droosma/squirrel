@@ -93,7 +93,7 @@ test('the page shows the parts in the order of the sketch, and no digest', async
   assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#topic-page h2')].filter((h) => h.checkVisibility()).map((h) => h.textContent)`),
     ['The answer so far', 'What it found', 'Still open', 'Sources', 'Books', 'Repos and projects']);
   assert.equal(await p.evaluate(`document.body.innerText.includes('A digest that research does not show.')`), false);
-  assert.deepEqual(await texts('.finds .kind'), ['Two sources agree', 'One source', 'Your sources disagree']);
+  assert.deepEqual(await texts('#research-findings .kind'), ['Two sources agree', 'One source', 'Your sources disagree']);
   assert.deepEqual(await texts('.open-questions li'), ['What does it cost in electricity per month?', 'Which model writes good Dutch?']);
   assert.equal((await texts('li.source h3')).length, 5);
 });
@@ -106,8 +106,11 @@ test('20 findings with a reason show in the page itself, at 390 and 1280 px', as
   for (const width of [390, 1280]) {
     await view(width);
     await open();
-    assert.equal((await texts('.finds li')).length, 20);
-    assert.deepEqual(await texts('.finds li:last-child .why'), ['A guard stops the wrong step each time, and an instruction can be read over. <b>Plain text.</b>']);
+    assert.equal((await texts('#research-findings li')).length, 20);
+    assert.deepEqual(await texts('#research-findings li:last-child .why'), ['A guard stops the wrong step each time, and an instruction can be read over. <b>Plain text.</b>']);
+    assert.equal(await p.evaluate(`[...document.querySelectorAll('#research-findings li')].filter((li) => li.checkVisibility()).length`), 5);
+    await click('[data-section="found"] .show-all');
+    await click('#research-findings li .finds-box');
     // No sideways scroll, and no box in the list that scrolls on its own.
     assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, `${width}`);
     assert.equal(await p.evaluate(`[...document.querySelectorAll('[data-section="found"], [data-section="found"] *')].some((n) => ['auto', 'scroll'].includes(getComputedStyle(n).overflowY))`), false);
@@ -117,7 +120,7 @@ test('20 findings with a reason show in the page itself, at 390 and 1280 px', as
       await writeFile(`${process.env.SHOT}-why-${width}.png`, Buffer.from(data, 'base64'));
     }
   }
-  assert.equal((await texts('.finds li:first-child b')).length, 0);
+  assert.equal((await texts('#research-findings .why b')).length, 0);
 });
 
 test('a finding with no reason has no second line, and a new reason is offered as a new version', async () => {
@@ -133,7 +136,7 @@ test('the heading of the answer is in its sheet, and each finding has its marker
   await open();
   assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#research .sheet h2')].map((h) => h.textContent)`), ['The answer so far']);
   assert.equal(await p.evaluate(`document.querySelector('[data-section="answer"]').matches('.sheet') && document.querySelector('[data-section="answer"] .sheet') === null`), true);
-  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('.finds li')].map((li) => {
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#research-findings li')].map((li) => {
     const gem = li.querySelector('.gem');
     return [gem.getAttribute('aria-hidden'), getComputedStyle(gem).getPropertyValue('--a') === getComputedStyle(gem).getPropertyValue('--info') ? 'info' : getComputedStyle(gem).getPropertyValue('--a') === getComputedStyle(gem).getPropertyValue('--ok') ? 'ok' : 'none'];
   })`), [['true', 'ok'], ['true', 'ok'], ['true', 'info']]);
@@ -169,7 +172,7 @@ test('the words of the update line also change while a new version waits', async
   assert.equal(await text('[data-section="answer"] .updated'), 'Updated yesterday, from 5 sources');
 });
 
-test('every marker is a button with the title of its source, and it opens the page of that link', async () => {
+test('every marker is a button with the title of its source, and it goes to the row of that link', async () => {
   await open();
   const markers = await p.evaluate(`[...document.querySelectorAll('#research button.number')].map((b) => [b.textContent, b.getAttribute('aria-label')])`);
   assert.deepEqual(markers, [
@@ -178,13 +181,14 @@ test('every marker is a button with the title of its source, and it opens the pa
     ['2', 'I built a quiet AI server for my cupboard'], ['5', 'Local or hosted: a year of both'],
   ]);
   await click('[data-section="found"] li:nth-child(2) button.number');
-  await p.waitFor(`location.pathname === '/index.html' && location.search === '?item=l4'`, { what: 'the page of the link' });
+  assert.equal(await p.evaluate(`document.activeElement.getAttribute('href')`), '/index.html?item=l4');
+  assert.equal(await p.evaluate(`location.search`), '?id=r1');
 });
 
 test('a source card and an entry of the lists open the page of the link', async () => {
   await open();
-  assert.equal(await p.evaluate(`document.querySelector('li.source h3 a').getAttribute('href')`), '/index.html?item=l1');
-  assert.equal(await p.evaluate(`document.querySelector('#topic-lists .meta a').getAttribute('href')`), '/index.html?item=l1');
+  assert.equal(await p.evaluate(`document.querySelector('li.source a.row-link').getAttribute('href')`), '/index.html?item=l1');
+  assert.equal(await p.evaluate(`document.querySelector('#topic-lists .find-link').getAttribute('href')`), '/index.html?item=l1');
 });
 
 test('an answer with markup shows as text', async () => {
@@ -270,7 +274,7 @@ test('at the top without focus a new answer shows at once, with no bar', async (
 });
 
 for (const [name, target] of [
-  ['the findings', '.finds li:nth-child(2)'],
+  ['the findings', '#research-findings li:nth-child(2)'],
   ['the sources', 'li.source:nth-child(3)'],
   ['the topic lists', '#topic-lists section:last-child li'],
 ]) {
@@ -279,7 +283,7 @@ for (const [name, target] of [
     await open({ live: true });
     await p.evaluate(`document.fonts.ready.then(() => true)`);
     await p.evaluate(`document.querySelector('${target}').scrollIntoView({ block: 'start' })`);
-    const state = () => p.evaluate(`({ scroll: scrollY, top: document.querySelector('${target}').getBoundingClientRect().top, text: document.querySelector('#topic-page [data-section="answer"]').textContent + document.querySelector('.finds').textContent + document.querySelector('[data-section="sources"]').textContent, focus: document.activeElement.tagName })`);
+    const state = () => p.evaluate(`({ scroll: scrollY, top: document.querySelector('${target}').getBoundingClientRect().top, text: document.querySelector('#topic-page [data-section="answer"]').textContent + document.querySelector('#research-findings').textContent + document.querySelector('[data-section="sources"]').textContent, focus: document.activeElement.tagName })`);
     const before = await state();
     assert.ok(before.scroll > 0);
     newAnswer({ findings: [...research().findings, finding('f4', 'A fourth finding [1]', ['l1'], 'one-source')] });
@@ -290,7 +294,7 @@ for (const [name, target] of [
     assert.deepEqual(await state(), before);
     await showIt();
     assert.match(await answerText(), /^A much longer/);
-    assert.equal((await texts('.finds li')).length, 4);
+    assert.equal((await texts('#research-findings li')).length, 4);
     assert.equal(await activeText(), 'The answer so far');
     const top = await topOf('[data-section="answer"] h2');
     assert.ok(top >= 0 && top < 100, `the heading at ${top}`);
@@ -390,7 +394,7 @@ test('a source that is replaced by another item with the same title gets a new b
   change({ sources: SOURCES.map((s) => (s.id === 'l4' ? again : s)), findings });
   await p.waitFor(`document.querySelector('li.source a[href="/index.html?item=l9"]') !== null`, { what: 'the new source' });
   await click('[data-section="found"] li:nth-child(2) button.number');
-  await p.waitFor(`location.search === '?item=l9'`, { what: 'the page of the new link' });
+  assert.equal(await p.evaluate(`document.activeElement.getAttribute('href')`), '/index.html?item=l9');
 });
 
 test('a source that could not be read and is deleted later loses its button', async () => {
@@ -453,7 +457,7 @@ test('a stopped research stays readable after a reload, and Start again renews i
   await open();
   await line('Stopped. The answer is not renewed.');
   assert.equal(await answerText(), 'Yes, for small daily jobs such as summaries and drafts. A laptop with 16 GB of memory is enough to start 1. For long documents a hosted model is still clearly better 5.');
-  assert.equal((await texts('.finds li')).length, 3);
+  assert.equal((await texts('#research-findings li')).length, 3);
   assert.equal(await p.evaluate(`document.getElementById('ask-topic').checkVisibility()`), true);
   assert.equal(await offered(), true);
   await click('.research-again button');
@@ -474,7 +478,7 @@ test('a stopped research keeps the digest and the items of its topic below it, u
   assert.equal(await visible('#topic-digest'), true);
   assert.equal(await text('#topic-digest'), 'A digest that research does not show.');
   assert.equal(await visible('#item-l9'), true);
-  assert.equal(await text('#item-l9'), newer.title);
+  assert.equal(await text('#item-l9 h3'), newer.title);
   assert.equal(await p.evaluate(`!!(document.getElementById('research').compareDocumentPosition(document.getElementById('topic-digest')) & Node.DOCUMENT_POSITION_FOLLOWING)`), true);
   await click('#ask-topic');
   await p.waitFor(`!document.getElementById('research-chat').hidden`, { what: 'the chat' });

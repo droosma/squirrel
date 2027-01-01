@@ -162,7 +162,8 @@ function topicParts(topic, unfolded) {
   let parts = 1;
   const lists = LIST_GROUPS.map(([type, label]) => {
     const entries = [...(topic.entities?.[type] ?? [])];
-    return { type, label, entries, total: topic.entityCounts?.[type] ?? entries.length, token: null, done: false, loading: false, chips: new Map() };
+    const total = topic.entityCounts?.[type] ?? entries.length;
+    return { type, label, entries, total, token: null, done: entries.length >= total, loading: false, chips: new Map() };
   }).filter((list) => list.entries.length > 0);
 
   const showMore = () => { $('topic-more').hidden = !token || (!unfolded.has('items') && known.size > FIRST_ITEMS); };
