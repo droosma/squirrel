@@ -425,6 +425,23 @@ public partial class VaultSyncJobTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task A_note_with_no_record_of_its_write_is_looked_at_again()
+    {
+        var w = await WorldAsync();
+        await w.ItemAsync("a", "One");
+        await w.RunAsync();
+        var row = await w.RowAsync("One");
+        Assert.True(await w.Vault.ChangeNotesAsync(Me, "tenant:1", (await w.Vault.GetConnectionAsync(Me, Ct))!.SavedAt, [],
+            [row with { Written = null }], Ct));
+        var writes = w.Writes;
+
+        await w.RunAsync();
+
+        Assert.Equal(row.Written, (await w.RowAsync("One")).Written);
+        Assert.Equal(writes, w.Writes);
+    }
+
+    [Fact]
     public async Task A_name_that_is_taken_at_the_upload_is_no_refusal_and_gets_a_number()
     {
         var w = await WorldAsync();
