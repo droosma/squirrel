@@ -125,6 +125,9 @@ public sealed record DigestRun(string Id, string Status, string RequestedAt, str
 /// <summary>A topic and the number of items linked to it (<c>item-topic</c> links).</summary>
 public sealed record KnowledgeTopicSummary(KnowledgeTopic Topic, int ItemCount);
 
+/// <summary>A topic that holds an item (capture contract v43).</summary>
+public sealed record ItemTopic(string Id, string Name);
+
 /// <summary>An entity. Entities that were merged are never returned: the target is. <c>Url</c>, <c>Status</c> (<see cref="EntityStatus"/>) and <c>CheckedAt</c> are set by the confirm step (D92).</summary>
 public sealed record KnowledgeEntity(string Id, string Type, string Name, IReadOnlyList<string> Aliases, string? Url = null, string? Status = null, string? CheckedAt = null);
 
@@ -188,6 +191,9 @@ public interface IKnowledgeStore
 
     /// <summary>The <c>capturedAt</c> of the newest item of each of the owner's topics that has an item, by topic id.</summary>
     Task<IReadOnlyDictionary<string, string>> ListLastCapturedAtAsync(KnowledgeOwner owner, CancellationToken cancellationToken);
+
+    /// <summary>The owner's topics that hold the item (<c>item-topic</c>), in all states, in the order of <see cref="ListTopicsAsync"/>.</summary>
+    Task<IReadOnlyList<ItemTopic>> ListTopicsOfItemAsync(KnowledgeOwner owner, string itemId, CancellationToken cancellationToken);
 
     Task<KnowledgeTopic?> GetTopicAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken);
 

@@ -359,6 +359,29 @@ public abstract class KnowledgeStoreContract
     }
 
     [Fact]
+    public async Task The_topics_of_one_item_are_the_owners_in_all_states_in_the_order_of_the_topic_list()
+    {
+        var k = await StoreWithItemsAsync("none", "one", "three");
+        var beta = await TopicAsync(k, "beta");
+        var alpha = await TopicAsync(k, "Alpha", state: "proposed");
+        var old = await TopicAsync(k, "old", state: "archived");
+        var theirs = await TopicAsync(k, "theirs", Other);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "one", beta.Id, "owner"), Ct);
+        foreach (var topic in new[] { old, beta, alpha })
+        {
+            await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "three", topic.Id, "model"), Ct);
+        }
+
+        await k.AddLinkAsync(Other, new KnowledgeLink("item-topic", "three", theirs.Id, "model"), Ct);
+
+        Assert.Empty(await k.ListTopicsOfItemAsync(Me, "none", Ct));
+        Assert.Empty(await k.ListTopicsOfItemAsync(Me, "unknown", Ct));
+        Assert.Equal([new ItemTopic(beta.Id, "beta")], await k.ListTopicsOfItemAsync(Me, "one", Ct));
+        Assert.Equal([new ItemTopic(alpha.Id, "Alpha"), new ItemTopic(beta.Id, "beta"), new ItemTopic(old.Id, "old")], await k.ListTopicsOfItemAsync(Me, "three", Ct));
+        Assert.Equal([new ItemTopic(theirs.Id, "theirs")], await k.ListTopicsOfItemAsync(Other, "three", Ct));
+    }
+
+    [Fact]
     public async Task Another_owner_cannot_read_or_change_a_topic()
     {
         var k = await StoreWithItemsAsync();

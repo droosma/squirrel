@@ -423,6 +423,19 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         return last;
     }
 
+    public async Task<IReadOnlyList<ItemTopic>> ListTopicsOfItemAsync(KnowledgeOwner owner, string itemId, CancellationToken cancellationToken)
+    {
+        await PurgeAsync(cancellationToken);
+        lock (gate)
+        {
+            var held = links.Where(l => l.Owner == owner && l.Link.Kind == "item-topic" && l.Link.FromId == itemId).Select(l => l.Link.ToId).ToHashSet(StringComparer.Ordinal);
+            return topics.Values.Where(t => t.Owner == owner && held.Contains(t.Topic.Id))
+                .OrderBy(t => KnowledgeModel.Key(t.Topic.Name), StringComparer.Ordinal).ThenBy(t => t.Topic.Id, StringComparer.Ordinal)
+                .Select(t => new ItemTopic(t.Topic.Id, t.Topic.Name))
+                .ToList();
+        }
+    }
+
     public Task<KnowledgeTopic?> GetTopicAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken)
     {
         lock (gate)

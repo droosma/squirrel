@@ -266,6 +266,9 @@ public sealed record CaptureItem(
     /// <summary>Contract v27: read when the item is returned, never stored.</summary>
     public IReadOnlyList<ItemExtractGroup>? Extracts { get; init; }
 
+    /// <summary>Contract v43: read when the item is returned, never stored.</summary>
+    public IReadOnlyList<ItemTopic>? Topics { get; init; }
+
     /// <summary>Contract v42: read when the item is returned, never stored.</summary>
     public bool HasText { get; init; }
 

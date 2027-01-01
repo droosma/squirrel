@@ -534,8 +534,10 @@ public sealed class CaptureService(ICaptureStore store, IProcessingQueue queue, 
             : null;
         var learned = await LearningsOfAsync(scope, item, latest.FirstOrDefault(x => x.Step == PipelineSteps.Learnings), cancellationToken);
         var creator = knowledge is null ? null : await knowledge.GetCreatorAsync(scope, id, cancellationToken);
+        var topics = knowledge is null ? [] : await knowledge.ListTopicsOfItemAsync(new KnowledgeOwner(scope.Owner.Provider, scope.Owner.UserId), id, cancellationToken);
         return item with
         {
+            Topics = topics,
             Steps = latest,
             Problem = problem,
             Tools = tools,
