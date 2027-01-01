@@ -73,7 +73,7 @@ public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints top
             ["continuationToken"] = continuationToken is null ? [] : [continuationToken],
             ["type"] = type is null ? [] : [type],
         };
-        Func<string, IReadOnlyList<string>> read = name => values.GetValueOrDefault(name) ?? [];
+        Func<string, IReadOnlyList<string>> read = name => values[name];
         return Output(type is null
             ? await topics.GetAsync(Caller, id, read, cancellationToken)
             : await topics.EntitiesAsync(Caller, id, read, cancellationToken));

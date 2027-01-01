@@ -240,7 +240,7 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy poli
             : null;
     }
 
-    private static string? First(Func<string, IReadOnlyList<string>> values, string name) => values(name) is [var value, ..] && value.Length > 0 ? value : null;
+    private static string? First(Func<string, IReadOnlyList<string>> values, string name) => values(name).FirstOrDefault() is { Length: > 0 } value ? value : null;
 
     private static TopicItemRef Ref(CaptureItem i) => new(i.Id, i.DisplayTitle ?? i.Title ?? i.Url, i.Url, i.CapturedAt);
 
