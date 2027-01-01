@@ -59,7 +59,7 @@ public sealed class SquirrelTools(CaptureEndpoints endpoints, TopicEndpoints top
     public async Task<string> ListTopics([Description("Topic state: proposed, active or archived. Omit for all states.")] string? state = null, CancellationToken cancellationToken = default) =>
         Output(await topics.ListAsync(Caller, state, cancellationToken));
 
-    [McpServerTool(Name = "get_topic", ReadOnly = true), Description("Get one topic with its digest, items (newest first, in parts) and entities grouped by type (books, skills, repos and projects) with confirm status. Each type holds at most 20 entities; entityCounts has the number of all. Same as GET /api/topics/{id} with limit. " + UntrustedContent.Rule)]
+    [McpServerTool(Name = "get_topic", ReadOnly = true), Description("Get one topic with its digest, items (newest first, in parts) and entities grouped by type (books, skills, repos and projects) with confirm status. A topic with more items than limit gets at most 20 entities of each type; entityCounts has the number of all. Same as GET /api/topics/{id} with limit. " + UntrustedContent.Rule)]
     public async Task<string> GetTopic(
         [Description("The topic id.")] string id,
         [Description("Most items or entities in one part; default 50, max 200.")] int? limit = null,

@@ -134,6 +134,8 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy poli
         var joined = new Dictionary<string, int>();
         var shown = new SortedDictionary<string, List<(KnowledgeEntity Entity, IReadOnlyList<string> ItemIds)>>(StringComparer.Ordinal);
         var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        // A topic that fits in the first part keeps all entities and ids, as without limit.
+        var whole = token is null && page.ContinuationToken is null;
         if (token is null)
         {
             var itemIds = await knowledge.ListTopicItemIdsAsync(owner, id, cancellationToken);
@@ -142,13 +144,13 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy poli
             {
                 var all = type.ToList();
                 counts[type.Key] = all.Count;
-                shown[type.Key] = all.Count <= TopEntities
+                shown[type.Key] = whole || all.Count <= TopEntities
                     ? all
                     : [.. all.OrderByDescending(e => e.ItemIds.Count).ThenBy(e => KnowledgeModel.Key(e.Entity.Name), StringComparer.Ordinal).ThenBy(e => e.Entity.Id, StringComparer.Ordinal).Take(TopEntities)];
             }
         }
 
-        var ids = IdsEach(shown.Values.Sum(v => v.Count));
+        var ids = whole ? int.MaxValue : IdsEach(shown.Values.Sum(v => v.Count));
         var views = shown.ToDictionary(t => t.Key, t => (IReadOnlyList<TopicEntityPartView>)[.. t.Value.Select(e => View(e.Entity, e.ItemIds, ids, joined))]);
         var (researchId, stoppedResearchId) = ResearchIds(await ResearchByTopicAsync(owner, cancellationToken), id);
         return new EndpointResult(200, new TopicPartDetail(topic.Id, topic.Name, topic.Kind, topic.State, topic.Description, topic.Digest,

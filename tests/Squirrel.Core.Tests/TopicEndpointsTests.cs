@@ -3,7 +3,7 @@ using Squirrel.Adapters;
 
 namespace Squirrel.Core.Tests;
 
-/// <summary>The routes of a topic in parts (capture contract v43) check the caller themselves, also behind a host that did not.</summary>
+/// <summary>The routes of a topic in parts (capture contract v44) check the caller themselves, also behind a host that did not.</summary>
 public class TopicEndpointsTests
 {
     [Fact]

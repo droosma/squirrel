@@ -34,11 +34,12 @@ With `limit` the answer has the fields of the answer without `limit`, with these
 | `items` | At most `limit` items, the one that joined the topic last first. |
 | `itemCount` | The number of all items of the topic. |
 | `continuationToken` | The token for the next part, with older items, or null when there is none. |
-| `entities` | For each type at most 20 entities. A type with more has the 20 that the most items of the topic name, most first. A type with at most 20 has all of them, in the order of the answer without `limit`. |
-| `entities.<type>[].itemIds` | At most 20 ids. With more than 50 entities in the answer, each one has at most the whole part of 1,000 divided by that number (at least 1), so that the answer stays small. |
+| `entities` | When the first part holds all items, all entities, in the order of the answer without `limit`. Else for each type at most 20 entities: a type with more has the 20 that the most items of the topic name, most first, and a type with at most 20 has all of them, in the order of the answer without `limit`. |
+| `entities.<type>[].itemIds` | When the first part holds all items, all ids. Else at most 20 ids. With more than 50 entities in the answer, each one has at most the whole part of 1,000 divided by that number (at least 1), so that the answer stays small. |
 | `entities.<type>[].itemCount` | The number of items of the topic that name the entity. |
 | `entityCounts` | For each type of `entities` the number of all entities of the topic of that type. |
 
+The first part holds all items when its `continuationToken` is null.
 When an entity has more ids than it gets, it gets the ones that joined the topic last, last first.
 Else its ids are as in the answer without `limit`.
 A part with a `continuationToken` in the request has empty `entities` and `entityCounts`.
@@ -59,7 +60,7 @@ A client that shows the 20 of `entities` already skips their ids.
 
 The answer is `{ "entities": [{ "id", "name", "url", "status", "itemIds", "itemCount" }], "entityCount", "continuationToken" }`.
 `entityCount` is the number of all entities of the type, and `continuationToken` is null in the last part.
-`itemIds` follow the rule above, for the entities of the part.
+`itemIds` are at most 20, and fewer with more than 50 entities in the part, as above for a topic with more parts.
 A new entity between two parts moves no other one, so no entity comes twice.
 An entity that is renamed or merged between two parts can be missed or come twice: a read from the first part is right again.
 401, 403, 404, `invalid-limit` and `invalid-continuation-token` as for the topic route.

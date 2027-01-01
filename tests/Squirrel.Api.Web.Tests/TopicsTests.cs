@@ -239,7 +239,7 @@ public class TopicsTests : IClassFixture<TopicsTests.Host>
         var skill = await k.UpsertEntityAsync(Me, "skill", "ranked skill", [], default);
         await k.AddLinkAsync(Me, new KnowledgeLink("entity-topic", skill.Id, topic.Id, "model"), default);
 
-        var (_, part) = await Get($"/api/topics/{topic.Id}?limit=50");
+        var (_, part) = await Get($"/api/topics/{topic.Id}?limit=10");
 
         var top = part.GetProperty("entities").GetProperty("book");
         Assert.Equal(books.Take(20).Select(b => b.Id), Ids(top));
@@ -265,6 +265,30 @@ public class TopicsTests : IClassFixture<TopicsTests.Host>
     }
 
     [Fact]
+    public async Task A_topic_that_fits_in_one_part_has_all_entities_and_ids_in_the_order_without_limit()
+    {
+        var k = services.GetRequiredService<IKnowledgeStore>();
+        var topic = await TopicWithAsync("fits", 25);
+        for (var i = 0; i < 60; i++)
+        {
+            var book = await k.UpsertEntityAsync(Me, "book", $"fits book {i:00}", [], default);
+            for (var item = 0; item < (i == 59 ? 25 : 1); item++)
+            {
+                await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", $"fits-{item:000}", book.Id, "model"), default);
+            }
+        }
+
+        var (_, part) = await Get($"/api/topics/{topic.Id}?limit=25");
+        var (_, whole) = await Get($"/api/topics/{topic.Id}");
+
+        static string Entries(JsonElement body) => string.Join(";", body.GetProperty("entities").GetProperty("book").EnumerateArray()
+            .Select(e => e.GetProperty("id").GetString() + ":" + e.GetProperty("itemIds").GetRawText()));
+        Assert.Equal(JsonValueKind.Null, part.GetProperty("continuationToken").ValueKind);
+        Assert.Equal(60, part.GetProperty("entities").GetProperty("book").GetArrayLength());
+        Assert.Equal(Entries(whole), Entries(part));
+    }
+
+    [Fact]
     public async Task With_many_entities_in_one_answer_each_one_gets_fewer_ids()
     {
         var k = services.GetRequiredService<IKnowledgeStore>();
@@ -281,7 +305,7 @@ public class TopicsTests : IClassFixture<TopicsTests.Host>
             }
         }
 
-        var (_, part) = await Get($"/api/topics/{topic.Id}?limit=50");
+        var (_, part) = await Get($"/api/topics/{topic.Id}?limit=10");
 
         Assert.All(part.GetProperty("entities").EnumerateObject().SelectMany(t => t.Value.EnumerateArray()),
             e => Assert.Equal((12, 20), (e.GetProperty("itemIds").GetArrayLength(), e.GetProperty("itemCount").GetInt32())));
