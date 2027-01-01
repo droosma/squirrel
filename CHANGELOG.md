@@ -11,6 +11,15 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.36.0] - 2027-01-01
+
+In a topic with more than 50 links, a tap on a tool or a book shows its links too. After a power cut Squirrel cleans up what the stopped work left behind.
+
+### Fixed
+
+- After a power cut or a crash Squirrel removes the temporary files that the stopped work left behind (#1285).
+- In a topic with more than 50 links, a tap on a tool or a book shows its links too. (#1288)
+
 ## [0.35.0] - 2027-01-01
 
 The page of a topic is short and calm: the answer first, and the sources, tools and books unfold with a tap.
