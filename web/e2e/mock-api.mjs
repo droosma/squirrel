@@ -57,7 +57,7 @@ const wholeEntry = (entry) => ({ ...entry, itemCount: entry.itemIds.length });
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, textFailures: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, itemTopicsServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, answerFailure: 0, making: [], messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [], learningFailures: 0 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, textFailures: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, itemTopicsServed: true, entityItemsServed: true, entityItemsFailures: 0, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, answerFailure: 0, making: [], messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [], learningFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
     // Contract v29 logins of the signed-in user, of the providers in `providers`. `loginTicket`: the ticket of the last POST.
@@ -710,6 +710,24 @@ export function createMockApi() {
         lastItemAt: t.itemIds.map((i) => state.items.get(i)?.capturedAt).filter(Boolean).sort().at(-1) ?? null, digestPreview: t.digest?.slice(0, 200) ?? null,
       }));
       return send(res, 200, { topics, digestRun: state.digestRun && { id: state.digestRun.id, status: state.digestRun.status } });
+    }
+    // Contract v45. `entityItemsServed: false`: a server without the route. `entityItemsFailures`: how many of the next requests fail.
+    const itemsOf = /^\/api\/topics\/([^/]+)\/entities\/([^/]+)\/items$/.exec(url.pathname);
+    if (req.method === 'GET' && itemsOf) {
+      if (!state.entityItemsServed) return send(res, 404, { error: 'not-found', message: 'No route.' });
+      if (state.entityItemsFailures > 0) {
+        state.entityItemsFailures--;
+        return send(res, 500, { error: 'mock', message: 'Failed.' });
+      }
+      const [topicId, entityId] = itemsOf.slice(1).map(decodeURIComponent);
+      const t = state.topics.find((x) => x.id === topicId);
+      const entry = Object.values(t?.entities ?? {}).flat().find((x) => x.id === entityId);
+      if (!entry) return send(res, 404, { error: 'not-found', message: 'No such topic or entity.' });
+      const all = t.itemIds.filter((i) => state.items.has(i) && entry.itemIds.includes(i)).reverse();
+      const from = Number(url.searchParams.get('continuationToken') ?? 0);
+      const to = from + Number(url.searchParams.get('limit') ?? 20);
+      const items = all.slice(from, to).map((i) => ({ id: i, title: state.items.get(i).title ?? state.items.get(i).url, url: state.items.get(i).url, capturedAt: state.items.get(i).capturedAt }));
+      return send(res, 200, { items, itemCount: all.length, continuationToken: to < all.length ? String(to) : null });
     }
     const entitiesOf = /^\/api\/topics\/([^/]+)\/entities$/.exec(url.pathname);
     if (req.method === 'GET' && entitiesOf) {

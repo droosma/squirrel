@@ -355,7 +355,25 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
     public async Task<TopicItemPage> ListTopicItemsAsync(KnowledgeOwner owner, string topicId, string? continuationToken, int limit, CancellationToken cancellationToken)
     {
         var before = KeysetToken.DecodeTopicItems(continuationToken);
+        return Part(await TopicItemsAsync(owner, topicId, cancellationToken), before, limit);
+    }
+
+    public async Task<TopicItemPage> ListEntityTopicItemsAsync(KnowledgeOwner owner, string topicId, string entityId, string? continuationToken, int limit, CancellationToken cancellationToken)
+    {
+        var before = KeysetToken.DecodeTopicItems(continuationToken);
         var all = await TopicItemsAsync(owner, topicId, cancellationToken);
+        HashSet<string> named;
+        lock (gate)
+        {
+            named = [.. links.Where(l => l.Owner == owner && l.Link.ToId == entityId && KnowledgeModel.LinkKinds[l.Link.Kind] == (KnowledgeModel.Item, KnowledgeModel.Entity))
+                .Select(l => l.Link.FromId)];
+        }
+
+        return Part([.. all.Where(x => named.Contains(x.Item.Id))], before, limit);
+    }
+
+    private static TopicItemPage Part(List<(long Number, CaptureItem Item)> all, long before, int limit)
+    {
         var rows = all.Where(x => x.Number < before).OrderByDescending(x => x.Number).Take(limit + 1).ToList();
         var next = rows.Count > limit ? KeysetToken.EncodeTopicItems(rows[limit - 1].Number) : null;
         return new TopicItemPage([.. rows.Take(limit).Select(x => x.Item)], next, all.Count);

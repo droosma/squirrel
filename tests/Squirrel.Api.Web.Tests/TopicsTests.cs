@@ -190,6 +190,88 @@ public class TopicsTests : IClassFixture<TopicsTests.Host>
         Assert.Equal(201, (await Get(path + "?limit=")).Body.GetProperty("items").GetArrayLength());
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(20)]
+    [InlineData(21)]
+    public async Task The_links_of_an_entity_in_a_topic_come_in_parts_of_20(int count)
+    {
+        var k = services.GetRequiredService<IKnowledgeStore>();
+        var topic = await TopicWithAsync($"links{count}", count + 1);
+        var book = await k.UpsertEntityAsync(Me, "book", "linked book", [], default);
+        for (var i = 0; i < count; i++)
+        {
+            await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", $"links{count}-{i:000}", book.Id, "model"), default);
+        }
+
+        // An item of another topic and one of another user name it too.
+        await TopicWithAsync($"elsewhere{count}", 1);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", $"elsewhere{count}-000", book.Id, "model"), default);
+        var path = $"/api/topics/{topic.Id}/entities/{book.Id}/items";
+
+        var (status, first) = await Get(path);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(count, first.GetProperty("itemCount").GetInt32());
+        Assert.Equal(Enumerable.Range(0, count).Reverse().Take(20).Select(i => $"links{count}-{i:000}"), Ids(first.GetProperty("items")));
+        var token = first.GetProperty("continuationToken").GetString();
+        Assert.Equal(count > 20, token is not null);
+        if (token is not null)
+        {
+            var (_, second) = await Get($"{path}?continuationToken={token}");
+            Assert.Equal([$"links{count}-000"], Ids(second.GetProperty("items")));
+            var item = second.GetProperty("items")[0];
+            Assert.Equal(($"https://example.com/links{count}-000", "2026-11-01T00:00:00.000Z"), (item.GetProperty("url").GetString(), item.GetProperty("capturedAt").GetString()));
+            Assert.Equal(item.GetProperty("url").GetString(), item.GetProperty("title").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task The_links_of_a_merged_entity_are_those_of_its_target()
+    {
+        var k = services.GetRequiredService<IKnowledgeStore>();
+        var topic = await TopicWithAsync("merged", 2);
+        var from = await k.UpsertEntityAsync(Me, "book", "old name", [], default);
+        var into = await k.UpsertEntityAsync(Me, "book", "new name", [], default);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "merged-000", from.Id, "model"), default);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "merged-001", into.Id, "model"), default);
+        await k.MergeEntityAsync(Me, from.Id, into.Id, default);
+
+        var (_, part) = await Get($"/api/topics/{topic.Id}/entities/{from.Id}/items");
+
+        Assert.Equal(["merged-001", "merged-000"], Ids(part.GetProperty("items")));
+    }
+
+    [Fact]
+    public async Task The_links_of_an_entity_need_a_topic_and_an_entity_of_the_caller_and_a_valid_query()
+    {
+        var k = services.GetRequiredService<IKnowledgeStore>();
+        var them = new KnowledgeOwner("github", "43");
+        var topic = await TopicWithAsync("mine", 1);
+        var book = await k.UpsertEntityAsync(Me, "book", "my book", [], default);
+        var theirTopic = (await k.CreateTopicAsync(them, "Not mine", "topic", "active", null, null, default))!;
+        var theirBook = await k.UpsertEntityAsync(them, "book", "their book", [], default);
+        var path = $"/api/topics/{topic.Id}/entities/{book.Id}/items";
+
+        foreach (var missing in new[] { $"/api/topics/none/entities/{book.Id}/items", $"/api/topics/{topic.Id}/entities/none/items",
+            $"/api/topics/{theirTopic.Id}/entities/{book.Id}/items", $"/api/topics/{topic.Id}/entities/{theirBook.Id}/items" })
+        {
+            var (status, error) = await Get(missing);
+            Assert.Equal((missing, HttpStatusCode.NotFound, "not-found"), (missing, status, error.GetProperty("error").GetString()));
+        }
+
+        foreach (var (query, code) in new[] { ("?limit=0", "invalid-limit"), ("?continuationToken=zz", "invalid-continuation-token") })
+        {
+            var (status, error) = await Get(path + query);
+            Assert.Equal((query, HttpStatusCode.BadRequest, code), (query, status, error.GetProperty("error").GetString()));
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await Get(path + "?limit=500")).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Get(path, null)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Get(path, "github:99")).Status);
+    }
+
     [Fact]
     public async Task The_parts_routes_need_the_owner_of_the_topic()
     {

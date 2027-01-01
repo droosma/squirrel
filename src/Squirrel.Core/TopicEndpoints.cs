@@ -27,7 +27,10 @@ public sealed record TopicPartDetail(string Id, string Name, string Kind, string
 /// <summary>GET /api/topics/{id}/entities (contract v44).</summary>
 public sealed record TopicEntitiesPart(IReadOnlyList<TopicEntityPartView> Entities, int EntityCount, string? ContinuationToken);
 
-/// <summary>GET /api/topics, GET /api/topics/{id} and GET /api/topics/{id}/entities (docs/capture-contract.md, v7, v18 and v44). Read only, scoped to the caller. Self-hosted host only (D47).</summary>
+/// <summary>GET /api/topics/{id}/entities/{entityId}/items (contract v45).</summary>
+public sealed record TopicEntityItemsPart(IReadOnlyList<TopicItemRef> Items, int ItemCount, string? ContinuationToken);
+
+/// <summary>GET /api/topics and the routes below one topic (docs/capture-contract.md, v7, v18, v44 and v45). Read only, scoped to the caller. Self-hosted host only (D47).</summary>
 public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy policy, ILogger<TopicEndpoints> logger, IResearchStore? research = null)
 {
     public const int PreviewLength = 200;
@@ -35,6 +38,7 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy poli
     public const int MaxLimit = 200;
     public const int TopEntities = 20;
     public const int MaxItemIds = 20;
+    public const int DefaultEntityItems = 20;
 
     /// <summary>With more entities than this divided by <see cref="MaxItemIds"/> in one answer, each one gets fewer ids.</summary>
     private const int ItemIdsPerAnswer = 1000;
@@ -203,6 +207,41 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy poli
         var ids = IdsEach(part.Count);
         var next = rest.Count > limit ? EncodeEntityToken(part[^1].Name, part[^1].Entity.Id) : null;
         return new EndpointResult(200, new TopicEntitiesPart([.. part.Select(e => View(e.Entity, e.ItemIds, ids, joined))], all.Count, next));
+    }
+
+    /// <summary>GET /api/topics/{id}/entities/{entityId}/items: the items of the topic that name the entity, in parts (contract v45).</summary>
+    public async Task<EndpointResult> EntityItemsAsync(CallerIdentity? caller, string id, string entityId, Func<string, IReadOnlyList<string>> values, CancellationToken cancellationToken)
+    {
+        if (policy.Deny(caller, logger) is { } denied)
+        {
+            return denied;
+        }
+
+        if (PageSize.Parse(values, DefaultEntityItems, MaxLimit, out var error, "limit", "invalid-limit") is not { } limit)
+        {
+            return new EndpointResult(400, error);
+        }
+
+        var owner = new KnowledgeOwner(caller!.Provider, caller.UserId);
+        if (await knowledge.GetTopicAsync(owner, id, cancellationToken) is null)
+        {
+            return NotFound(id);
+        }
+
+        if (await knowledge.GetEntityAsync(owner, entityId, cancellationToken) is not { } entity)
+        {
+            return new EndpointResult(404, new ErrorResponse("not-found", $"No entity with id '{entityId}'."));
+        }
+
+        try
+        {
+            var page = await knowledge.ListEntityTopicItemsAsync(owner, id, entity.Id, First(values, "continuationToken"), limit, cancellationToken);
+            return new EndpointResult(200, new TopicEntityItemsPart([.. page.Items.Select(Ref)], page.Total, page.ContinuationToken));
+        }
+        catch (InvalidContinuationTokenException)
+        {
+            return InvalidToken();
+        }
     }
 
     /// <summary>

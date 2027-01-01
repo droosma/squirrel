@@ -1,4 +1,4 @@
-# Capture contract v44
+# Capture contract v45
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file.
@@ -8,6 +8,38 @@ Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/p
 
 Targets: the self-hosted host implements every endpoint.
 Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v45
+
+v45 gives the links of one entity in one topic, so that a tap on a tool or a book shows its links in a topic of any size ([#1288](https://github.com/droosma/squirrel/issues/1288)): the new route `GET /api/topics/{id}/entities/{entityId}/items`.
+It is additive: no other route changes, and the `schemaVersion` of capture bodies stays 2.
+Self-hosted host only: the Azure host has no such route, so it answers 404 (D47).
+
+### GET /api/topics/{id}/entities/{entityId}/items (v45)
+
+The items of the topic that name the entity, the one that joined the topic last first, in parts.
+
+| Parameter | Meaning |
+|---|---|
+| `limit` | The most items in one part: a whole number from 1. Without it: 20. A value above 200 counts as 200. |
+| `continuationToken` | The value of `continuationToken` of the part before. |
+
+An empty value counts as absent.
+A `limit` that is not a whole number from 1 gives 400 `invalid-limit`.
+A `continuationToken` that the server did not give gives 400 `invalid-continuation-token`.
+
+The answer is `{ "items": [{ "id", "title", "url", "capturedAt" }], "itemCount", "continuationToken" }`.
+`items` are as in `GET /api/topics/{id}`.
+`itemCount` is the number of all items of the topic that name the entity, and `continuationToken` is null in the last part.
+An `entityId` of a merged entity answers for the entity that it was merged into.
+An entity of the caller that no item of the topic names gives an empty list.
+A topic or an entity that the caller does not have gives 404 `not-found`.
+401 and 403 as for the topic route.
+The answer holds only items of the topic and of the caller.
+An item that joins the topic between two parts is in no later part, so the parts of one read give each item once.
+
+A client asks only for what it does not have: when it has each id of `itemIds` and `itemCount` is not higher than their number, it asks nothing.
+On a server without the route (404) a client shows the links that it has.
 
 ## What is new in v44
 

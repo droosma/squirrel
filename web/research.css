@@ -2,7 +2,7 @@
 
 .head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; margin-left: auto; }
 #topic-list .saved-head { flex-wrap: wrap; align-items: center; margin-bottom: 0.75rem; }
-#topic-more, .show-all, .list-more { margin-top: 0.75rem; min-height: 2.75rem; }
+#topic-more, .show-all, .list-more, .links-more { margin-top: 0.75rem; min-height: 2.75rem; }
 /* The short rows of the overview (#1157), one below the other. The number of a source takes the place of the icon. */
 .items.short { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .items.short .row-link { padding-right: 0; }

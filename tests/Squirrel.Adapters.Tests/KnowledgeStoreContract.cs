@@ -412,6 +412,43 @@ public abstract class KnowledgeStoreContract
     }
 
     [Fact]
+    public async Task The_items_of_a_topic_that_name_an_entity_come_in_parts_newest_first()
+    {
+        var k = await StoreWithItemsAsync("a", "b", "c", "d", "e", "outside");
+        var topic = await TopicAsync(k, "named");
+        var book = await k.UpsertEntityAsync(Me, "book", "a book", [], Ct);
+        var other = await k.UpsertEntityAsync(Me, "book", "another", [], Ct);
+        foreach (var id in new[] { "c", "a", "e", "b", "d" })
+        {
+            await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", id, topic.Id, "owner"), Ct);
+        }
+
+        foreach (var id in new[] { "a", "b", "d", "outside" })
+        {
+            await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", id, book.Id, "model"), Ct);
+        }
+
+        await k.AddLinkAsync(Me, new KnowledgeLink(KnowledgeModel.CreatedBy, "d", book.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink(KnowledgeModel.CreatedBy, "e", book.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "c", other.Id, "model"), Ct);
+
+        var first = await k.ListEntityTopicItemsAsync(Me, topic.Id, book.Id, null, 3, Ct);
+        var second = await k.ListEntityTopicItemsAsync(Me, topic.Id, book.Id, first.ContinuationToken, 3, Ct);
+
+        Assert.Equal(["d", "b", "e"], first.Items.Select(i => i.Id));
+        Assert.Equal(["a"], second.Items.Select(i => i.Id));
+        Assert.Null(second.ContinuationToken);
+        Assert.Equal((4, 4), (first.Total, second.Total));
+        Assert.Null((await k.ListEntityTopicItemsAsync(Me, topic.Id, book.Id, null, 4, Ct)).ContinuationToken);
+        Assert.Equal(0, (await k.ListEntityTopicItemsAsync(Other, topic.Id, book.Id, null, 3, Ct)).Total);
+        Assert.Empty((await k.ListEntityTopicItemsAsync(Me, topic.Id, "unknown", null, 3, Ct)).Items);
+        await Assert.ThrowsAsync<InvalidContinuationTokenException>(() => k.ListEntityTopicItemsAsync(Me, topic.Id, book.Id, "x", 3, Ct));
+
+        Assert.True(await k.MergeEntityAsync(Me, other.Id, book.Id, Ct));
+        Assert.Equal(["d", "b", "e", "a", "c"], (await k.ListEntityTopicItemsAsync(Me, topic.Id, book.Id, null, 10, Ct)).Items.Select(i => i.Id));
+    }
+
+    [Fact]
     public async Task Another_owner_cannot_read_or_change_a_topic()
     {
         var k = await StoreWithItemsAsync();

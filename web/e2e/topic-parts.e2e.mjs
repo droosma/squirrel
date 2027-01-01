@@ -35,7 +35,7 @@ before(async () => {
 
 beforeEach(() => {
   mock.seed(ids.map((id, i) => ({ id, url: `https://example.com/${id}`, title: `Sample item ${i + 1}`, status: 'summarised' })));
-  Object.assign(mock.state, { researchServed: true, topicParts: true, moreFails: false, requests: [], research: [] });
+  Object.assign(mock.state, { researchServed: true, topicParts: true, entityItemsServed: true, entityItemsFailures: 0, moreFails: false, requests: [], research: [] });
   mock.state.topics = [{ id: 'big', name: 'Large', itemIds: ids, digest: 'A digest of the sample items.', entities: { book: books } }];
 });
 
@@ -55,7 +55,7 @@ test('120 items come in three parts, the lists can be completed, and the place s
   assert.equal(await p.evaluate(bookRows), 20);
   assert.equal(await p.evaluate(shownBooks), 12);
   assert.equal(await p.evaluate(`${firstBook('.chip b')}.textContent`), '25');
-  assert.equal(await p.evaluate(`${firstBook('.rest')}.textContent`), '25 links');
+  assert.equal(await p.evaluate(`${firstBook('.rest')}.textContent`), '');
 
   await p.evaluate(`document.getElementById('topic-more').click()`);
   await p.waitFor(`${items}.length === 100`, { what: 'second part' });
@@ -69,7 +69,6 @@ test('120 items come in three parts, the lists can be completed, and the place s
   // The items of the third part give the entries their titles.
   assert.equal(await p.evaluate(`${titles}.length`), 20);
   assert.equal(await p.evaluate(`${titles}[0]`), 'Sample item 25');
-  assert.equal(await p.evaluate(`${firstBook('.rest')}.textContent`), 'and 5 more');
 
   await p.evaluate(`${listButton}.click()`);
   await p.waitFor(`${shownBooks} === 25 && ${listButton}.textContent === 'Show fewer'`, { what: 'all books' });
@@ -79,6 +78,118 @@ test('120 items come in three parts, the lists can be completed, and the place s
   await p.waitFor(`location.search === '' && document.querySelector('#topics > li') !== null`, { what: 'the topics' });
   await p.evaluate(`history.back()`);
   await p.waitFor(`location.search === '?id=big' && ${items}.length === 120 && ${shownBooks} === 25 && scrollY === 1500`, { what: 'the same place' });
+});
+
+const chipBooks = (itemIds) => [{ id: 'far', name: 'A far book', url: null, status: null, itemIds }];
+const chip = `${firstBook('.chip')}`;
+const rows = `${titles}.length`;
+const words = `${firstBook('.rest')}.textContent`;
+const more = firstBook('.links-more');
+const moreText = `(${more}.hidden ? null : ${more}.textContent)`;
+const linkReads = () => mock.state.requests.filter((r) => r.path.endsWith('/items')).length;
+
+async function tap(itemIds, count = 50) {
+  mock.state.topics[0].entities = { book: chipBooks(itemIds) };
+  await open(count);
+  await p.evaluate(`${chip}.click()`);
+}
+
+test('a chip whose links are all in a part that is not loaded shows them after a tap, and a second tap asks nothing', async () => {
+  await tap(ids.slice(0, 14));
+  await p.waitFor(`${rows} === 14`, { what: 'the links' });
+  assert.equal(await p.evaluate(`${titles}[0]`), 'Sample item 14');
+  assert.deepEqual(await p.evaluate(`[${words}, ${moreText}]`), ['', null]);
+  await p.evaluate(`${chip}.click()`);
+  await p.evaluate(`${chip}.click()`);
+  assert.equal(await p.evaluate(rows), 14);
+  assert.equal(linkReads(), 1);
+});
+
+test('the links that are loaded show at once, "Loading..." stands below them and "Show more" gives the next part', async () => {
+  mock.state.topics[0].entities = { book: chipBooks([...ids.slice(0, 30), ...ids.slice(-3)]) };
+  await open(50);
+  await p.evaluate(`{
+    const real = window.fetch;
+    window.fetch = (path, init) => (String(path).includes('/items') ? new Promise((done) => { window.release = () => done(real(path, init)); }) : real(path, init));
+    ${chip}.click();
+  }`);
+  assert.deepEqual(await p.evaluate(`[${rows}, ${words}]`), [3, 'Loading...']);
+  await p.evaluate(`window.release()`);
+  await p.waitFor(`${rows} === 20`, { what: 'the first part' });
+  assert.deepEqual(await p.evaluate(`[${words}, ${moreText}]`), ['', 'Show more']);
+  await p.evaluate(`${more}.focus()`);
+  await p.press('Enter');
+  await p.evaluate(`window.release()`);
+  await p.waitFor(`${rows} === 33`, { what: 'the second part' });
+  assert.equal(await p.evaluate(moreText), null);
+  assert.equal(await p.evaluate(`document.activeElement.querySelector('b').textContent`), 'Sample item 13');
+});
+
+test('a failure says so, and "Try again" gets the links, also with the keyboard', async () => {
+  mock.state.entityItemsFailures = 1;
+  await tap(ids.slice(0, 2));
+  await p.waitFor(`${words} === 'The links cannot be loaded now'`, { what: 'the failure' });
+  assert.equal(await p.evaluate(moreText), 'Try again');
+  await p.evaluate(`${chip}.click()`);
+  await p.evaluate(`${chip}.click()`);
+  assert.equal(linkReads(), 1);
+  await p.evaluate(`${more}.focus()`);
+  await p.press('Enter');
+  await p.waitFor(`${rows} === 2`, { what: 'the links' });
+  assert.deepEqual(await p.evaluate(`[${words}, ${moreText}]`), ['', null]);
+  assert.equal(await p.evaluate(`document.activeElement.querySelector('b').textContent`), 'Sample item 2');
+});
+
+test('the keyboard opens a chip and reaches its links', async () => {
+  mock.state.topics[0].entities = { book: chipBooks(ids.slice(0, 2)) };
+  await open(50);
+  await p.evaluate(`${chip}.focus()`);
+  await p.press('Enter');
+  await p.waitFor(`${rows} === 2`, { what: 'the links' });
+  assert.equal(await p.evaluate(`document.activeElement === ${chip}`), true);
+  assert.equal(await p.evaluate(`${firstBook('.find-link')}.tabIndex`), 0);
+});
+
+test('a server without the route shows the links that are known and says how to see the rest', async () => {
+  mock.state.entityItemsServed = false;
+  await tap([...ids.slice(0, 2), ids.at(-1)]);
+  await p.waitFor(`${words} === 'Show more items above to see the rest'`, { what: 'the hint' });
+  assert.deepEqual(await p.evaluate(`[${rows}, ${moreText}]`), [1, null]);
+});
+
+test('back from a link keeps the chip open with the parts that were loaded', async () => {
+  await tap(ids.slice(0, 30));
+  await p.waitFor(`${rows} === 20`, { what: 'the first part' });
+  await p.evaluate(`${more}.click()`);
+  await p.waitFor(`${rows} === 30`, { what: 'the second part' });
+  await p.evaluate(`document.getElementById('all-topics').querySelector('a').click()`);
+  await p.waitFor(`location.search === '' && document.querySelector('#topics > li') !== null`, { what: 'the topics' });
+  await p.evaluate(`history.back()`);
+  await p.waitFor(`location.search === '?id=big' && ${rows} === 30`, { what: 'the same links' });
+});
+
+test('a topic of 25 links asks nothing when a chip opens', async () => {
+  mock.state.topics[0] = { id: 'big', name: 'Small', itemIds: ids.slice(0, 25), entities: { book: chipBooks(ids.slice(0, 25)) } };
+  await open(25);
+  await p.evaluate(`${chip}.click()`);
+  assert.equal(await p.evaluate(rows), 25);
+  assert.equal(linkReads(), 0);
+});
+
+test('screens of an open chip', { skip: !process.env.SHOT }, async () => {
+  mock.state.topics[0].entities = { skill: [{ id: 's', name: 'Sample tool', url: null, status: null, itemIds: ids.slice(0, 4) }] };
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }, p.sessionId);
+  for (const scheme of ['light', 'dark']) {
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+    await open(50);
+    await p.evaluate(`document.fonts.ready.then(() => true)`);
+    await p.evaluate(`document.querySelector('#topic-lists .chip').click()`);
+    await p.waitFor(`document.querySelector('#topic-lists .chip-panel .rest').textContent !== 'Loading...'`, { what: 'the links' });
+    const clip = await p.evaluate(`(() => { const box = document.querySelector('#topic-lists section').getBoundingClientRect(); return { x: 0, y: box.top + scrollY - 8, width: innerWidth, height: box.height + 16, scale: 1 }; })()`);
+    const { data } = await browser.send('Page.captureScreenshot', { captureBeyondViewport: true, clip }, p.sessionId);
+    await writeFile(`${process.env.SHOT}-open-390-${scheme}.png`, Buffer.from(data, 'base64'));
+  }
+  await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);
 });
 
 test('a small topic shows its items in the order they joined it, without buttons', async () => {
