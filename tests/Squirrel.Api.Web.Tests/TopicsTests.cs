@@ -250,7 +250,7 @@ public class TopicsTests : IClassFixture<TopicsTests.Host>
         var them = new KnowledgeOwner("github", "43");
         var topic = await TopicWithAsync("mine", 1);
         var book = await k.UpsertEntityAsync(Me, "book", "my book", [], default);
-        var theirTopic = (await k.CreateTopicAsync(them, "Not mine", "topic", "active", null, null, default))!;
+        var theirTopic = (await k.CreateTopicAsync(them, "Their links", "topic", "active", null, null, default))!;
         var theirBook = await k.UpsertEntityAsync(them, "book", "their book", [], default);
         var path = $"/api/topics/{topic.Id}/entities/{book.Id}/items";
 
