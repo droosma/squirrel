@@ -15,6 +15,7 @@ Two hosts serve the same API and PWA (DESIGN.md D24, D25):
 Tests: `dotnet test Squirrel.slnx` and `cd web && npm test`. The adapter tests need Docker: Testcontainers starts Postgres, the Cosmos DB emulator and Azurite.
 Every store and queue adapter runs the shared suite (`CaptureStoreContract`, `ContentStoreContract`, `ProcessingQueueContract` in `tests/Squirrel.Adapters.Tests`).
 Without the Azure emulators: `dotnet test Squirrel.slnx --filter "Backend!=AzureEmulators"`.
+How long a run of the vault takes with many links (needs Docker, not in CI): `SQUIRREL_VAULT_SCALE=42,1000,10000 dotnet test tests/Squirrel.Worker.Tests --filter VaultScale --logger "console;verbosity=detailed"`. The fill of 10,000 links takes about half an hour.
 
 PWA install check: run it after every change to the web host or to `web/`.
 It starts the built web host with the in-memory store on a free port and checks in headless Edge or Chrome:
