@@ -1,0 +1,1 @@
+- In a topic with more than 50 links, a tap on a tool or a book shows its links too. (#1288)

@@ -1,4 +1,5 @@
-// Topics (docs/capture-contract.md v7 and v44): GET /api/topics, GET /api/topics/{id}, GET /api/topics/{id}/entities, POST /api/topics/digest.
+// Topics (docs/capture-contract.md v7, v44 and v45): GET /api/topics, GET /api/topics/{id}, GET /api/topics/{id}/entities and .../{entityId}/items,
+// POST /api/topics/digest.
 // The PWA keeps no topic state of its own: everything comes from these routes.
 
 /** The entity types shown as lists on a topic page, in this order. */
@@ -54,6 +55,22 @@ export function getTopicPart(id, { token = null } = {}, fetchFn = fetch) {
 export function getTopicEntities(id, type, token = null, fetchFn = fetch) {
   const query = new URLSearchParams({ type, limit: '200', ...(token ? { continuationToken: token } : {}) });
   return get(`/api/topics/${encodeURIComponent(id)}/entities?${query}`, fetchFn);
+}
+
+/**
+ * { items, itemCount, continuationToken }: the links of one entry in a topic (contract v45). `{ unserved: true }` on a server without the
+ * route, null on any other error.
+ */
+export async function getEntityItems(id, entityId, token = null, fetchFn = fetch) {
+  const query = token ? `?${new URLSearchParams({ continuationToken: token })}` : '';
+  try {
+    const res = await fetchFn(`/api/topics/${encodeURIComponent(id)}/entities/${encodeURIComponent(entityId)}/items${query}`, { credentials: 'same-origin', redirect: 'manual' });
+    if (res.status === 404) return { unserved: true };
+    const body = res.ok ? await res.json() : null;
+    return Array.isArray(body?.items) ? body : null;
+  } catch {
+    return null;
+  }
 }
 
 /** POST /api/topics/digest. Returns { runId, status }, or null on any error. */

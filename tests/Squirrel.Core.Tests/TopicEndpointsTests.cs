@@ -17,5 +17,7 @@ public class TopicEndpointsTests
         Assert.Equal(401, (await topics.EntitiesAsync(null, "t", limit, default)).StatusCode);
         Assert.Equal(403, (await topics.GetAsync(stranger, "t", limit, default)).StatusCode);
         Assert.Equal(403, (await topics.EntitiesAsync(stranger, "t", limit, default)).StatusCode);
+        Assert.Equal(401, (await topics.EntityItemsAsync(null, "t", "e", limit, default)).StatusCode);
+        Assert.Equal(403, (await topics.EntityItemsAsync(stranger, "t", "e", limit, default)).StatusCode);
     }
 }

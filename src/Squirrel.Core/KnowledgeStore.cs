@@ -241,6 +241,12 @@ public interface IKnowledgeStore
     /// </summary>
     Task<TopicItemPage> ListTopicItemsAsync(KnowledgeOwner owner, string topicId, string? continuationToken, int limit, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// <see cref="ListTopicItemsAsync"/> for the items of the topic that a link ties to this entity; <c>Total</c> counts those.
+    /// The id is that of a merge target: this does not follow a merge.
+    /// </summary>
+    Task<TopicItemPage> ListEntityTopicItemsAsync(KnowledgeOwner owner, string topicId, string entityId, string? continuationToken, int limit, CancellationToken cancellationToken);
+
     /// <summary>The items of the scope with a summary and no <c>item-topic</c> link of the scope's owner.</summary>
     Task<int> CountItemsWithoutTopicAsync(OwnerScope scope, CancellationToken cancellationToken);
 

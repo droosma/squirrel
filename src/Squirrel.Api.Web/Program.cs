@@ -333,6 +333,8 @@ if (hasKnowledge)
         ToResult(await endpoints.GetAsync(SquirrelAuth.Caller(context.User), id, name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
     api.MapGet("/topics/{id}/entities", async (HttpContext context, string id, TopicEndpoints endpoints) =>
         ToResult(await endpoints.EntitiesAsync(SquirrelAuth.Caller(context.User), id, name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
+    api.MapGet("/topics/{id}/entities/{entityId}/items", async (HttpContext context, string id, string entityId, TopicEndpoints endpoints) =>
+        ToResult(await endpoints.EntityItemsAsync(SquirrelAuth.Caller(context.User), id, entityId, name => context.Request.Query[name].ToArray()!, context.RequestAborted)));
     api.MapPost("/topics/digest", async (HttpContext context, DigestEndpoints endpoints) =>
         ToResult(await endpoints.PostAsync(SquirrelAuth.Caller(context.User), context.RequestAborted)));
 }

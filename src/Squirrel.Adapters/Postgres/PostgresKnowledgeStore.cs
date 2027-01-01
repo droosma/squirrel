@@ -214,7 +214,21 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
     {
         var before = KeysetToken.DecodeTopicItems(continuationToken);
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        var joined = TopicLinks(db, owner, topicId).Join(db.Captures, l => l.FromId, c => c.Id, (l, c) => new { l.Id, Item = c });
+        return await PartAsync(db, TopicLinks(db, owner, topicId), before, limit, cancellationToken);
+    }
+
+    public async Task<TopicItemPage> ListEntityTopicItemsAsync(KnowledgeOwner owner, string topicId, string entityId, string? continuationToken, int limit, CancellationToken cancellationToken)
+    {
+        var before = KeysetToken.DecodeTopicItems(continuationToken);
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var named = db.Links.Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.ToType == KnowledgeModel.Entity && l.ToId == entityId
+            && l.FromType == KnowledgeModel.Item).Select(l => l.FromId);
+        return await PartAsync(db, TopicLinks(db, owner, topicId).Where(l => named.Contains(l.FromId)), before, limit, cancellationToken);
+    }
+
+    private static async Task<TopicItemPage> PartAsync(SquirrelDbContext db, IQueryable<LinkRow> links, long before, int limit, CancellationToken cancellationToken)
+    {
+        var joined = links.Join(db.Captures, l => l.FromId, c => c.Id, (l, c) => new { l.Id, Item = c });
         var total = await joined.CountAsync(cancellationToken);
         var rows = await joined.Where(x => x.Id < before).OrderByDescending(x => x.Id).Take(limit + 1).AsNoTracking().ToListAsync(cancellationToken);
         var next = rows.Count > limit ? KeysetToken.EncodeTopicItems(rows[limit - 1].Id) : null;

@@ -8,7 +8,7 @@ import { cardLink, findRow, foldRows, remember, unfolding } from './lib/overview
 import { link, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { declineWeb, getResearch, hasWeb, startResearch, stateWords } from './lib/research.js';
 import { mountAir } from './lib/scene.js';
-import { byLinks, getTopicEntities, getTopicPart, hasResearch, isBusy, linkCount, LIST_GROUPS, listTopics, orderTopics, requestDigest, siteLine } from './lib/topics.js';
+import { byLinks, getEntityItems, getTopicEntities, getTopicPart, hasResearch, isBusy, linkCount, LIST_GROUPS, listTopics, orderTopics, requestDigest, siteLine } from './lib/topics.js';
 import { showChat } from './research-chat.js';
 import { openQuestionDialog, showResearch } from './research.js';
 
@@ -210,37 +210,112 @@ function topicParts(topic, unfolded) {
     return true;
   };
 
+  /** What was asked for the links of each entry, kept for the life of the page. */
+  const asked = new Map();
+  const askedFor = (key) => {
+    if (!asked.has(key)) asked.set(key, { items: new Map(), token: null, pages: 0, loading: false, failed: false, unserved: false });
+    return asked.get(key);
+  };
+
+  /** True when the page does not have each link of the entry. */
+  const lacksLinks = (entry) => entry.itemIds.some((itemId) => !known.has(itemId)) || linkCount(entry) > entry.itemIds.length;
+
+  const linkRow = (item) => {
+    const li = findRow(itemHref(item.id), null, item.title || item.url || '(no title)', el('span', 'row-line', siteLine(item)));
+    li.dataset.item = item.id;
+    return li;
+  };
+
   /** What a chip unfolds: the status and own page of the entry, and the links that name it. */
-  const fillPanel = (panel, entry) => {
+  const fillPanel = (chip) => {
+    const { entry, key, panel, rows, status, more } = chip;
     const own = entry.url && isHttpUrl(entry.url);
     const about = el('p', 'quiet-text about', entry.status ?? '');
     if (own) about.append(entry.status ? ' · ' : '', link('Its own page', entry.url));
-    // Only an item that the page has loaded has a title; the others are a number until "Show more" brings them.
-    const named = entry.itemIds.filter((itemId) => known.has(itemId));
-    const rest = linkCount(entry) - named.length;
-    const rows = el('ul', 'finds');
-    rows.append(...named.map((itemId) => {
-      const item = known.get(itemId);
-      return findRow(itemHref(itemId), null, item.title || item.url || '(no title)', el('span', 'row-line', siteLine(item)));
-    }));
-    const more = rest > 0 ? el('p', 'quiet-text rest', named.length > 0 ? `and ${rest} more` : `${rest} ${rest === 1 ? 'link' : 'links'}`) : '';
-    panel.replaceChildren(...(entry.status || own ? [about] : []), rows, more);
+    panel.querySelector('.about')?.remove();
+    if (entry.status || own) panel.prepend(about);
+
+    const state = askedFor(key);
+    // The asked links come newest first; a loaded one that they do not hold yet is older.
+    const links = new Map(state.items);
+    for (const itemId of entry.itemIds) {
+      if (known.has(itemId) && !links.has(itemId)) links.set(itemId, known.get(itemId));
+    }
+    // A row that stays where it is keeps the focus.
+    const drawn = new Map([...rows.children].map((li) => [li.dataset.item, li]));
+    [...links.values()].forEach((item, i) => {
+      const li = drawn.get(item.id) ?? linkRow(item);
+      if (rows.children[i] !== li) rows.insertBefore(li, rows.children[i] ?? null);
+    });
+
+    const lacks = state.pages > 0 ? Boolean(state.token) : lacksLinks(entry);
+    let words = '';
+    if (state.loading) words = 'Loading...';
+    else if (lacks && state.failed) words = 'The links cannot be loaded now';
+    else if (lacks && state.unserved) words = 'Show more items above to see the rest';
+    status.textContent = words;
+    const again = state.failed && lacks;
+    more.hidden = !(again || (state.pages > 0 && lacks));
+    more.textContent = again ? 'Try again' : 'Show more';
+    if (state.loading) more.setAttribute('aria-disabled', 'true');
+    else more.removeAttribute('aria-disabled');
+  };
+
+  /** Asks for the next part of the links of an entry. */
+  const askLinks = async (chip) => {
+    const state = askedFor(chip.key);
+    if (state.loading) return false;
+    state.loading = true;
+    fillPanel(chip);
+    const body = await getEntityItems(topic.id, chip.entry.id, state.token);
+    state.loading = false;
+    state.failed = !body;
+    state.unserved = Boolean(body?.unserved);
+    const ok = Boolean(body?.items);
+    if (ok) {
+      for (const item of body.items) state.items.set(item.id, item);
+      state.token = body.continuationToken ?? null;
+      state.pages++;
+    }
+    fillPanel(chip);
+    return ok;
+  };
+
+  /** Asks when the chip is open and nothing was asked yet; a failure waits for "Try again". */
+  const askWhenOpen = (chip) => {
+    const state = askedFor(chip.key);
+    if (!unfolded.has(chip.key) || state.pages > 0 || state.failed || state.unserved || !lacksLinks(chip.entry)) return null;
+    return askLinks(chip);
   };
 
   const newChip = (list, entry) => {
     const key = `chip:${list.type}:${entry.id ?? entry.name}`;
     const li = el('li');
-    const chip = el('button', 'chip');
+    const button = el('button', 'chip');
     const count = el('b');
-    chip.append(el('span', '', entry.name), ' ', count);
+    button.append(el('span', '', entry.name), ' ', count);
     const panel = el('div', 'chip-panel');
     panel.id = `chip-${list.type}-${list.chips.size}`;
-    li.append(chip, panel);
-    unfolding(chip, panel, unfolded.has(key), (open) => {
+    const rows = el('ul', 'finds');
+    const status = el('p', 'quiet-text rest');
+    status.setAttribute('role', 'status');
+    const more = el('button', 'secondary links-more');
+    more.type = 'button';
+    panel.append(rows, status, more);
+    li.append(button, panel);
+    const chip = { li, chip: button, count, panel, rows, status, more, key, entry };
+    more.addEventListener('click', async () => {
+      const before = new Set([...rows.children].map((row) => row.dataset.item));
+      if (more.getAttribute('aria-disabled') === 'true' || !await askLinks(chip)) return;
+      // The button goes away with the last part: the focus goes to the first link that came.
+      if (more.hidden && document.activeElement === document.body) [...rows.children].find((row) => !before.has(row.dataset.item))?.querySelector('a').focus({ preventScroll: true });
+    });
+    unfolding(button, panel, unfolded.has(key), (open) => {
       remember(unfolded, key, open);
       panel.hidden = !open;
     });
-    return { li, chip, count, panel };
+    button.addEventListener('click', () => askWhenOpen(chip));
+    return chip;
   };
 
   const drawList = (list) => {
@@ -255,7 +330,8 @@ function topicParts(topic, unfolded) {
       const links = linkCount(entry);
       chip.count.textContent = links.toLocaleString();
       chip.chip.setAttribute('aria-label', `${entry.name}, ${links.toLocaleString()} ${links === 1 ? 'link' : 'links'}`);
-      fillPanel(chip.panel, entry);
+      chip.entry = entry;
+      fillPanel(chip);
       chip.li.hidden = !open && i >= FIRST_CHIPS;
       // A node that moves loses the focus, so only one that is out of place moves.
       if (list.ul.children[i] !== chip.li) list.ul.insertBefore(chip.li, list.ul.children[i] ?? null);
@@ -319,7 +395,8 @@ function topicParts(topic, unfolded) {
     const target = event.target.closest('a');
     if (!target || target.id === 'ask-topic' || target.getAttribute('href').startsWith('#') || !leavesPage(event, target)) return;
     history.scrollRestoration = 'manual';
-    history.replaceState({ ...history.state, saved: { parts, open: [...unfolded], y: scrollY } }, '');
+    const links = Object.fromEntries([...asked].filter(([key, state]) => unfolded.has(key) && state.pages > 0).map(([key, state]) => [key, state.pages]));
+    history.replaceState({ ...history.state, saved: { parts, links, open: [...unfolded], y: scrollY } }, '');
   }, { capture: true });
 
   // A page that comes back from the back/forward cache is as the reader left it: nothing to restore.
@@ -342,6 +419,13 @@ function topicParts(topic, unfolded) {
         if (unfolded.has(`list:${list.type}`) && !await allEntries(list)) unfolded.delete(`list:${list.type}`);
       }
       $('topic-lists').replaceChildren(...lists.map(buildList));
+      await Promise.all(lists.flatMap((list) => [...list.chips.values()]).map(async (chip) => {
+        const pages = saved?.links?.[chip.key] ?? 0;
+        if (pages === 0) return void askWhenOpen(chip);
+        while (askedFor(chip.key).pages < pages && (askedFor(chip.key).pages === 0 || askedFor(chip.key).token)) {
+          if (!await askLinks(chip)) break;
+        }
+      }));
     },
   };
 }

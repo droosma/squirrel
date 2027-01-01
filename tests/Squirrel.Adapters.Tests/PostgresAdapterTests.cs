@@ -673,12 +673,17 @@ public class PostgresKnowledgeStoreTests(PostgresDatabase database, ITestOutputH
         var topics = new TopicEndpoints(new PostgresKnowledgeStore(contexts), AllowList.Parse("github:1"), NullLogger<TopicEndpoints>.Instance,
             new PostgresResearchStore(contexts, TimeProvider.System));
         var asked = new List<int>();
+        var askedForLinks = new List<int>();
         foreach (var id in ids)
         {
             counter.Count = 0;
             var result = await topics.GetAsync(caller, id, CancellationToken.None);
-            Assert.NotEmpty(((TopicDetail)result.Body!).Entities["concept"]);
+            var entity = ((TopicDetail)result.Body!).Entities["concept"][0];
             asked.Add(counter.Count);
+            counter.Count = 0;
+            var links = await topics.EntityItemsAsync(caller, id, entity.Id, _ => [], CancellationToken.None);
+            Assert.Single(((TopicEntityItemsPart)links.Body!).Items);
+            askedForLinks.Add(counter.Count);
         }
 
         counter.Count = 0;
@@ -686,6 +691,8 @@ public class PostgresKnowledgeStoreTests(PostgresDatabase database, ITestOutputH
 
         Assert.Equal(asked[0], asked[1]);
         Assert.InRange(asked[0], 1, 12);
+        Assert.Equal(askedForLinks[0], askedForLinks[1]);
+        Assert.InRange(askedForLinks[0], 1, 6);
         // The researches, the newest dates, the topics and the digest run: none for each topic.
         Assert.Equal(4, counter.Count);
     }
