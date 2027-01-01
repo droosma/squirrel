@@ -75,6 +75,59 @@ test('a small topic shows its items in the order they joined it, without buttons
   assert.equal(await p.evaluate(`document.querySelector('[aria-label="Books"] .meta').textContent`), 'Items: Sample item 1, Sample item 2');
 });
 
+test('a small topic with more than 20 books shows all of them with all their items', async () => {
+  mock.state.topics[0] = { id: 'big', name: 'Small', itemIds: ids.slice(0, 25), entities: { book: books } };
+  await open(25);
+  assert.equal(await p.evaluate(bookRows), 25);
+  assert.equal(await p.evaluate(`document.querySelector('.list-more')`), null);
+  assert.match(await p.evaluate(`document.querySelector('[aria-label="Books"] > li .meta').textContent`), /, Sample item 25$/);
+});
+
+test('a click that opens a new tab leaves the history entry as it was', async () => {
+  await open(50);
+  for (const init of ['{ ctrlKey: true }', '{ metaKey: true }', '{ shiftKey: true }', '{ button: 1 }']) {
+    await p.evaluate(`{
+      const a = document.querySelector('#topic-items a');
+      a.addEventListener('click', (e) => e.preventDefault(), { once: true });
+      a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...${init} }));
+    }`);
+    assert.deepEqual(await p.evaluate(`[history.scrollRestoration, history.state?.saved ?? null]`), ['auto', null], init);
+  }
+});
+
+test('a page from the back/forward cache drops the kept place', async () => {
+  await open(50);
+  await p.evaluate(`{
+    const a = document.querySelector('#topic-items a');
+    a.addEventListener('click', (e) => e.preventDefault(), { once: true });
+    a.click();
+  }`);
+  assert.equal(await p.evaluate(`history.scrollRestoration`), 'manual');
+  await p.evaluate(`dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))`);
+  assert.deepEqual(await p.evaluate(`[history.scrollRestoration, history.state?.saved ?? null]`), ['auto', null]);
+});
+
+test('one press loads all parts of a list, also above the size of one part', async () => {
+  mock.state.topics[0].entities = { book: Array.from({ length: 230 }, (_, i) => ({ id: `b${i}`, name: `Book ${String(i + 1).padStart(3, '0')}`, url: null, status: null, itemIds: [ids[0]] })) };
+  await open(50);
+  await p.evaluate(`document.querySelector('.list-more').click()`);
+  await p.waitFor(`${bookRows} === 230 && document.querySelector('.list-more') === null`, { what: 'all 230 books' });
+});
+
+test('the button of a list stays disabled when "Show more" draws the lists during its request', async () => {
+  await open(50);
+  await p.evaluate(`{
+    const real = window.fetch;
+    window.fetch = (path, init) => (String(path).includes('/entities') ? new Promise((done) => { window.release = () => done(real(path, init)); }) : real(path, init));
+    document.querySelector('.list-more').click();
+    document.getElementById('topic-more').click();
+  }`);
+  await p.waitFor(`${items}.length === 100 && !document.getElementById('topic-more').disabled`, { what: 'second part' });
+  assert.equal(await p.evaluate(`document.querySelector('.list-more').disabled`), true);
+  await p.evaluate(`window.release()`);
+  await p.waitFor(`${bookRows} === 25 && document.querySelector('.list-more') === null`, { what: 'all books' });
+});
+
 test('a server without the parts gives the whole topic and the page shows all of it', async () => {
   mock.state.topicParts = false;
   await open(120);
@@ -88,8 +141,8 @@ test('a part that does not load says so and the button stays for another try', a
   await open(50);
   mock.state.moreFails = true;
   for (const button of ['#topic-more', '.list-more']) {
-    await p.evaluate(`document.getElementById('topic-status').textContent = ''; document.querySelector('${button}').click()`);
-    await p.waitFor(`document.getElementById('topic-status').textContent === 'Could not load more. Try again.' && !document.querySelector('${button}').disabled`, { what: `the message for ${button}` });
+    await p.evaluate(`document.querySelector('${button}').click()`);
+    await p.waitFor(`document.querySelector('${button} + .status').textContent === 'Could not load more. Try again.' && !document.querySelector('${button}').disabled`, { what: `the message beside ${button}` });
   }
   mock.state.moreFails = false;
   await p.evaluate(`document.getElementById('topic-more').click()`);

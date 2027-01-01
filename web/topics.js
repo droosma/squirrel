@@ -139,12 +139,15 @@ async function showTopic(topicId) {
   restore();
 }
 
+/** True when this click on a link replaces the page: not one that opens a new tab or window. */
+const leavesPage = (event, a) => event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && ['', '_self'].includes(a.target);
+
 const ENTITY_WORDS = { book: 'books', skill: 'skills', project: 'repos and projects' };
 
 /**
  * The items and lists of a topic, which come in parts (contract v44). `href` gives the place of an item that an entry names.
  * A topic that fits in one part shows its items in the order they joined it; a larger one shows the newest first.
- * A link that leaves the page keeps the number of parts and the place in the history entry, for the way back.
+ * A link that leaves the page keeps what was loaded and the place in the history entry, for the way back.
  */
 function topicParts(topic, href) {
   const large = Boolean(topic.continuationToken);
@@ -155,7 +158,9 @@ function topicParts(topic, href) {
   let parts = 1;
   const lists = LIST_GROUPS.map(([type, label]) => {
     const entries = [...(topic.entities?.[type] ?? [])];
-    return { type, label, entries, total: topic.entityCounts?.[type] ?? entries.length, token: null, done: false, pages: 0 };
+    const status = el('p', 'status');
+    status.setAttribute('role', 'status');
+    return { type, label, entries, total: topic.entityCounts?.[type] ?? entries.length, token: null, done: false, loading: false, status };
   }).filter((list) => list.entries.length > 0);
 
   const addItems = (items) => {
@@ -181,19 +186,20 @@ function topicParts(topic, href) {
     return addItems(body.items);
   };
 
-  /** Adds entries that the list does not have yet. */
-  const moreEntries = async (list) => {
-    const before = list.entries.length;
+  /** Loads the rest of the list, part by part. What came before a failed part stays. */
+  const allEntries = async (list) => {
     const seen = new Set(list.entries.map((entry) => entry.id));
-    while (!list.done && list.entries.length === before) {
+    while (!list.done) {
       const body = await getTopicEntities(topic.id, list.type, list.token);
       if (!body) return false;
-      list.entries.push(...body.entities.filter((entry) => !seen.has(entry.id)));
+      for (const entry of body.entities) {
+        if (!seen.has(entry.id)) list.entries.push(entry);
+        seen.add(entry.id);
+      }
       list.total = body.entityCount;
       list.token = body.continuationToken;
       list.done = !list.token;
     }
-    list.pages++;
     return true;
   };
 
@@ -225,23 +231,25 @@ function topicParts(topic, href) {
       ul.append(...list.entries.map(entryRow));
       section.append(el('h2', '', list.label), ul);
       if (!list.done && list.total > list.entries.length) {
-        const button = el('button', 'secondary list-more', list.pages === 0 ? `All ${list.total} ${ENTITY_WORDS[list.type]}` : `Show more ${ENTITY_WORDS[list.type]}`);
+        const button = el('button', 'secondary list-more', `All ${list.total} ${ENTITY_WORDS[list.type]}`);
         button.type = 'button';
+        button.disabled = list.loading;
         button.addEventListener('click', async () => {
+          list.loading = true;
           button.disabled = true;
+          list.status.textContent = '';
           const shown = list.entries.length;
-          const ok = await moreEntries(list);
-          $('topic-status').textContent = ok ? '' : 'Could not load more. Try again.';
-          if (!ok) {
-            button.disabled = false;
-            return;
-          }
+          const ok = await allEntries(list);
+          list.loading = false;
           drawLists();
+          list.status.textContent = ok ? '' : 'Could not load more. Try again.';
+          if (!ok) return;
           const next = $('topic-lists').querySelector(`[data-type="${list.type}"]`).querySelectorAll('li')[shown];
           next?.querySelector('a')?.focus({ preventScroll: true });
         });
         section.append(button);
       }
+      section.append(list.status);
       return section;
     }));
   };
@@ -258,11 +266,19 @@ function topicParts(topic, href) {
 
   $('topic-page').addEventListener('click', (event) => {
     const target = event.target.closest('a');
-    if (!target || target.id === 'ask-topic' || target.getAttribute('href').startsWith('#')) return;
+    if (!target || target.id === 'ask-topic' || target.getAttribute('href').startsWith('#') || !leavesPage(event, target)) return;
     history.scrollRestoration = 'manual';
-    const pages = Object.fromEntries(lists.map((list) => [list.type, list.pages]));
-    history.replaceState({ ...history.state, saved: { parts, pages, y: scrollY } }, '');
+    const all = lists.filter((list) => list.done).map((list) => list.type);
+    history.replaceState({ ...history.state, saved: { parts, all, y: scrollY } }, '');
   }, { capture: true });
+
+  // A page that comes back from the back/forward cache is as the reader left it: nothing to restore.
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted || history.state?.saved === undefined) return;
+    const { saved: _, ...state } = history.state;
+    history.replaceState(state, '');
+    history.scrollRestoration = 'auto';
+  });
 
   return {
     large,
@@ -273,9 +289,7 @@ function topicParts(topic, href) {
         if (!await moreItems()) break;
       }
       for (const list of lists) {
-        while (!list.done && list.pages < (saved?.pages?.[list.type] ?? 0)) {
-          if (!await moreEntries(list)) break;
-        }
+        if (saved?.all?.includes(list.type)) await allEntries(list);
       }
       drawLists();
     },

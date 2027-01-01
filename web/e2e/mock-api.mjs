@@ -52,6 +52,7 @@ export const LEARNINGS_FIXTURE = [
 const LATE_MS = Number(process.env.MOCK_DELAY_MS ?? 0);
 
 const partEntry = (entry) => ({ ...entry, itemIds: entry.itemIds.length > 20 ? entry.itemIds.slice(-20).reverse() : entry.itemIds, itemCount: entry.itemIds.length });
+const wholeEntry = (entry) => ({ ...entry, itemCount: entry.itemIds.length });
 
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
@@ -430,7 +431,7 @@ export function createMockApi() {
   function fullItem(item) {
     const { creatorName, article, ...rest } = item;
     const learnings = itemLearnings(item);
-    // Contract v44. `itemTopicsServed: false` is an older server.
+    // Contract v43. `itemTopicsServed: false` is an older server.
     const topics = state.topics.filter((t) => t.itemIds.includes(item.id)).map(({ id, name }) => ({ id, name }));
     return { ...rest, ...(state.itemTopicsServed ? { topics } : {}), hasText: hasText(item), learnings, knownLearnings: learnings && learnings.filter((l) => !l.isNew).length, creator: itemCreator(item) };
   }
@@ -735,7 +736,7 @@ export function createMockApi() {
       const types = first ? Object.entries(detail.entities) : [];
       return send(res, 200, {
         ...detail, items: items.slice(from, before).reverse(), itemCount: items.length, continuationToken: from > 0 ? String(from) : null,
-        entities: Object.fromEntries(types.map(([type, all]) => [type, (all.length > 20 ? [...all].sort((a, b) => b.itemIds.length - a.itemIds.length).slice(0, 20) : all).map(partEntry)])),
+        entities: Object.fromEntries(types.map(([type, all]) => [type, (from > 0 && all.length > 20 ? [...all].sort((a, b) => b.itemIds.length - a.itemIds.length).slice(0, 20) : all).map(from > 0 ? partEntry : wholeEntry)])),
         entityCounts: Object.fromEntries(types.map(([type, all]) => [type, all.length])),
       });
     }
