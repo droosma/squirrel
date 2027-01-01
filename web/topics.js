@@ -4,15 +4,18 @@
 // Every value from the API is set with textContent (D21): a digest with markup shows as text.
 import { itemHref } from './lib/ask.js';
 import { isHttpUrl } from './lib/capture.js';
+import { cardLink, findRow, foldRows, remember, unfolding } from './lib/overview-row.js';
 import { link, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { declineWeb, getResearch, hasWeb, startResearch, stateWords } from './lib/research.js';
 import { mountAir } from './lib/scene.js';
-import { getTopicEntities, getTopicPart, hasResearch, isBusy, LIST_GROUPS, listTopics, orderTopics, requestDigest } from './lib/topics.js';
+import { byLinks, getTopicEntities, getTopicPart, hasResearch, isBusy, linkCount, LIST_GROUPS, listTopics, orderTopics, requestDigest, siteLine } from './lib/topics.js';
 import { showChat } from './research-chat.js';
 import { openQuestionDialog, showResearch } from './research.js';
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 2000;
+const FIRST_ITEMS = 10;
+const FIRST_CHIPS = 12;
 const id = new URLSearchParams(location.search).get('id');
 let webSearch = true; // false for a server that is older than the search for new sources
 
@@ -120,8 +123,9 @@ async function showTopic(topicId) {
   $('topic-learned').hidden = false;
   $('topic-digest').textContent = topic.digest ?? 'No digest yet. Press Build digest on the topics page.';
   const researchId = topic.researchId ?? topic.stoppedResearchId;
-  const parts = topicParts(topic, researchId ? (itemId) => itemHref(itemId) : (itemId) => `#item-${itemId}`);
   const saved = history.state?.saved;
+  const unfolded = new Set(saved?.open);
+  const parts = topicParts(topic, unfolded);
   await parts.load(saved);
   const restore = () => {
     if (saved?.y === undefined || history.state?.saved === undefined) return;
@@ -132,7 +136,7 @@ async function showTopic(topicId) {
   };
   if (researchId) {
     for (const part of document.querySelectorAll('.topic-only')) part.hidden = true;
-    showResearchViews(topic, researchId, parts.large, restore);
+    showResearchViews(topic, researchId, parts.large, unfolded, restore);
     return;
   }
   $('topic-meta').textContent = `${topic.kind} · ${topic.state}`;
@@ -145,36 +149,37 @@ const leavesPage = (event, a) => event.button === 0 && !event.ctrlKey && !event.
 const ENTITY_WORDS = { book: 'books', skill: 'skills', project: 'repos and projects' };
 
 /**
- * The items and lists of a topic, which come in parts (contract v44). `href` gives the place of an item that an entry names.
+ * The items and lists of a topic, which come in parts (contract v44). `unfolded` holds what the reader opened.
  * A topic that fits in one part shows its items in the order they joined it; a larger one shows the newest first.
- * A link that leaves the page keeps what was loaded and the place in the history entry, for the way back.
+ * A link that leaves the page keeps what was loaded, what is open and the place in the history entry, for the way back.
  */
-function topicParts(topic, href) {
+function topicParts(topic, unfolded) {
   const large = Boolean(topic.continuationToken);
   // A server of an earlier release gives no itemCount: it gave all items, in the order to show.
   const first = large || topic.itemCount === undefined ? topic.items : [...topic.items].reverse();
-  const titles = new Map();
+  const known = new Map();
   let token = topic.continuationToken ?? null;
   let parts = 1;
   const lists = LIST_GROUPS.map(([type, label]) => {
     const entries = [...(topic.entities?.[type] ?? [])];
-    const status = el('p', 'status');
-    status.setAttribute('role', 'status');
-    return { type, label, entries, total: topic.entityCounts?.[type] ?? entries.length, token: null, done: false, loading: false, status };
+    return { type, label, entries, total: topic.entityCounts?.[type] ?? entries.length, token: null, done: false, loading: false, chips: new Map() };
   }).filter((list) => list.entries.length > 0);
 
+  const showMore = () => { $('topic-more').hidden = !token || (!unfolded.has('items') && known.size > FIRST_ITEMS); };
+  const foldItems = foldRows($('topic-all'), $('topic-items'), FIRST_ITEMS, unfolded, 'items', showMore);
+
   const addItems = (items) => {
-    const added = items.filter((item) => !titles.has(item.id)).map((item) => {
-      titles.set(item.id, item.title);
-      const li = el('li', 'item');
+    const added = items.filter((item) => !known.has(item.id)).map((item) => {
+      known.set(item.id, item);
+      const li = el('li', 'item row');
       li.id = `item-${item.id}`;
-      const heading = el('h3');
-      heading.append(isHttpUrl(item.url) ? link(item.title, item.url) : item.title);
-      li.append(heading);
+      const card = el('div', 'row-card');
+      card.append(cardLink(itemHref(item.id), null, item.title || item.url || '(no title)', el('span', 'row-line', siteLine(item))));
+      li.append(card);
       return li;
     });
     $('topic-items').append(...added);
-    $('topic-more').hidden = !token;
+    foldItems();
     return added;
   };
 
@@ -203,55 +208,96 @@ function topicParts(topic, href) {
     return true;
   };
 
-  const entryRow = (entry) => {
-    const li = el('li', 'item');
-    const heading = el('h3');
-    heading.append(entry.url && isHttpUrl(entry.url) ? link(entry.name, entry.url) : entry.name);
-    li.append(heading);
-    if (entry.status) li.append(el('p', 'meta', entry.status));
+  /** What a chip unfolds: the status and own page of the entry, and the links that name it. */
+  const fillPanel = (panel, entry) => {
+    const own = entry.url && isHttpUrl(entry.url);
+    const about = el('p', 'quiet-text about', entry.status ?? '');
+    if (own) about.append(entry.status ? ' · ' : '', link('Its own page', entry.url));
     // Only an item that the page has loaded has a title; the others are a number until "Show more" brings them.
-    const known = entry.itemIds.filter((itemId) => titles.has(itemId));
-    const rest = (entry.itemCount ?? entry.itemIds.length) - known.length;
-    const items = el('p', 'meta', known.length > 0 ? 'Items: ' : `${rest} ${rest === 1 ? 'item' : 'items'}`);
-    known.forEach((itemId, i) => {
-      if (i > 0) items.append(', ');
-      items.append(link(titles.get(itemId), href(itemId)));
-    });
-    if (known.length > 0 && rest > 0) items.append(` and ${rest} more`);
-    li.append(items);
-    return li;
+    const named = entry.itemIds.filter((itemId) => known.has(itemId));
+    const rest = linkCount(entry) - named.length;
+    const rows = el('ul', 'finds');
+    rows.append(...named.map((itemId) => {
+      const item = known.get(itemId);
+      return findRow(itemHref(itemId), null, item.title || item.url || '(no title)', el('span', 'row-line', siteLine(item)));
+    }));
+    const more = rest > 0 ? el('p', 'quiet-text rest', named.length > 0 ? `and ${rest} more` : `${rest} ${rest === 1 ? 'link' : 'links'}`) : '';
+    panel.replaceChildren(...(entry.status || own ? [about] : []), rows, more);
   };
 
-  const drawLists = () => {
-    $('topic-lists').replaceChildren(...lists.map((list) => {
-      const section = el('section');
-      section.dataset.type = list.type;
-      const ul = el('ul', 'items');
-      ul.setAttribute('aria-label', list.label);
-      ul.append(...list.entries.map(entryRow));
-      section.append(el('h2', '', list.label), ul);
-      if (!list.done && list.total > list.entries.length) {
-        const button = el('button', 'secondary list-more', `All ${list.total} ${ENTITY_WORDS[list.type]}`);
-        button.type = 'button';
-        button.disabled = list.loading;
-        button.addEventListener('click', async () => {
-          list.loading = true;
-          button.disabled = true;
-          list.status.textContent = '';
-          const shown = list.entries.length;
-          const ok = await allEntries(list);
-          list.loading = false;
-          drawLists();
-          list.status.textContent = ok ? '' : 'Could not load more. Try again.';
-          if (!ok) return;
-          const next = $('topic-lists').querySelector(`[data-type="${list.type}"]`).querySelectorAll('li')[shown];
-          next?.querySelector('a')?.focus({ preventScroll: true });
-        });
-        section.append(button);
+  const newChip = (list, entry) => {
+    const key = `chip:${list.type}:${entry.id ?? entry.name}`;
+    const li = el('li');
+    const chip = el('button', 'chip', entry.name);
+    const count = el('b');
+    chip.append(' ', count);
+    const panel = el('div', 'chip-panel');
+    panel.id = `chip-${list.type}-${list.chips.size}`;
+    li.append(chip, panel);
+    unfolding(chip, panel, unfolded.has(key), (open) => {
+      remember(unfolded, key, open);
+      panel.hidden = !open;
+    });
+    return { li, count, panel };
+  };
+
+  const drawList = (list) => {
+    const key = `list:${list.type}`;
+    const open = unfolded.has(key);
+    byLinks(list.entries).forEach((entry, i) => {
+      let chip = list.chips.get(entry.id ?? entry.name);
+      if (!chip) {
+        chip = newChip(list, entry);
+        list.chips.set(entry.id ?? entry.name, chip);
       }
-      section.append(list.status);
-      return section;
-    }));
+      chip.count.textContent = String(linkCount(entry));
+      fillPanel(chip.panel, entry);
+      chip.li.hidden = !open && i >= FIRST_CHIPS;
+      // A node that moves loses the focus, so only one that is out of place moves.
+      if (list.ul.children[i] !== chip.li) list.ul.insertBefore(chip.li, list.ul.children[i] ?? null);
+    });
+    const total = Math.max(list.total, list.entries.length);
+    list.button.hidden = total <= FIRST_CHIPS && list.entries.length >= total;
+    list.button.textContent = open ? 'Show fewer' : `All ${total}`;
+    list.button.setAttribute('aria-expanded', String(open));
+  };
+
+  /** Shows all chips of a list, after it loaded those that the topic did not give. */
+  const openList = async (list) => {
+    list.loading = true;
+    list.button.setAttribute('aria-disabled', 'true');
+    list.status.textContent = '';
+    const ok = await allEntries(list);
+    list.loading = false;
+    list.button.removeAttribute('aria-disabled');
+    if (ok) unfolded.add(`list:${list.type}`);
+    else list.status.textContent = 'Could not load more. Try again.';
+    drawList(list);
+  };
+
+  const buildList = (list) => {
+    const section = el('section');
+    section.dataset.type = list.type;
+    const box = el('div', 'row-card');
+    list.ul = el('ul', 'entry-chips');
+    list.ul.id = `entries-${list.type}`;
+    list.ul.setAttribute('aria-label', list.label);
+    list.button = el('button', 'secondary list-more');
+    list.button.type = 'button';
+    list.button.setAttribute('aria-controls', list.ul.id);
+    list.button.addEventListener('click', () => {
+      if (list.loading) return;
+      const key = `list:${list.type}`;
+      if (!unfolded.has(key)) return openList(list);
+      unfolded.delete(key);
+      drawList(list);
+    });
+    list.status = el('p', 'status');
+    list.status.setAttribute('role', 'status');
+    box.append(list.ul, list.button, list.status);
+    section.append(el('h2', '', list.label), box);
+    drawList(list);
+    return section;
   };
 
   $('topic-more').addEventListener('click', async () => {
@@ -260,7 +306,7 @@ function topicParts(topic, href) {
     $('topic-more').disabled = false;
     $('topic-status').textContent = added ? '' : 'Could not load more. Try again.';
     if (!added) return;
-    drawLists();
+    lists.forEach(drawList);
     added[0]?.querySelector('a')?.focus({ preventScroll: true });
   });
 
@@ -268,8 +314,7 @@ function topicParts(topic, href) {
     const target = event.target.closest('a');
     if (!target || target.id === 'ask-topic' || target.getAttribute('href').startsWith('#') || !leavesPage(event, target)) return;
     history.scrollRestoration = 'manual';
-    const all = lists.filter((list) => list.done).map((list) => list.type);
-    history.replaceState({ ...history.state, saved: { parts, all, y: scrollY } }, '');
+    history.replaceState({ ...history.state, saved: { parts, open: [...unfolded], y: scrollY } }, '');
   }, { capture: true });
 
   // A page that comes back from the back/forward cache is as the reader left it: nothing to restore.
@@ -289,9 +334,9 @@ function topicParts(topic, href) {
         if (!await moreItems()) break;
       }
       for (const list of lists) {
-        if (saved?.all?.includes(list.type)) await allEntries(list);
+        if (unfolded.has(`list:${list.type}`) && !await allEntries(list)) unfolded.delete(`list:${list.type}`);
       }
-      drawLists();
+      $('topic-lists').replaceChildren(...lists.map(buildList));
     },
   };
 }
@@ -300,7 +345,7 @@ function topicParts(topic, href) {
  * The research page of a topic and its chat (&view=chat), in one document: the research page stays as it is while the
  * chat shows, so Back returns to the same place on it.
  */
-function showResearchViews(topic, researchId, large, restore) {
+function showResearchViews(topic, researchId, large, unfolded, restore) {
   const page = `/topics.html?id=${encodeURIComponent(topic.id)}`;
   const dock = $('ask-topic');
   dock.href = `${page}&view=chat`;
@@ -351,6 +396,7 @@ function showResearchViews(topic, researchId, large, restore) {
     chat = null;
     if (!research) {
       research = showResearch($('research'), researchId, {
+        unfolded,
         onShown: () => { shown = true; returnToPlace(); restore(); },
         onState: (next) => {
           stopped = next.stopped;

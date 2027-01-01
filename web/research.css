@@ -2,7 +2,20 @@
 
 .head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; margin-left: auto; }
 #topic-list .saved-head { flex-wrap: wrap; align-items: center; margin-bottom: 0.75rem; }
-#topic-more, .list-more { margin-top: 0.75rem; }
+#topic-more, .show-all, .list-more { margin-top: 0.75rem; min-height: 2.75rem; }
+/* The short rows of the overview (#1157), one below the other. The number of a source takes the place of the icon. */
+.items.short { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.items.short .row-link { padding-right: 0; }
+.items.short .row-link > .number { flex: none; align-self: flex-start; }
+/* One box per list, with a chip per entry. An open chip takes a line of its own, with its links below it. */
+.entry-chips { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.entry-chips > li { min-width: 0; max-width: 100%; }
+.entry-chips > li:has(> [aria-expanded="true"]) { flex-basis: 100%; }
+.entry-chips .chip { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.entry-chips .chip[aria-expanded="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.chip-panel { overflow-wrap: anywhere; }
+.chip-panel p { margin: 0.25rem 0 0; }
+#topic-lists .list-more { align-self: flex-start; }
 
 .lamp { flex: none; width: 12px; height: 16px; margin-right: -4px; border-radius: 5px; background: radial-gradient(circle at 50% 60%, #fff3c4, #ffb13d 60%, #c9791b); box-shadow: 0 0 12px 3px rgba(255, 177, 61, 0.55), 0 0 0 1px rgba(80, 46, 8, 0.5); }
 
@@ -57,14 +70,17 @@
 /* The lines leave room for the tap area of a marker, so that it does not cover the marker above or below. */
 #research .said { white-space: pre-wrap; line-height: 2; }
 #research .quiet-text { margin-top: 0.25rem; font-size: 0.9rem; color: var(--muted); }
-.finds, .open-questions { list-style: none; margin: 0; padding: 0; }
-.finds li, .open-questions li { padding: 0.75rem 0; border-top: 1px solid var(--border); }
-.finds li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; }
+/* The answer and the findings are in normal letters; other pages set `.said` in italics. */
+#research .said { font-style: normal; }
+#research .finds, .open-questions { list-style: none; margin: 0; padding: 0; }
+#research .finds li, .open-questions li { padding: 0.75rem 0; border-top: 1px solid var(--border); }
+#research .finds li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; }
+#research .finds .finds-box { margin-top: 0.25rem; white-space: normal; }
 #research .finds .why { margin-top: 0.25rem; color: var(--muted); }
 /* In the middle of the first line of the finding. */
-.finds .gem { align-self: start; justify-content: center; height: 2em; }
-:is(.finds, .open-questions) li:first-child { border: 0; padding-top: 0; }
-:is(.finds, .open-questions) li:last-child { padding-bottom: 0; }
+#research .finds .gem { align-self: start; justify-content: center; height: 2em; }
+:is(#research .finds, .open-questions) li:first-child { border: 0; padding-top: 0; }
+:is(#research .finds, .open-questions) li:last-child { padding-bottom: 0; }
 .research-new { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.75rem; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--card); }
 .research-new:empty { padding: 0; border: 0; }
 .research-new button { min-height: 2.75rem; }
@@ -76,8 +92,6 @@ button.number { --raise: none; --press: none; position: relative; text-shadow: n
 button.number::after { content: ""; position: absolute; inset: -4px -3px; }
 button.number:active:not(:disabled) { transform: none; }
 .removed-source { font-size: 0.875rem; color: var(--muted); }
-.source h3 .number { margin-right: 0.4rem; }
-#research .source .meta { padding-right: 0; }
 /* New sources (contract v19): one card each, above the sources. */
 .fresh, .fresh-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
 .fresh { margin-top: 1.5rem; }
