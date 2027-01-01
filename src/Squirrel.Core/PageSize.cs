@@ -14,7 +14,7 @@ public static class PageSize
         string name = "pageSize", string code = "invalid-page-size")
     {
         error = null;
-        if (values(name) is not [var value, ..] || value.Length == 0)
+        if (values(name).FirstOrDefault() is not { Length: > 0 } value)
         {
             return defaultSize;
         }
