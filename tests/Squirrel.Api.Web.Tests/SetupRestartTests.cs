@@ -20,7 +20,7 @@ namespace Squirrel.Tests;
 
 /// <summary>A setup step does not restart the host; apply does, and the session stays (capture contract v16, D120).</summary>
 [Trait("Backend", "Postgres")]
-public sealed class SetupRestartTests : IAsyncLifetime
+public sealed class SetupRestartTests : IAsyncLifetime, IDisposable
 {
     private readonly PostgreSqlContainer server = new PostgreSqlBuilder("postgres:17").Build();
     private readonly TempFolder keyFolder = new("key");
@@ -33,6 +33,9 @@ public sealed class SetupRestartTests : IAsyncLifetime
         await File.WriteAllBytesAsync(keyFile, new byte[32]);
     }
 
+    // xUnit calls this also when InitializeAsync fails, and then does not call DisposeAsync (#1283).
+    public void Dispose() => keyFolder.Dispose();
+
     public async Task DisposeAsync()
     {
         foreach (var disposable in Enumerable.Reverse(disposables))
@@ -40,7 +43,6 @@ public sealed class SetupRestartTests : IAsyncLifetime
             disposable.Dispose();
         }
 
-        keyFolder.Dispose();
         await server.DisposeAsync();
     }
 

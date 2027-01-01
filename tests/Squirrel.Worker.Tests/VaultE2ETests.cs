@@ -26,7 +26,7 @@ namespace Squirrel.Tests;
 /// Claude Code, the page fetch and Microsoft are fakes. The move is what an export and an import leave: all but the OneDrive connection.
 /// </summary>
 [Trait("Backend", "Postgres")]
-public partial class VaultE2ETests : IAsyncLifetime
+public partial class VaultE2ETests : IAsyncLifetime, IDisposable
 {
     private const string Me = "github:42";
     private const string Other = "github:43";
@@ -54,9 +54,11 @@ public partial class VaultE2ETests : IAsyncLifetime
         await db.Database.MigrateAsync();
     }
 
+    // xUnit calls this also when InitializeAsync fails, and then does not call DisposeAsync (#1283).
+    public void Dispose() => keys.Dispose();
+
     public Task DisposeAsync()
     {
-        keys.Dispose();
         return Task.CompletedTask;
     }
 

@@ -24,7 +24,7 @@ namespace Squirrel.Tests;
 /// </summary>
 [Trait("Backend", "Postgres")]
 [Collection("Rerun")]
-public partial class RerunTests : IAsyncLifetime
+public partial class RerunTests : IAsyncLifetime, IDisposable
 {
     private readonly TempFolder keys = new("rerun");
     /// <summary>The step that version 2 runs from.</summary>
@@ -71,12 +71,14 @@ public partial class RerunTests : IAsyncLifetime
         worker = await StartWorkerAsync();
     }
 
+    // xUnit calls this also when InitializeAsync fails, and then does not call DisposeAsync (#1283).
+    public void Dispose() => keys.Dispose();
+
     public async Task DisposeAsync()
     {
         await worker.StopAsync();
         worker.Dispose();
         factory.Dispose();
-        keys.Dispose();
         await using var connection = new Npgsql.NpgsqlConnection(connectionString);
         Npgsql.NpgsqlConnection.ClearPool(connection);
     }
