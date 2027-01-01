@@ -11,8 +11,13 @@
 .entry-chips { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .entry-chips > li { min-width: 0; max-width: 100%; }
 .entry-chips > li:has(> [aria-expanded="true"]) { flex-basis: 100%; }
-.entry-chips .chip { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.entry-chips .chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding-right: 0.5rem; text-align: left; }
+.entry-chips .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The number of links: a small muted count in a pill of its own (#1284). */
+.entry-chips .chip b { flex: none; min-width: 1.6rem; padding: 0.1rem 0.4rem; border-radius: 999px; background: var(--bg2); color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; text-align: center; }
 .entry-chips .chip[aria-expanded="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+/* An open chip has a line of its own, so it shows the whole name. */
+.entry-chips .chip[aria-expanded="true"] span { white-space: normal; overflow-wrap: anywhere; }
 .chip-panel { overflow-wrap: anywhere; }
 .chip-panel p { margin: 0.25rem 0 0; }
 #topic-lists .list-more { align-self: flex-start; }
