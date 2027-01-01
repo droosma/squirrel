@@ -431,6 +431,7 @@ public abstract class KnowledgeStoreContract
         await k.AddLinkAsync(Me, new KnowledgeLink(KnowledgeModel.CreatedBy, "d", book.Id, "model"), Ct);
         await k.AddLinkAsync(Me, new KnowledgeLink(KnowledgeModel.CreatedBy, "e", book.Id, "model"), Ct);
         await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "c", other.Id, "model"), Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("same-as", other.Id, book.Id, "model"), Ct);
 
         var first = await k.ListEntityTopicItemsAsync(Me, topic.Id, book.Id, null, 3, Ct);
         var second = await k.ListEntityTopicItemsAsync(Me, topic.Id, book.Id, first.ContinuationToken, 3, Ct);
