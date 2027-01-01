@@ -261,6 +261,7 @@ public sealed class ScreenFlowTests : IDisposable
 
         builder.Services.AddSingleton<IClaudeCli>(Recognises());
         using var host = builder.Build();
+        await host.Services.GetServices<IHostedService>().OfType<WorkFolderCleanup>().Single().StartingAsync(Ct);
         var item = Items.New("a", url: "https://www.instagram.com/reel/Abcde12345/") with { SourceType = SourceTypes.Instagram };
         await host.Services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(item, Ct);
         await host.Services.GetRequiredService<IContentStore>().SaveAsync(item.Id, Artifacts.Text, "A caption.", Ct);

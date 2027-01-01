@@ -87,7 +87,7 @@ public static class WorkFolders
             .Sum(f => f.Length);
 
     // Outside Linux (a developer computer) the temporary folder belongs to one user.
-    private static uint CurrentUser() => OperatingSystem.IsLinux() ? geteuid() : 0;
+    private static uint CurrentUser() => OperatingSystem.IsLinux() ? geteuid() : 0; // no-test: the tests run on Linux
 
     private static bool IsOwnedBy(string path, uint user)
     {
