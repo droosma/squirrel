@@ -272,6 +272,19 @@ public class McpTests : IClassFixture<McpTests.Host>
         Assert.Contains("\"book\"", get);
         Assert.Contains("\"project\"", get);
 
+        var (partError, part) = await Call(token, "get_topic", new { id = topic.Id, limit = 1 });
+        Assert.False(partError);
+        Assert.Contains("\"itemCount\":2", part);
+        Assert.DoesNotContain(first, part.Split("\"items\":")[1].Split("\"itemCount\"")[0]);
+        var next = JsonDocument.Parse(part.Split('\n', 2)[1]).RootElement.GetProperty("continuationToken").GetString();
+        var (_, rest) = await Call(token, "get_topic", new { id = topic.Id, limit = 1, continuationToken = next });
+        Assert.Contains(first, rest);
+        var (typeError, books) = await Call(token, "get_topic", new { id = topic.Id, type = "book" });
+        Assert.False(typeError);
+        Assert.Contains("\"entityCount\":1", books);
+        Assert.Matches("""field=\\"name\\" source=\\"model-generated\\" boundary=\\"[0-9a-f]{8}\\">\\nSome Book""", books);
+        Assert.DoesNotContain("octo/squirrel", books);
+
         var (missingError, missing) = await Call(token, "get_topic", new { id = "nope" });
         Assert.True(missingError);
         Assert.Contains("not-found: No topic with id 'nope'.", missing);

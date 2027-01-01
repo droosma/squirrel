@@ -2,6 +2,7 @@
 
 .head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; margin-left: auto; }
 #topic-list .saved-head { flex-wrap: wrap; align-items: center; margin-bottom: 0.75rem; }
+#topic-more, .list-more { margin-top: 0.75rem; }
 
 .lamp { flex: none; width: 12px; height: 16px; margin-right: -4px; border-radius: 5px; background: radial-gradient(circle at 50% 60%, #fff3c4, #ffb13d 60%, #c9791b); box-shadow: 0 0 12px 3px rgba(255, 177, 61, 0.55), 0 0 0 1px rgba(80, 46, 8, 0.5); }
 

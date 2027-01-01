@@ -1,4 +1,4 @@
-# Capture contract v43
+# Capture contract v44
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file.
@@ -8,6 +8,61 @@ Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/p
 
 Targets: the self-hosted host implements every endpoint.
 Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v44
+
+v44 gives a topic in parts, so that the page of a large topic stays usable on a phone ([#1268](https://github.com/droosma/squirrel/issues/1268)): the parameters `limit` and `continuationToken` of `GET /api/topics/{id}`, the new route `GET /api/topics/{id}/entities` and new parameters of the MCP tool `get_topic`.
+It is additive on the HTTP routes: a request without `limit` is answered as in v43, and the `schemaVersion` of capture bodies stays 2.
+Only `get_topic` answers in parts also without `limit`.
+Self-hosted host only (D47).
+
+### GET /api/topics/{id} in parts (v44)
+
+| Parameter | Meaning |
+|---|---|
+| `limit` | The most items in one part: a whole number from 1. A value above 200 counts as 200. |
+| `continuationToken` | The value of `continuationToken` of the part before. Only together with `limit`. |
+
+An empty value counts as absent.
+A `limit` that is not a whole number from 1, and a `continuationToken` without `limit`, give 400 `invalid-limit`.
+A `continuationToken` that the server did not give gives 400 `invalid-continuation-token`.
+
+With `limit` the answer has the fields of the answer without `limit`, with these changes:
+
+| Field | Meaning |
+|---|---|
+| `items` | At most `limit` items, the one that joined the topic last first. |
+| `itemCount` | The number of all items of the topic. |
+| `continuationToken` | The token for the next part, with older items, or null when there is none. |
+| `entities` | For each type at most 20 entities. A type with more has the 20 that the most items of the topic name, most first. A type with at most 20 has all of them, in the order of the answer without `limit`. |
+| `entities.<type>[].itemIds` | At most 20 ids. With more than 50 entities in the answer, each one has at most the whole part of 1,000 divided by that number (at least 1), so that the answer stays small. |
+| `entities.<type>[].itemCount` | The number of items of the topic that name the entity. |
+| `entityCounts` | For each type of `entities` the number of all entities of the topic of that type. |
+
+When an entity has more ids than it gets, it gets the ones that joined the topic last, last first.
+Else its ids are as in the answer without `limit`.
+A part with a `continuationToken` in the request has empty `entities` and `entityCounts`.
+An item that joins the topic between two parts is in no later part: a read from the first part shows it.
+So the parts of one read give each item once.
+A server of an earlier release ignores both parameters and answers without `itemCount`, `continuationToken` and `entityCounts`: a client then has the whole topic.
+
+### GET /api/topics/{id}/entities (v44)
+
+All entities of one type of the topic, in parts, in the order of their names (lower case, by code point), then by id.
+A client that shows the 20 of `entities` already skips their ids.
+
+| Parameter | Meaning |
+|---|---|
+| `type` | Required: `book`, `skill`, `project`, `person`, `organisation` or `concept`. Else 400 `invalid-type`. |
+| `limit` | As above. Without it: 50. |
+| `continuationToken` | The value of `continuationToken` of the part before. |
+
+The answer is `{ "entities": [{ "id", "name", "url", "status", "itemIds", "itemCount" }], "entityCount", "continuationToken" }`.
+`entityCount` is the number of all entities of the type, and `continuationToken` is null in the last part.
+`itemIds` follow the rule above, for the entities of the part.
+A new entity between two parts moves no other one, so no entity comes twice.
+An entity that is renamed or merged between two parts can be missed or come twice: a read from the first part is right again.
+401, 403, 404, `invalid-limit` and `invalid-continuation-token` as for the topic route.
 
 ## What is new in v43
 
@@ -1705,6 +1760,8 @@ The `entities` object groups by type (`book`, `skill`, `project`, `person`, `org
 `url` and `status` (`confirmed`, `unconfirmed`, `unverified`) are null when not set.
 404 `not-found`.
 
+**(v44)** With `limit` the answer comes in parts ("GET /api/topics/{id} in parts (v44)").
+
 **(v18)** Both routes also return `researchId` and `stoppedResearchId` (see "`researchId` and `stoppedResearchId` on the topic routes (v18)").
 
 ### POST /api/topics/digest (v7)
@@ -1779,7 +1836,7 @@ A client sends `tag`, `status` and `sourceType`; the server ignores an unknown n
 | `get_item` | `id` | The item as `GET /api/captures/{id}`. |
 | `list_tags` | none | The tags as `GET /api/tags`. |
 | `list_topics` | `state` (`proposed`, `active` or `archived`; omitted: all states, as `GET /api/topics`) | The topics with item counts and a digest preview, as `GET /api/topics`. |
-| `get_topic` | `id` | The topic with its digest, items, and entities grouped by type (book, skill, project and others) with `status`, as `GET /api/topics/{id}`. |
+| `get_topic` | `id`, **(v44)** `limit` (number, optional; default 50, max 200), `continuationToken`, `type` | The topic with its digest, items, and entities grouped by type (book, skill, project and others) with `status`, as `GET /api/topics/{id}` with `limit` (v44). With `type`: the entities of that type, as `GET /api/topics/{id}/entities`. |
 | `recall` | **(v9)** `q`, `limit` (number, optional; default 20, max 50) | The ranked recall evidence as `GET /api/recall`: items, claims, entities and topics with scores, `matchedIn` and excerpts, one response shape for the PWA, this tool and the asks job. Titles, excerpts, claim text and entity and topic names are wrapped in the untrusted-content envelope. |
 | `list_queue` | **(v10)** `topic`, `tag` (one string), `sort` (`newest` or `oldest`), `continuationToken` | The caller's unread, settled queue entries with summaries and time estimates, as `GET /api/queue`. Titles, summaries and tags are wrapped in the untrusted-content envelope. |
 | `list_asks` | **(v11)** `continuationToken` | The caller's kept asks, newest first, as `GET /api/asks`. The fields in "MCP tools `list_asks` and `get_ask`" are wrapped in the untrusted-content envelope. |

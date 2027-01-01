@@ -44,6 +44,15 @@ internal static class KeysetToken
     /// <summary>Like <see cref="Decode(CaptureQuery, string)"/>, for the ask list.</summary>
     public static Position DecodeAsks(string token) => Decode(AskFingerprint, token);
 
+    /// <summary>The token after the part that ends with the topic link of this number.</summary>
+    public static string EncodeTopicItems(long link) => link.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The link number that the next part stays below. Without a token: above every link.</summary>
+    public static long DecodeTopicItems(string? token) =>
+        token is null ? long.MaxValue
+        : long.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var link) ? link
+        : throw new InvalidContinuationTokenException();
+
     public static string Encode(LearningQuery query, int sources, int links, string createdAt, string id) =>
         Encode(Fingerprint(query), createdAt, string.Create(CultureInfo.InvariantCulture, $"{sources},{links},{id}"));
 

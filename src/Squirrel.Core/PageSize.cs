@@ -10,10 +10,11 @@ public static class PageSize
     /// Reads <c>pageSize</c> from the query string. Absent or empty gives <paramref name="defaultSize"/>; a positive whole number above
     /// <paramref name="maxSize"/>, however large, is capped. Any other value gives null and the <c>invalid-page-size</c> error.
     /// </summary>
-    public static int? Parse(Func<string, IReadOnlyList<string>> values, int defaultSize, int maxSize, out ErrorResponse? error)
+    public static int? Parse(Func<string, IReadOnlyList<string>> values, int defaultSize, int maxSize, out ErrorResponse? error,
+        string name = "pageSize", string code = "invalid-page-size")
     {
         error = null;
-        if (values("pageSize") is not [var value, ..] || value.Length == 0)
+        if (values(name) is not [var value, ..] || value.Length == 0)
         {
             return defaultSize;
         }
@@ -24,7 +25,7 @@ public static class PageSize
             return (int)BigInteger.Min(number, maxSize);
         }
 
-        error = new ErrorResponse("invalid-page-size", $"pageSize must be a whole number from 1 to {maxSize}.");
+        error = new ErrorResponse(code, $"{name} must be a whole number from 1 to {maxSize}.");
         return null;
     }
 }

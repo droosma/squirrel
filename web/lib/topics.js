@@ -1,4 +1,4 @@
-// Topics (docs/capture-contract.md v7): GET /api/topics, GET /api/topics/{id}, POST /api/topics/digest.
+// Topics (docs/capture-contract.md v7 and v44): GET /api/topics, GET /api/topics/{id}, GET /api/topics/{id}/entities, POST /api/topics/digest.
 // The PWA keeps no topic state of its own: everything comes from these routes.
 
 /** The entity types shown as lists on a topic page, in this order. */
@@ -30,8 +30,17 @@ export async function listTopics(fetchFn = fetch) {
   return Array.isArray(body?.topics) ? body : null;
 }
 
-/** The topic detail, or null. */
-export const getTopic = (id, fetchFn = fetch) => get(`/api/topics/${encodeURIComponent(id)}`, fetchFn);
+/** The topic with its newest 50 items (contract v44). A server of an earlier release gives the whole topic. */
+export function getTopicPart(id, { token = null } = {}, fetchFn = fetch) {
+  const query = new URLSearchParams({ limit: '50', ...(token ? { continuationToken: token } : {}) });
+  return get(`/api/topics/${encodeURIComponent(id)}?${query}`, fetchFn);
+}
+
+/** { entities, entityCount, continuationToken } of one type of a topic, or null (contract v44). */
+export function getTopicEntities(id, type, token = null, fetchFn = fetch) {
+  const query = new URLSearchParams({ type, limit: '200', ...(token ? { continuationToken: token } : {}) });
+  return get(`/api/topics/${encodeURIComponent(id)}/entities?${query}`, fetchFn);
+}
 
 /** POST /api/topics/digest. Returns { runId, status }, or null on any error. */
 export async function requestDigest(fetchFn = fetch) {

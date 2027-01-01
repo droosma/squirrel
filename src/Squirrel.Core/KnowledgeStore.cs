@@ -141,6 +141,9 @@ public static class EntityStatus
     public static readonly IReadOnlyList<string> All = [Confirmed, Unconfirmed, Unverified];
 }
 
+/// <summary>One part of the items of a topic, the one that joined last first. <c>Total</c> counts all items of the topic.</summary>
+public sealed record TopicItemPage(IReadOnlyList<CaptureItem> Items, string? ContinuationToken, int Total);
+
 /// <summary>A typed edge between two nodes. <c>SourceItemId</c> is the item that is the evidence, null for an owner action.</summary>
 public sealed record KnowledgeLink(string Kind, string FromId, string ToId, string Origin, string? SourceItemId = null, double? Confidence = null);
 
@@ -228,6 +231,15 @@ public interface IKnowledgeStore
 
     /// <summary>The items linked to the topic (<c>item-topic</c>) after the item <paramref name="afterItemId"/>, in the order they joined the topic. All of them when it is null or no longer linked.</summary>
     Task<IReadOnlyList<CaptureItem>> ListItemsAfterAsync(KnowledgeOwner owner, string topicId, string? afterItemId, CancellationToken cancellationToken);
+
+    /// <summary>The ids of the items linked to the topic, in the order they joined the topic.</summary>
+    Task<IReadOnlyList<string>> ListTopicItemIdsAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// At most <paramref name="limit"/> items of the topic, the one that joined last first, after the part that gave <paramref name="continuationToken"/>.
+    /// Throws <see cref="InvalidContinuationTokenException"/> when the store cannot read the continuation token.
+    /// </summary>
+    Task<TopicItemPage> ListTopicItemsAsync(KnowledgeOwner owner, string topicId, string? continuationToken, int limit, CancellationToken cancellationToken);
 
     /// <summary>The items of the scope with a summary and no <c>item-topic</c> link of the scope's owner.</summary>
     Task<int> CountItemsWithoutTopicAsync(OwnerScope scope, CancellationToken cancellationToken);

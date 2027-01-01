@@ -51,6 +51,8 @@ export const LEARNINGS_FIXTURE = [
 
 const LATE_MS = Number(process.env.MOCK_DELAY_MS ?? 0);
 
+const partEntry = (entry) => ({ ...entry, itemIds: entry.itemIds.slice(-20).reverse(), itemCount: entry.itemIds.length });
+
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
@@ -428,7 +430,7 @@ export function createMockApi() {
   function fullItem(item) {
     const { creatorName, article, ...rest } = item;
     const learnings = itemLearnings(item);
-    // Contract v43. `itemTopicsServed: false` is an older server.
+    // Contract v44. `itemTopicsServed: false` is an older server.
     const topics = state.topics.filter((t) => t.itemIds.includes(item.id)).map(({ id, name }) => ({ id, name }));
     return { ...rest, ...(state.itemTopicsServed ? { topics } : {}), hasText: hasText(item), learnings, knownLearnings: learnings && learnings.filter((l) => !l.isNew).length, creator: itemCreator(item) };
   }
@@ -708,11 +710,34 @@ export function createMockApi() {
       }));
       return send(res, 200, { topics, digestRun: state.digestRun && { id: state.digestRun.id, status: state.digestRun.status } });
     }
+    const entitiesOf = /^\/api\/topics\/([^/]+)\/entities$/.exec(url.pathname);
+    if (req.method === 'GET' && entitiesOf) {
+      if (state.moreFails) return send(res, 500, { error: 'mock', message: 'Failed.' });
+      const t = state.topics.find((x) => x.id === decodeURIComponent(entitiesOf[1]));
+      if (!t) return send(res, 404, { error: 'not-found', message: 'No such topic.' });
+      const all = [...(t.entities?.[url.searchParams.get('type')] ?? [])].sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1));
+      const from = Number(url.searchParams.get('continuationToken') ?? 0);
+      const to = from + Number(url.searchParams.get('limit') ?? 50);
+      return send(res, 200, { entities: all.slice(from, to).map(partEntry), entityCount: all.length, continuationToken: to < all.length ? String(to) : null });
+    }
     if (req.method === 'GET' && url.pathname.startsWith('/api/topics/') && id !== 'digest') {
       const t = state.topics.find((x) => x.id === id);
       if (!t) return send(res, 404, { error: 'not-found', message: 'No such topic.' });
       const items = t.itemIds.filter((i) => state.items.has(i)).map((i) => ({ id: i, title: state.items.get(i).title ?? state.items.get(i).url, url: state.items.get(i).url, capturedAt: state.items.get(i).capturedAt }));
-      return send(res, 200, { ...(state.researchServed ? researchIds(t.id) : {}), id: t.id, name: t.name, kind: t.kind ?? 'topic', state: t.state ?? 'active', description: t.description ?? null, digest: t.digest ?? null, items, entities: t.entities ?? {} });
+      const detail = { ...(state.researchServed ? researchIds(t.id) : {}), id: t.id, name: t.name, kind: t.kind ?? 'topic', state: t.state ?? 'active', description: t.description ?? null, digest: t.digest ?? null, items, entities: t.entities ?? {} };
+      // Contract v44 parts. `topicParts: false` is a server of an earlier release, which ignores the query.
+      const limit = Number(url.searchParams.get('limit'));
+      if (!limit || state.topicParts === false) return send(res, 200, detail);
+      const before = Number(url.searchParams.get('continuationToken') ?? items.length);
+      const from = Math.max(0, before - limit);
+      const first = !url.searchParams.has('continuationToken');
+      if (!first && state.moreFails) return send(res, 500, { error: 'mock', message: 'Failed.' });
+      const types = first ? Object.entries(detail.entities) : [];
+      return send(res, 200, {
+        ...detail, items: items.slice(from, before).reverse(), itemCount: items.length, continuationToken: from > 0 ? String(from) : null,
+        entities: Object.fromEntries(types.map(([type, all]) => [type, (all.length > 20 ? [...all].sort((a, b) => b.itemIds.length - a.itemIds.length).slice(0, 20) : all).map(partEntry)])),
+        entityCounts: Object.fromEntries(types.map(([type, all]) => [type, all.length])),
+      });
     }
     if (req.method === 'POST' && url.pathname === '/api/topics/digest') {
       if (!['requested', 'running'].includes(state.digestRun?.status)) {
