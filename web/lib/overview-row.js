@@ -76,9 +76,10 @@ export function remember(unfolded, key, on) {
 
 /**
  * Shows the first `limit` rows of `list`, and `toggle` ("Show all 25") shows the rest. Returns the function that draws it
- * again after the rows changed; `after` runs each time.
+ * again after the rows changed; `after` runs each time. `allWords` gives the words of the button for a list that has
+ * only some of its rows. A press that folds the list keeps the button in view.
  */
-export function foldRows(toggle, list, limit, unfolded, key, after) {
+export function foldRows(toggle, list, limit, unfolded, key, after, allWords = (count) => `Show all ${count}`) {
   let draw;
   unfolding(toggle, list, unfolded.has(key), (open) => {
     remember(unfolded, key, open);
@@ -86,11 +87,14 @@ export function foldRows(toggle, list, limit, unfolded, key, after) {
       const rows = [...list.children];
       rows.forEach((row, i) => { row.hidden = !unfolded.has(key) && i >= limit; });
       toggle.hidden = rows.length <= limit;
-      toggle.textContent = unfolded.has(key) ? 'Show fewer' : `Show all ${rows.length}`;
+      toggle.textContent = unfolded.has(key) ? 'Show fewer' : allWords(rows.length);
       toggle.setAttribute('aria-expanded', String(unfolded.has(key)));
       after?.();
     };
     draw();
+  });
+  toggle.addEventListener('click', () => {
+    if (!unfolded.has(key)) toggle.scrollIntoView({ block: 'nearest' });
   });
   return draw;
 }

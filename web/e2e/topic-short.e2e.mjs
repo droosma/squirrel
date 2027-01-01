@@ -12,7 +12,7 @@ let base;
 let browser;
 let p;
 
-const view = (width) => browser.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false }, p.sessionId);
+const view = (width, height = 844) => browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, p.sessionId);
 const height = () => p.evaluate(`document.documentElement.scrollHeight`);
 const seen = (selector) => p.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].filter((n) => n.checkVisibility()).length`);
 const click = (selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
@@ -89,6 +89,19 @@ test('with the keyboard each link, finding and entry can be reached, and the foc
   await enter(ALL_SKILLS);
   assert.equal(await seen(SKILLS), 12);
   assert.equal(await focused(ALL_SKILLS), true);
+});
+
+test('a list that folds keeps its button in view', async () => {
+  await view(390, 300); // low enough that each list can scroll its button to the top
+  await open();
+  await p.evaluate(`document.documentElement.style.overflowAnchor = 'none'`);
+  for (const button of [ALL_SOURCES, ALL_SKILLS]) {
+    await click(button);
+    await p.evaluate(`document.querySelector(${JSON.stringify(button)}).scrollIntoView({ block: 'start' })`);
+    await enter(button);
+    assert.equal(await expanded(button), 'false', button);
+    assert.equal(await p.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(button)}).getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; })()`), true, button);
+  }
 });
 
 test('a source number opens the list and goes to its row', async () => {

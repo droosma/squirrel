@@ -167,7 +167,8 @@ function topicParts(topic, unfolded) {
   }).filter((list) => list.entries.length > 0);
 
   const showMore = () => { $('topic-more').hidden = !token || (!unfolded.has('items') && known.size > FIRST_ITEMS); };
-  const foldItems = foldRows($('topic-all'), $('topic-items'), FIRST_ITEMS, unfolded, 'items', showMore);
+  const allItems = (count) => (token ? `Show ${count} of ${topic.itemCount}` : `Show all ${count}`);
+  const foldItems = foldRows($('topic-all'), $('topic-items'), FIRST_ITEMS, unfolded, 'items', showMore, allItems);
 
   const addItems = (items) => {
     const added = items.filter((item) => !known.has(item.id)).map((item) => {
@@ -292,6 +293,7 @@ function topicParts(topic, unfolded) {
       if (!unfolded.has(key)) return openList(list);
       unfolded.delete(key);
       drawList(list);
+      list.button.scrollIntoView({ block: 'nearest' });
     });
     list.status = el('p', 'status');
     list.status.setAttribute('role', 'status');
