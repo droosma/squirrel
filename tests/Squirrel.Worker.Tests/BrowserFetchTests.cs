@@ -95,7 +95,8 @@ public class BrowserFetchTests
             return;
         }
 
-        var script = Path.Combine(Directory.CreateTempSubdirectory("squirrel-fake-browser-").FullName, "agent-browser");
+        using var folder = new TempFolder("fake-browser");
+        var script = folder.At("agent-browser");
         // A fake CLI that starts a background child and then hangs, like a browser daemon.
         // The duration is unique to this run: the process search sees the whole machine, so also other test runs.
         var duration = $"4321.{Random.Shared.Next(100_000_000, 1_000_000_000)}";

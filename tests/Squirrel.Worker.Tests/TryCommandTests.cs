@@ -342,7 +342,7 @@ public class TryCommandTests : IAsyncLifetime
     [Fact]
     public async Task A_found_article_is_shown_with_the_tried_prompt_and_nothing_is_stored()
     {
-        var folder = Directory.CreateTempSubdirectory("squirrel-try-");
+        using var folder = new TempFolder("try");
         var path = Path.Combine(folder.FullName, "things.article-choose.md");
         File.WriteAllText(path, "---\nversion: 9\nolder: all\nmodel: default\n---\n# System\nMY CHOOSER\n# Request\nDo it.\n# Schema\n"
             + PromptFile.Load("things.article-choose").Schema + "\n");
@@ -350,7 +350,6 @@ public class TryCommandTests : IAsyncLifetime
         var before = await DatabaseAsync();
 
         var (exit, output) = await TryAsync(claude, $"things --item reel --prompt {path}");
-        folder.Delete(true);
 
         Assert.True(exit == 0, output);
         Assert.Contains($"x  article: the gates article confirmed {Article}", output, StringComparison.Ordinal);
@@ -396,14 +395,13 @@ public class TryCommandTests : IAsyncLifetime
     [Fact]
     public async Task A_changed_file_of_a_kind_is_used_for_that_run_only()
     {
-        var folder = Directory.CreateTempSubdirectory("squirrel-try-");
+        using var folder = new TempFolder("try");
         var path = Path.Combine(folder.FullName, Warnings.Step + ".md");
         File.WriteAllText(path, Warnings.Prompt().Replace("List at most", "MY OWN: at most", StringComparison.Ordinal));
         var (changed, after) = (new Claude { Answer = (_, _) => Entries() }, new Claude { Answer = (_, _) => Entries() });
 
         var (exit, output) = await TryAsync(changed, $"{Warnings.Step} --item page --prompt {path}", warnings: true);
         await TryAsync(after, $"{Warnings.Step} --item page", warnings: true);
-        folder.Delete(true);
 
         Assert.True(exit == 0, output);
         Assert.Contains("MY OWN: at most 2 warnings of the page.", changed.Calls[0].Arguments);
@@ -460,7 +458,7 @@ public class TryCommandTests : IAsyncLifetime
     [Fact]
     public async Task Ctrl_C_during_the_runs_keeps_the_finished_runs_and_the_json_file()
     {
-        var folder = Directory.CreateTempSubdirectory("squirrel-try-");
+        using var folder = new TempFolder("try");
         var path = Path.Combine(folder.FullName, "out.json");
         using var cancel = new CancellationTokenSource();
         var claude = new Claude
@@ -479,7 +477,6 @@ public class TryCommandTests : IAsyncLifetime
 
         var (exit, output) = await TryAsync(claude, $"summarise --item page --runs 3 --json {path}", ct: cancel.Token);
         var runs = JsonNode.Parse(File.ReadAllText(path))!["items"]![0]!["runs"]!.AsArray();
-        folder.Delete(true);
 
         Assert.Equal(130, exit);
         Assert.Equal(2, claude.Calls.Count);
@@ -543,7 +540,7 @@ public class TryCommandTests : IAsyncLifetime
     [Fact]
     public async Task A_changed_prompt_file_is_used_for_that_run_only()
     {
-        var folder = Directory.CreateTempSubdirectory("squirrel-try-");
+        using var folder = new TempFolder("try");
         var path = Path.Combine(folder.FullName, "learnings.extract.md");
         var own = PromptFile.Load("learnings.extract").SystemText(("limit", "3"), ("factLimit", "8"));
         File.WriteAllText(path, "---\nversion: 9\nolder: all\nmodel: tried-model\n---\n# System\nMY OWN PROMPT {limit}\n# Request\nDo it.\n# Schema\n"
@@ -552,7 +549,6 @@ public class TryCommandTests : IAsyncLifetime
 
         await TryAsync(changed, $"learnings --item page --prompt {path}");
         await TryAsync(after, "learnings --item page");
-        folder.Delete(true);
 
         Assert.Contains(changed.Calls[0].Arguments, a => a.StartsWith("MY OWN PROMPT", StringComparison.Ordinal));
         Assert.Contains("tried-model", changed.Calls[0].Arguments);
@@ -589,7 +585,8 @@ public class TryCommandTests : IAsyncLifetime
     [Fact]
     public async Task A_prompt_file_of_another_step_is_refused()
     {
-        var path = Path.Combine(Directory.CreateTempSubdirectory("squirrel-try-").FullName, "distil.extract.md");
+        using var folder = new TempFolder("try");
+        var path = folder.At("distil.extract.md");
         File.WriteAllText(path, "x");
 
         var (exit, output) = await TryAsync(new Claude(), $"learnings --item page --prompt {path}");
@@ -724,7 +721,8 @@ public class TryCommandTests : IAsyncLifetime
     [Fact]
     public async Task The_json_file_holds_each_run()
     {
-        var path = Path.Combine(Directory.CreateTempSubdirectory("squirrel-try-").FullName, "out.json");
+        using var folder = new TempFolder("try");
+        var path = folder.At("out.json");
 
         await TryAsync(new Claude(), $"summarise --item page --runs 2 --json {path}");
 
@@ -738,6 +736,16 @@ public class TryCommandTests : IAsyncLifetime
         if (!OperatingSystem.IsWindows())
         {
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+        }
+    }
+
+    /// <summary>Ends a program that a failed test left, before the folder that it runs in goes.</summary>
+    private sealed class Running(Process process) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync().WaitAsync(TestWait.Hang);
         }
     }
 
@@ -761,6 +769,43 @@ public class TryCommandTests : IAsyncLifetime
         return start;
     }
 
+    private static async Task SignalAsync(Process process, string signal)
+    {
+        using var kill = Process.Start("kill", [signal, process.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        await kill.WaitForExitAsync();
+    }
+
+    [Theory]
+    [InlineData("-INT")]
+    [InlineData("-TERM")]
+    [InlineData("-HUP")]
+    public async Task A_stop_signal_during_a_call_leaves_no_temporary_folder(string signal)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var folder = new TempFolder("try");
+        using var temporary = new TempFolder("tmpdir");
+        var cli = folder.At("claude");
+        FakeExecutable.Write(cli, "#!/bin/sh\ncat > /dev/null\nsleep 60\n");
+        var start = Program(folder.FullName, cli, "--yes");
+        start.Environment["TMPDIR"] = temporary.FullName;
+
+        using var process = Process.Start(start)!;
+        await using var running = new Running(process);
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
+        await TestWait.UntilAsync(() => Directory.GetDirectories(temporary.FullName, "squirrel-claude-*").Length > 0 || process.HasExited);
+        Assert.False(process.HasExited, "the program ended before its call: " + (process.HasExited ? await output + await errors : ""));
+        await SignalAsync(process, signal);
+        await process.WaitForExitAsync().WaitAsync(TestWait.Hang);
+
+        Assert.Equal(130, process.ExitCode);
+        Assert.Empty(Directory.GetFileSystemEntries(temporary.FullName, "squirrel-*"));
+    }
+
     [Fact]
     public async Task Ctrl_C_stops_the_program_at_its_question()
     {
@@ -769,11 +814,12 @@ public class TryCommandTests : IAsyncLifetime
             return;
         }
 
-        var folder = Directory.CreateTempSubdirectory("squirrel-try-");
+        using var folder = new TempFolder("try");
         var start = Program(folder.FullName, "/bin/false");
         start.RedirectStandardInput = true;
 
         using var process = Process.Start(start)!;
+        await using var running = new Running(process);
         var seen = new System.Text.StringBuilder();
         var next = new char[1];
         while (!seen.ToString().Contains("Go on? [y/N] ", StringComparison.Ordinal))
@@ -782,13 +828,9 @@ public class TryCommandTests : IAsyncLifetime
             seen.Append(next[0]);
         }
 
-        using (var interrupt = Process.Start("kill", ["-INT", process.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)]))
-        {
-            await interrupt.WaitForExitAsync();
-        }
+        await SignalAsync(process, "-INT");
 
         await process.WaitForExitAsync().WaitAsync(TestWait.Hang);
-        folder.Delete(true);
 
         Assert.Equal(130, process.ExitCode);
     }
@@ -801,7 +843,7 @@ public class TryCommandTests : IAsyncLifetime
             return;
         }
 
-        var folder = Directory.CreateTempSubdirectory("squirrel-try-");
+        using var folder = new TempFolder("try");
         var cli = Path.Combine(folder.FullName, "claude");
         FakeExecutable.Write(cli, "#!/bin/sh\ncat > /dev/null\necho '{\"is_error\":false,\"structured_output\":{\"summary\":\"From the program.\",\"title\":\"T\",\"tags\":[]}}'\n");
 
@@ -809,10 +851,10 @@ public class TryCommandTests : IAsyncLifetime
         var before = await DatabaseAsync();
 
         using var process = Process.Start(start)!;
+        await using var running = new Running(process);
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync().WaitAsync(TestWait.Hang);
-        folder.Delete(true);
 
         Assert.True(process.ExitCode == 0, await output + await errors);
         Assert.Contains("summary: From the program.", await output, StringComparison.Ordinal);

@@ -38,10 +38,11 @@ public sealed class PodcastTests : IDisposable
         <enclosure url="https://traffic.libsyn.com/secure/thoughtworks/AHL_Episode.mp3?dest-id=1" length="{length}" type="audio/mpeg"/>{extra}</item></channel></rss>
         """;
 
-    private readonly string root = Directory.CreateTempSubdirectory("pod-test-").FullName;
+    private readonly TempFolder rootFolder = new("podcast");
+    private string root => rootFolder.FullName;
     private readonly FakeConverter converter = new();
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => rootFolder.Dispose();
 
     private static HttpResponseMessage Redirect(string to, HttpStatusCode code = HttpStatusCode.Redirect) => new(code) { Headers = { Location = new Uri(to) } };
 

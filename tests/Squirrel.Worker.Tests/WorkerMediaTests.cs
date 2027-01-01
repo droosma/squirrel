@@ -13,11 +13,12 @@ namespace Squirrel.Tests;
 /// <summary>D129: the worker with media on, with and without its speech model.</summary>
 public sealed class WorkerMediaTests : IDisposable
 {
-    private readonly string folder = Directory.CreateTempSubdirectory().FullName;
+    private readonly TempFolder folderFolder = new("media");
+    private string folder => folderFolder.FullName;
 
     private string Model => Path.Combine(folder, "ggml-small.bin");
 
-    public void Dispose() => Directory.Delete(folder, recursive: true);
+    public void Dispose() => folderFolder.Dispose();
 
     private IHost Build(bool mediaEnabled = true)
     {

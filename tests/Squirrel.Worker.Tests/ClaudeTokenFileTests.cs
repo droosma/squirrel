@@ -13,13 +13,13 @@ public sealed class ClaudeTokenFileTests : IDisposable
     private const string Token = "sk-ant-oat01-a'b\"c$HOME`x`\\n-end";
     private static readonly CancellationToken Ct = CancellationToken.None;
 
-    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("squirrel-token-");
+    private readonly TempFolder folder = new("token");
     private readonly InMemoryCaptureStore store = new();
     private readonly InMemoryProcessingQueue queue = new(TimeProvider.System);
 
     private string TokenPath => Path.Combine(folder.FullName, "token");
 
-    public void Dispose() => folder.Delete(recursive: true);
+    public void Dispose() => folder.Dispose();
 
     private Task StartAsync(string? token, string? path = null, IProcessingQueue? requeueTo = null) =>
         new ClaudeTokenFile(path ?? TokenPath, token, store, store, requeueTo ?? queue, NullLogger<ClaudeTokenFile>.Instance).StartAsync(Ct);

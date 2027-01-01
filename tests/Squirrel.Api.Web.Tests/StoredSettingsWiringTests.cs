@@ -14,13 +14,14 @@ namespace Squirrel.Tests;
 public sealed class StoredSettingsWiringTests : IAsyncLifetime
 {
     private readonly PostgreSqlContainer server = new PostgreSqlBuilder("postgres:17").Build();
-    private readonly string keyFile = Path.GetTempFileName();
+    private readonly TempFolder keyFolder = new("key");
+    private string keyFile => keyFolder.At("settings.key");
 
     public Task InitializeAsync() => server.StartAsync();
 
     public async Task DisposeAsync()
     {
-        File.Delete(keyFile);
+        keyFolder.Dispose();
         await server.DisposeAsync();
     }
 

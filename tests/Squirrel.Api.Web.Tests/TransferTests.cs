@@ -24,9 +24,11 @@ public sealed class TransferTests : IDisposable
     private const string Plain = "github:43";
     private const string Password = "correct-horse-882";
 
-    private readonly string root = Directory.CreateTempSubdirectory("squirrel-transfer-").FullName;
+    private readonly TempFolder rootFolder = new("transfer");
+    private string root => rootFolder.FullName;
     private readonly MovingClock clock = new();
-    private readonly string keyFile = Path.GetTempFileName();
+    private readonly TempFolder keyFolder = new("key");
+    private string keyFile => keyFolder.At("settings.key");
     private readonly LogLines log = new();
     private readonly FixedDisk disk = new();
     private readonly BodySize bodySize = new();
@@ -57,8 +59,8 @@ public sealed class TransferTests : IDisposable
             disposable.Dispose();
         }
 
-        File.Delete(keyFile);
-        Directory.Delete(root, recursive: true);
+        keyFolder.Dispose();
+        rootFolder.Dispose();
     }
 
     private WebApplicationFactory<Program> Host(bool withUsers = true, string? requests = null, long maxUpload = 100)

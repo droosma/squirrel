@@ -21,7 +21,8 @@ public sealed class SettingsTests : IDisposable
     private const string StoredSecret = "stored-github-secret-9f3a";
     private const string Token = "sk-ant-stored-token-value-7c1d";
 
-    private readonly string keyFile = Path.GetTempFileName();
+    private readonly TempFolder keyFolder = new("key");
+    private string keyFile => keyFolder.At("settings.key");
     private readonly FakeLoginApps loginApps = new();
     private readonly Logs logs = new();
     private readonly List<IDisposable> hosts = [];
@@ -33,7 +34,7 @@ public sealed class SettingsTests : IDisposable
     public void Dispose()
     {
         hosts.ForEach(h => h.Dispose());
-        File.Delete(keyFile);
+        keyFolder.Dispose();
     }
 
     /// <summary>A host with a GitHub login in the server files, and more settings on top.</summary>

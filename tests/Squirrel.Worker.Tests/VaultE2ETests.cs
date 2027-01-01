@@ -40,7 +40,7 @@ public partial class VaultE2ETests : IAsyncLifetime
     private const string MoreWords = "Words that stay after the link went.";
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(90);
 
-    private readonly DirectoryInfo keys = Directory.CreateTempSubdirectory();
+    private readonly TempFolder keys = new("vault");
     private readonly FakeMicrosoft microsoft = new() { SignInError = "authorization_pending" };
     private readonly LearningCli learnings = new();
     private readonly Logs logs = new();
@@ -56,7 +56,7 @@ public partial class VaultE2ETests : IAsyncLifetime
 
     public Task DisposeAsync()
     {
-        keys.Delete(true);
+        keys.Dispose();
         return Task.CompletedTask;
     }
 

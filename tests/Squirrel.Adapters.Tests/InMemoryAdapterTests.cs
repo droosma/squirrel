@@ -168,9 +168,10 @@ public class InMemoryUserLoginsTests : UserLoginsContract
 
 public sealed class InMemoryUserDataStoreTests : UserDataStoreContract, IDisposable
 {
-    private readonly string keyFile = Path.GetTempFileName();
+    private readonly TempFolder keyFolder = new("key");
+    private string keyFile => keyFolder.At("settings.key");
 
-    public void Dispose() => File.Delete(keyFile);
+    public void Dispose() => keyFolder.Dispose();
 
     protected override void ChangeSettingsKey(byte[] key) => File.WriteAllBytes(keyFile, key);
 

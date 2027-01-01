@@ -113,13 +113,14 @@ jobs:
       # The tests of the screen reader make a video with ffmpeg; the server has it from apt.
       - name: Install ffmpeg
         run: sudo sh deploy/retry.sh "the Ubuntu package server (ffmpeg)" sh -c 'dpkg --configure -a && apt-get update && apt-get install -y --no-install-recommends ffmpeg'
+      # #1283: tools/temp-check.mjs runs each test command with an empty TMPDIR and fails when an entry is left there.
       # Includes the shared adapter suite for InMemory and Postgres. Testcontainers starts Postgres in Docker.
       - name: Test
-        run: dotnet test Squirrel.slnx -c Release --no-build --filter "Backend!=AzureEmulators" --logger "console;verbosity=normal" --collect:"XPlat Code Coverage;Format=json" --results-directory coverage
+        run: node tools/temp-check.mjs dotnet test Squirrel.slnx -c Release --no-build --filter "Backend!=AzureEmulators" --logger "console;verbosity=normal" --collect:"XPlat Code Coverage;Format=json" --results-directory coverage
       # D1146: the Cosmos DB and Azurite code runs only in these tests.
       - name: Coverage of the Azure emulator tests
         if: github.event_name == 'pull_request'
-        run: dotnet test tests/Squirrel.Adapters.Tests -c Release --no-build --filter "Backend=AzureEmulators" --collect:"XPlat Code Coverage;Format=json" --results-directory coverage
+        run: node tools/temp-check.mjs dotnet test tests/Squirrel.Adapters.Tests -c Release --no-build --filter "Backend=AzureEmulators" --collect:"XPlat Code Coverage;Format=json" --results-directory coverage
       # D1146: a changed line or branch that no test runs stops the change.
       - name: A test runs each changed line
         if: github.event_name == 'pull_request'
@@ -148,7 +149,7 @@ jobs:
       - name: Restore
         run: sh deploy/retry.sh "nuget.org (restore)" dotnet restore tests/Squirrel.Adapters.Tests
       - name: Test
-        run: dotnet test tests/Squirrel.Adapters.Tests -c Release --no-restore --filter "Backend=AzureEmulators" --logger "console;verbosity=normal"
+        run: node tools/temp-check.mjs dotnet test tests/Squirrel.Adapters.Tests -c Release --no-restore --filter "Backend=AzureEmulators" --logger "console;verbosity=normal"
 
   migration-bundle:
     needs: changes
@@ -215,7 +216,7 @@ jobs:
         working-directory: web
         env:
           BROWSER_PATH: /usr/bin/google-chrome
-        run: npm run check:install
+        run: node ../tools/temp-check.mjs npm run check:install
 
   shellcheck:
     needs: changes
@@ -276,7 +277,7 @@ jobs:
         timeout-minutes: 10
         env:
           BROWSER_PATH: /usr/bin/google-chrome
-        run: node --test --test-concurrency=2 --test-timeout=120000 --test-shard=${{ matrix.part }}/3 e2e/*.e2e.mjs
+        run: node ../tools/temp-check.mjs node --test --test-concurrency=2 --test-timeout=120000 --test-shard=${{ matrix.part }}/3 e2e/*.e2e.mjs
 
   web-test:
     needs: [changes, web-e2e]
@@ -298,8 +299,8 @@ jobs:
           node-version: 24
       - name: Test
         working-directory: web
-        run: npm test
+        run: node ../tools/temp-check.mjs npm test
       # npm test first copies the files shared with the PWA from web/ (extension/tools/copy-shared.mjs).
       - name: Test the extension
         working-directory: extension
-        run: npm test
+        run: node ../tools/temp-check.mjs npm test

@@ -7,9 +7,10 @@ namespace Squirrel.Tests;
 /// <summary>D129: the web host asks for the speech model only when media is on, needs it and lacks it.</summary>
 public sealed class SpeechModelRequestTests : IDisposable
 {
-    private readonly string folder = Directory.CreateTempSubdirectory().FullName;
+    private readonly TempFolder folderFolder = new("speech");
+    private string folder => folderFolder.FullName;
 
-    public void Dispose() => Directory.Delete(folder, recursive: true);
+    public void Dispose() => folderFolder.Dispose();
 
     [Theory]
     [InlineData("true", null, false, true)]

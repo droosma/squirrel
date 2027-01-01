@@ -14,10 +14,10 @@ public sealed class ScreenFlowTests : IDisposable
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
 
-    private readonly DirectoryInfo temp = Directory.CreateTempSubdirectory("squirrel-screen-flow-");
+    private readonly TempFolder temp = new("screen-flow");
     private readonly InMemoryCaptureStore items = new();
 
-    public void Dispose() => temp.Delete(recursive: true);
+    public void Dispose() => temp.Dispose();
 
     private sealed class Download(Func<string, PostMedia?> download) : IPostMediaDownload
     {
@@ -93,7 +93,7 @@ public sealed class ScreenFlowTests : IDisposable
         Assert.Contains("Dune | Frank Herbert", Assert.Single(cli.Calls).Stdin);
         Assert.Contains("<<<SCREEN-", cli.Calls[0].Stdin);
         Assert.Contains("Dune", await StoredAsync());
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
 
         var again = Recognises();
         await Step(again, screen, download).RunAsync(new PipelineContext(item), Ct);
@@ -120,7 +120,7 @@ public sealed class ScreenFlowTests : IDisposable
         Assert.Contains("The caption.", stdin);
         Assert.Contains("old words", stdin);
         Assert.Contains("old words", await StoredAsync());
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
     }
 
     [Theory]
@@ -169,7 +169,7 @@ public sealed class ScreenFlowTests : IDisposable
         Assert.Equal(status, outcome.Status);
         Assert.Empty(cli.Calls);
         Assert.Null(await StoredAsync());
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
     }
 
     [Fact]
@@ -186,7 +186,7 @@ public sealed class ScreenFlowTests : IDisposable
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Step(Recognises(), screen, new Download(Video)).RunAsync(new PipelineContext(item), stop.Token));
 
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public sealed class ScreenFlowTests : IDisposable
 
         Assert.Contains("old words", Assert.Single(withoutMedia.Calls).Stdin);
         Assert.Contains("old words", Assert.Single(withoutReader.Calls).Stdin);
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
     }
 
     [FfmpegFact]
@@ -229,7 +229,7 @@ public sealed class ScreenFlowTests : IDisposable
 
         var stdin = Assert.Single(cli.Calls).Stdin;
         Assert.All(names.Values, name => Assert.Contains(name, stdin));
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
     }
 
     [Theory]
@@ -238,7 +238,7 @@ public sealed class ScreenFlowTests : IDisposable
     [InlineData("false", "true", false)]
     public async Task The_worker_reads_the_screen_only_with_media_and_screen_on(string enabled, string screen, bool reads)
     {
-        var old = temp.CreateSubdirectory("squirrel-things-old");
+        var old = temp.Info.CreateSubdirectory("squirrel-things-old");
         old.CreationTimeUtc = DateTime.UtcNow.AddHours(-2);
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -271,6 +271,6 @@ public sealed class ScreenFlowTests : IDisposable
         old.Refresh();
         Assert.False(old.Exists);
         Assert.Equal(reads ? 1 : 0, download.Folders.Count);
-        Assert.DoesNotContain(temp.GetDirectories("squirrel-things-*"), d => d.Name != old.Name);
+        Assert.DoesNotContain(temp.Info.GetDirectories("squirrel-things-*"), d => d.Name != old.Name);
     }
 }

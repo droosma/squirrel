@@ -474,11 +474,12 @@ public class HostSetupTests
     [Fact]
     public async Task Configured_postgres_adapters_report_unreachable_as_unhealthy_and_hold_the_data_protection_keys()
     {
+        using var unused = new TempFolder("unused");
         using var factory = new WebHostFactory("Development", false,
             ("Store:Provider", "Postgres"),
             ("Queue:Provider", "Postgres"),
             ("Postgres:ConnectionString", "Host=127.0.0.1;Port=1;Database=squirrel;Timeout=2"),
-            ("DataProtection:KeysPath", Path.Combine(Path.GetTempPath(), "squirrel-unused-" + Guid.NewGuid())));
+            ("DataProtection:KeysPath", unused.At("keys")));
 
         var (status, body) = await HealthBody.LocalAsync(factory);
 
@@ -506,22 +507,13 @@ public class HostSetupTests
     [Fact]
     public async Task Data_protection_keys_go_to_the_configured_folder()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "squirrel-keys-" + Guid.NewGuid());
-        try
-        {
-            using var factory = new WebHostFactory("Development", false, ("DataProtection:KeysPath", folder));
+        using var temp = new TempFolder("keys");
+        var folder = temp.At("keys");
+        using var factory = new WebHostFactory("Development", false, ("DataProtection:KeysPath", folder));
 
-            factory.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("test").Protect("x");
+        factory.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("test").Protect("x");
 
-            Assert.NotEmpty(Directory.GetFiles(folder, "key-*.xml"));
-        }
-        finally
-        {
-            if (Directory.Exists(folder))
-            {
-                Directory.Delete(folder, recursive: true);
-            }
-        }
+        Assert.NotEmpty(Directory.GetFiles(folder, "key-*.xml"));
     }
 }
 

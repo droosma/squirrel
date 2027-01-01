@@ -7,9 +7,9 @@ namespace Squirrel.Tests;
 
 public sealed class ScreenReaderTests(ITestOutputHelper output) : IDisposable
 {
-    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("squirrel-screen-");
+    private readonly TempFolder folder = new("screen");
 
-    public void Dispose() => folder.Delete(recursive: true);
+    public void Dispose() => folder.Dispose();
 
     private static CaptureItem Reel() => Items.New("a", url: "https://www.instagram.com/reel/Abcde12345/") with { SourceType = SourceTypes.Instagram };
 

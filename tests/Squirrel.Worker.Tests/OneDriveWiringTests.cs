@@ -46,7 +46,8 @@ public class OneDriveWiringTests
     public async Task The_worker_queues_the_notes_of_each_connected_user_once_and_runs_the_job()
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
-        var key = Path.Combine(Directory.CreateTempSubdirectory().FullName, "settings.key");
+        using var folder = new TempFolder("onedrive");
+        var key = folder.At("settings.key");
         await File.WriteAllBytesAsync(key, new byte[32]);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {

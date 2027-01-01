@@ -19,9 +19,9 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
 
     private static readonly CancellationToken Ct = CancellationToken.None;
 
-    private readonly DirectoryInfo temp = Directory.CreateTempSubdirectory("squirrel-screen-extract-");
+    private readonly TempFolder temp = new("screen-extract");
 
-    public void Dispose() => temp.Delete(recursive: true);
+    public void Dispose() => temp.Dispose();
 
     private sealed class Download(Func<string, PostMedia?> download) : IPostMediaDownload
     {
@@ -166,7 +166,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
         Assert.DoesNotContain("<<<CAPTION-", claude.Texts[^1]);
         Assert.Equal(1, claude.Pictures);
         Assert.Equal(1, download.Calls);
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
     }
 
     [FfmpegFact]
@@ -250,7 +250,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
 
         Assert.Equal(StepStatus.NeedsExtractor, outcome.Status);
         Assert.Equal("the download failed: gone", Result(outcome).GetProperty("screenError").GetString());
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
     }
 
     [FfmpegFact]
@@ -280,7 +280,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
         Assert.Null(outcome.Result);
         Assert.Equal(page == Captioned, context.Text is not null);
         Assert.Null(context.Get(Artifacts.Screen));
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
     }
 
     [Fact]
@@ -364,7 +364,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
         var (_, things) = await GoOnAsync(host, context, claude);
         Assert.Equal(["Alpha", "Bravo", "Charlie"], Names(things));
         Assert.Equal((1, 1), (claude.Pictures, download.Calls));
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
     }
 
     [FfmpegFact]
@@ -392,7 +392,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(StepStatus.Done, extract.Status);
         Assert.Equal("gone", Result(extract).GetProperty("screenError").GetString());
         Assert.Null(context.Get(Artifacts.Screen));
-        Assert.Empty(temp.GetFileSystemInfos());
+        Assert.Empty(temp.Info.GetFileSystemInfos());
     }
 
     [Fact]
@@ -463,7 +463,7 @@ public sealed class ScreenExtractTests(ITestOutputHelper output) : IDisposable
         });
         using var host = Worker(new Download(_ => null), new Claude(() => new ClaudeCliResult(1, answer, "")));
         var context = Context("https://www.youtube.com/shorts/Abcde123456", NoCaption);
-        var files = temp.CreateSubdirectory("files").FullName;
+        var files = temp.Info.CreateSubdirectory("files").FullName;
 
         var outcome = await new ScreenText(inner, new InstagramCaptionExtract(new ExtractOptions()), host.Services.GetRequiredService<ScreenReader>(),
             new PostMediaFolder(new Download(_ => Photo(files)), new MediaOptions { TempRoot = temp.FullName }), new InMemoryCaptureStore()).RunAsync(context, Ct);

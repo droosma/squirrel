@@ -14,9 +14,10 @@ namespace Squirrel.Tests;
 [Trait("Backend", "Postgres")]
 public sealed class StoredSettingsStartupTests : IDisposable
 {
-    private readonly string keyFile = Path.GetTempFileName();
+    private readonly TempFolder keyFolder = new("key");
+    private string keyFile => keyFolder.At("settings.key");
 
-    public void Dispose() => File.Delete(keyFile);
+    public void Dispose() => keyFolder.Dispose();
 
     [Fact]
     public async Task The_worker_uses_a_stored_setting_and_stops_after_a_change()
@@ -35,8 +36,8 @@ public sealed class StoredSettingsStartupTests : IDisposable
         const string token = "sk-ant-oat01-stored-token";
         var claude = new StoredSetting("claude.token", new SettingsCipher(key).Protect("claude.token", token), null, DateTimeOffset.UtcNow);
         await store.WriteAsync(new Dictionary<string, StoredSetting?> { [setting.Name] = setting, [claude.Name] = claude }, CancellationToken.None);
-        var tokenFolder = Directory.CreateTempSubdirectory("squirrel-token-");
-        var tokenFile = Path.Combine(tokenFolder.FullName, "token");
+        using var tokenFolder = new TempFolder("token");
+        var tokenFile = tokenFolder.At("token");
 
         using var built = new BuiltHost(connectionString);
         var run = Task.Factory.StartNew(() => typeof(PipelineWorker).Assembly.EntryPoint!.Invoke(null,
@@ -57,7 +58,6 @@ public sealed class StoredSettingsStartupTests : IDisposable
         await run.WaitAsync(TestWait.Hang);
         // The host started, so the start of every service ran: the real registration wrote the stored token (D122).
         Assert.Equal(token + "\n", await File.ReadAllTextAsync(tokenFile));
-        tokenFolder.Delete(recursive: true);
     }
 
     [Fact]

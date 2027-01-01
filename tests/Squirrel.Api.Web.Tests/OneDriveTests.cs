@@ -23,7 +23,7 @@ public sealed class OneDriveTests : IDisposable
     private readonly FakeTimeProvider time = new(new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.Zero));
     private readonly FakeMicrosoft microsoft;
     private readonly List<IDisposable> disposables = [];
-    private readonly DirectoryInfo keys = Directory.CreateTempSubdirectory();
+    private readonly TempFolder keys = new("onedrive");
     private readonly List<string> answers = [];
     private WebApplicationFactory<Program> host = null!;
     private HttpClient client = null!;
@@ -60,7 +60,7 @@ public sealed class OneDriveTests : IDisposable
             disposable.Dispose();
         }
 
-        keys.Delete(true);
+        keys.Dispose();
     }
 
     private IVaultStore Store => host.Services.GetRequiredService<IVaultStore>();

@@ -61,7 +61,8 @@ public sealed class YouTubeTranscriptTests : IDisposable
     private const string Manual = "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nManual words here.\n";
     private const string Auto = "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nauto words\n\n00:00:02.000 --> 00:00:02.010\nauto words\n\n00:00:02.010 --> 00:00:04.000\nauto words\nmore words\n";
 
-    private readonly string root = Directory.CreateTempSubdirectory("yt-test-").FullName;
+    private readonly TempFolder rootFolder = new("yt");
+    private string root => rootFolder.FullName;
     private readonly PublicAddressProxy proxy = new(new SafeConnect((_, _) => Task.FromResult<IPAddress[]>([]), PublicAddress.IsPublic));
     private readonly FakeConverter converter = new();
     private readonly List<string> folders = [];
@@ -69,7 +70,7 @@ public sealed class YouTubeTranscriptTests : IDisposable
     public void Dispose()
     {
         proxy.Dispose();
-        Directory.Delete(root, recursive: true);
+        rootFolder.Dispose();
     }
 
     private static string Output(IReadOnlyList<string> args) => Path.GetDirectoryName(args[args.ToList().IndexOf("-o") + 1])!;
