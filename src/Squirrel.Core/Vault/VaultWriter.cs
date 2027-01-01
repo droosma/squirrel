@@ -8,8 +8,15 @@ public static class VaultWriter
     public const int FormatVersion = 2;
 
     public static IReadOnlyList<VaultNote> Write(VaultGraph graph, IReadOnlyDictionary<string, string> keptNames,
-        IReadOnlySet<string>? renamable = null) =>
-        new Writing(graph, keptNames, renamable).Notes();
+        IReadOnlySet<string>? renamable = null)
+    {
+        var writing = Open(graph, keptNames, renamable);
+        return [.. writing.Names.Select(n => writing.Compose(n.Node))];
+    }
+
+    public static VaultWriting Open(VaultGraph graph, IReadOnlyDictionary<string, string> keptNames,
+        IReadOnlySet<string>? renamable = null, Action<string>? composed = null) =>
+        new(graph, keptNames, renamable, composed);
 
     private static DateTimeOffset Time(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
 
@@ -20,7 +27,7 @@ public static class VaultWriter
 
     private sealed record EntityGroup(VaultEntity Entity, bool Creator, IReadOnlyList<string> Ids, IReadOnlyList<string> ItemIds);
 
-    private sealed class Writing
+    public sealed class VaultWriting
     {
         private const int HomeEntries = 10;
 
@@ -41,11 +48,15 @@ public static class VaultWriter
         private readonly ILookup<string, string> _learningsOfItem;
         private readonly ILookup<string, string> _topicsOfItem;
         private readonly ILookup<string, (string Type, string Id)> _namedByItem;
-        private readonly Dictionary<string, string> _names = [];
+        private readonly Dictionary<(string Type, string Id), string> _names = [];
         private readonly List<Node> _nodes = [];
+        private readonly Dictionary<(string Type, string Id), Node> _byKey;
+        private readonly Action<string>? _composed;
 
-        public Writing(VaultGraph graph, IReadOnlyDictionary<string, string> keptNames, IReadOnlySet<string>? renamable)
+        internal VaultWriting(VaultGraph graph, IReadOnlyDictionary<string, string> keptNames, IReadOnlySet<string>? renamable,
+            Action<string>? composed)
         {
+            _composed = composed;
             _graph = graph;
             _items = graph.Items.ToDictionary(i => i.Id);
             _learnings = graph.Learnings.ToDictionary(l => l.Learning.Id);
@@ -73,9 +84,20 @@ public static class VaultWriter
             _nodes.AddRange(_groups.Values.Select(g => new Node(VaultNodes.Entity, g.Entity.Entity.Id, g.Creator ? "People" : "Names", g.Creator ? 3 : 4,
                 g.Entity.CreatedAt, g.Entity.Entity.Name, g.Ids)));
             Name(keptNames, renamable);
+            _byKey = _nodes.ToDictionary(n => (n.Type, n.Id));
+            Names = [Head(VaultNodes.Home, VaultNodes.Home, ""), .. _nodes.Select(n => Head(n.Type, n.Id, n.Folder))];
         }
 
-        public IReadOnlyList<VaultNote> Notes() => [Home(), .. _nodes.Select(Compose)];
+        public IReadOnlyList<VaultName> Names { get; }
+
+        public VaultNote Compose(VaultNode node)
+        {
+            var note = node.Type == VaultNodes.Home ? Home() : Compose(_byKey[(node.Type, node.Id)]);
+            _composed?.Invoke(note.OwnPart);
+            return note;
+        }
+
+        private VaultName Head(string type, string id, string folder) => new(new VaultNode(type, id), folder, NameOf(type, id));
 
         private static string Heading(CaptureItem item)
         {
@@ -158,8 +180,8 @@ public static class VaultWriter
         private void Name(IReadOnlyDictionary<string, string> keptNames, IReadOnlySet<string>? renamable)
         {
             var taken = new HashSet<string>(keptNames.Values, VaultNames.Comparer);
-            var home = VaultNames.Key(VaultNodes.Home, VaultNodes.Home);
-            _names[home] = keptNames.GetValueOrDefault(home) ?? VaultNames.Take(VaultNames.Home, taken);
+            var home = (VaultNodes.Home, VaultNodes.Home);
+            _names[home] = keptNames.GetValueOrDefault(VaultNames.Key(VaultNodes.Home, VaultNodes.Home)) ?? VaultNames.Take(VaultNames.Home, taken);
             taken.Add(VaultNames.Home);
             var oldestFirst = _nodes.OrderBy(n => n.Rank).ThenBy(n => n.CreatedAt).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
             _nodes.Clear();
@@ -172,11 +194,11 @@ public static class VaultWriter
                 if (title is not null && (kept is null || (renamable?.Contains(node.Key) == true && IsOwnName(kept, node.Title)))
                     && taken.Add(title))
                 {
-                    _names[node.Key] = title;
+                    _names[(node.Type, node.Id)] = title;
                     continue;
                 }
 
-                _names[node.Key] = kept ?? VaultNames.Take(VaultNames.Clean(node.Title), taken);
+                _names[(node.Type, node.Id)] = kept ?? VaultNames.Take(VaultNames.Clean(node.Title), taken);
             }
         }
 
@@ -196,7 +218,7 @@ public static class VaultWriter
             return VaultNames.Comparer.Equals(name, clean) || VaultNames.Comparer.Equals(VaultNames.WithoutNumber(name), clean);
         }
 
-        private string NameOf(string type, string id) => _names[VaultNames.Key(type, id)];
+        private string NameOf(string type, string id) => _names[(type, id)];
 
         private string Link(string type, string id)
         {

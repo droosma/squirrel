@@ -1,0 +1,1 @@
+- Keeping Obsidian up to date takes less memory when you have thousands of links. (#1276)

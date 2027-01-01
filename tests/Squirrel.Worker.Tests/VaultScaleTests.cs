@@ -29,8 +29,9 @@ public class VaultScaleTests(ITestOutputHelper output)
     [Fact]
     public async Task A_run_asks_the_same_number_of_questions_with_50_and_500_links()
     {
+        var texts = new LiveTexts();
         var small = await MeasureAsync(50);
-        var large = await MeasureAsync(500);
+        var large = await MeasureAsync(500, texts.Add);
 
         Assert.Equal((small.Same.Questions, small.New.Questions), (large.Same.Questions, large.New.Questions));
         foreach (var size in new[] { small, large })
@@ -38,6 +39,9 @@ public class VaultScaleTests(ITestOutputHelper output)
             Assert.Equal(0, size.Same.DriveCalls);
             Assert.Equal(size.Changed, size.New.Writes);
         }
+
+        Assert.True(texts.Made > large.Notes, $"{texts.Made} texts were made for {large.Notes} notes.");
+        Assert.InRange(texts.MostAlive, 1, VaultSyncJob.MaxWrites);
     }
 
     [Fact]
@@ -72,7 +76,7 @@ public class VaultScaleTests(ITestOutputHelper output)
 
     private sealed record Size(Run First, Run Same, Run New, int Changed, int Notes, int Runs, TimeSpan Fill);
 
-    private static async Task<Size> MeasureAsync(int links)
+    private static async Task<Size> MeasureAsync(int links, Action<string>? composed = null)
     {
         // This clock does not wait: the times are without the pause of OneDriveClient between two requests.
         var time = new VaultSyncJobTests.Clock();
@@ -97,7 +101,7 @@ public class VaultScaleTests(ITestOutputHelper output)
             new PostgresExtractStore(contexts), steps, ExtractKinds.Default, new OwnerPolicy(null));
         var job = new VaultSyncJob(vault,
             new OneDriveClient(new HttpClient(cloud), vault, "client", time, NullLogger<OneDriveClient>.Instance),
-            reader, steps, queue, queue, time, NullLogger<VaultSyncJob>.Instance);
+            reader, steps, queue, queue, time, NullLogger<VaultSyncJob>.Instance, composed);
         Assert.True(await vault.SignInAsync(Me, "tenant:1", "name", cloud.NewRefreshToken(), time.GetUtcNow(), Ct));
 
         async Task<Run> RunAsync()
@@ -232,6 +236,27 @@ public class VaultScaleTests(ITestOutputHelper output)
             }
 
             await db.SaveChangesAsync(Ct);
+        }
+    }
+
+    private sealed class LiveTexts
+    {
+        private const int Step = 250;
+        private readonly List<WeakReference> texts = [];
+
+        public int Made { get; private set; }
+
+        public int MostAlive { get; private set; }
+
+        public void Add(string text)
+        {
+            texts.Add(new WeakReference(text));
+            if (++Made % Step == 0)
+            {
+                GC.Collect();
+                texts.RemoveAll(t => !t.IsAlive);
+                MostAlive = Math.Max(MostAlive, texts.Count);
+            }
         }
     }
 
