@@ -7,6 +7,17 @@ One row for each version. The command prints the row of its run; add it here. Th
 | Version | Runs | Found | Expected | Not expected | Calls | Characters |
 |---|---|---|---|---|---|---|
 | 0.31.0 (2026-12-31) | 5 | 186 | 200 | 93 | 219 | 38853706 |
+| 0.33.0 (2027-01-01) | 5 | 199 | 200 | 88 | 211 | 42470267 |
+
+## The misses of 0.33.0 (2027-01-01)
+
+This run used the code of the release and all 6 cases, in one go without an error.
+
+| Miss | Count | Cause |
+|---|---|---|
+| Case 4 learnings: "Keep prompts and memory files short" | 1 of 5 runs | Chance: the other 4 runs found it |
+
+The five misses of 0.31.0 are gone: the general idea (#1245) was found in 5 of 5 runs, and the pair of `apart` joined in 0 of 10 runs (#1246).
 
 ## The misses of 0.31.0 (2026-12-31)
 
