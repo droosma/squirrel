@@ -172,7 +172,7 @@ public sealed class WorkFolderTests : IDisposable
         var known = typeof(WorkFolders).GetFields().Where(f => f.IsLiteral).ToDictionary(f => "WorkFolders." + f.Name, f => (string)f.GetRawConstantValue()!);
         Assert.Equal(known.Values.Order(StringComparer.Ordinal), WorkFolders.All.Select(p => p.Prefix).Order(StringComparer.Ordinal));
 
-        var makers = new Regex(@"(?:CreateTempSubdirectory\(|CreateRunFolder\(media, )([^)]*)\)");
+        var makers = new Regex(@"(?:CreateTemp\w*\(|CreateRunFolder\(media, )([^)]*)\)");
         var found = new List<string>();
         foreach (var file in Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains("/obj/") && !f.Contains("/bin/")))
