@@ -690,6 +690,62 @@ public class PostgresKnowledgeStoreTests(PostgresDatabase database, ITestOutputH
         Assert.Equal(4, counter.Count);
     }
 
+    /// <summary>#1268: the first answer of a large topic stays small. Each item names one entity of each of the six types.</summary>
+    [Theory]
+    [InlineData(25)]
+    [InlineData(6000)]
+    public async Task The_first_part_of_a_topic_is_at_most_100_kB(int count)
+    {
+        var (items, knowledge) = await EmptyStoresAsync();
+        var owner = new KnowledgeOwner("github", "1");
+        var topic = (await knowledge.CreateTopicAsync(owner, "large", "topic", "active", null, null, CancellationToken.None))!;
+        Assert.True(await knowledge.SetDigestAsync(owner, topic.Id, new string('d', 1500), null, null, CancellationToken.None));
+        await items.CreateIfAbsentAsync(new CaptureItem("seed", 2, "https://example.com/seed", null, null, null, "web", "captured", "2026-11-01T00:00:00.000Z",
+            "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z"), CancellationToken.None);
+        await using (var db = await database.Owner.CreateDbContextAsync())
+        {
+            // All columns but the generated ones.
+            var columns = await db.Database.SqlQueryRaw<string>(
+                "SELECT string_agg(quote_ident(column_name), ', ') AS \"Value\" FROM information_schema.columns WHERE table_name = 'captures' AND is_generated = 'NEVER'").SingleAsync();
+            var insert = $$"""
+                INSERT INTO captures ({{columns}}) SELECT {{columns}} FROM (SELECT (jsonb_populate_record(c, jsonb_build_object(
+                    'id', md5('i' || n)::uuid::text,
+                    'url', 'https://example.com/articles/2026/11/a-sample-item-with-a-long-address-' || n,
+                    'title', 'Sample item ' || n || ': a title of the usual length for a saved article'))).*
+                FROM captures c, generate_series(1, {0}) AS n WHERE c.id = 'seed') AS made
+                """;
+            await db.Database.ExecuteSqlRawAsync(insert, count);
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO links (provider, user_id, kind, from_type, from_id, to_type, to_id, origin, created_at)
+                SELECT 'github', '1', 'item-topic', 'item', md5('i' || n)::uuid::text, 'topic', {topic.Id}, 'model', now() FROM generate_series(1, {count}) AS n ORDER BY n
+                """);
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO entities (id, provider, user_id, type, name, name_key, created_at)
+                SELECT md5(t || e), 'github', '1', t, 'A sample ' || t || ' number ' || e, 'a sample ' || t || ' number ' || e, now()
+                FROM unnest(ARRAY['book', 'skill', 'project', 'person', 'organisation', 'concept']) AS t, generate_series(0, 299) AS e
+                """);
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO links (provider, user_id, kind, from_type, from_id, to_type, to_id, origin, created_at)
+                SELECT 'github', '1', 'item-entity', 'item', l.from_id, 'entity', md5(t || (l.id % 300)), 'model', now()
+                FROM links l, unnest(ARRAY['book', 'skill', 'project', 'person', 'organisation', 'concept']) AS t WHERE l.kind = 'item-topic'
+                """);
+            await db.Database.ExecuteSqlRawAsync("ANALYZE");
+        }
+
+        var topics = new TopicEndpoints(knowledge, AllowList.Parse("github:1"), NullLogger<TopicEndpoints>.Instance);
+        var caller = new CallerIdentity(owner.Provider, owner.UserId, null);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = await topics.GetAsync(caller, topic.Id, name => name == "limit" ? ["50"] : [], CancellationToken.None);
+        var size = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result.Body, SquirrelJson.Options).Length;
+        var took = clock.ElapsedMilliseconds;
+        clock.Restart();
+        var whole = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes((await topics.GetAsync(caller, topic.Id, CancellationToken.None)).Body, SquirrelJson.Options).Length;
+
+        output.WriteLine($"{count} items: first part {size} bytes in {took} ms; whole topic {whole} bytes in {clock.ElapsedMilliseconds} ms");
+        Assert.Equal(count, ((TopicPartDetail)result.Body!).ItemCount);
+        Assert.InRange(size, 1, 100_000);
+    }
+
     /// <summary>#1266: the question for neighbours reads the index of each end, not the whole table.</summary>
     [Fact]
     public async Task The_question_for_neighbours_uses_both_indexes_of_20000_links()

@@ -382,6 +382,36 @@ public abstract class KnowledgeStoreContract
     }
 
     [Fact]
+    public async Task Topic_items_come_in_parts_newest_first_and_each_one_once_when_one_joins_between_two_parts()
+    {
+        var k = await StoreWithItemsAsync("a", "b", "c", "d", "e", "late");
+        var topic = await TopicAsync(k, "parts");
+        foreach (var id in new[] { "c", "a", "e", "b", "d" })
+        {
+            await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", id, topic.Id, "owner"), Ct);
+        }
+
+        var first = await k.ListTopicItemsAsync(Me, topic.Id, null, 2, Ct);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "late", topic.Id, "owner"), Ct);
+        var second = await k.ListTopicItemsAsync(Me, topic.Id, first.ContinuationToken, 2, Ct);
+        var third = await k.ListTopicItemsAsync(Me, topic.Id, second.ContinuationToken, 2, Ct);
+
+        Assert.Equal(["d", "b"], first.Items.Select(i => i.Id));
+        Assert.Equal(["e", "a"], second.Items.Select(i => i.Id));
+        Assert.Equal(["c"], third.Items.Select(i => i.Id));
+        Assert.Null(third.ContinuationToken);
+        Assert.Equal((5, 6), (first.Total, second.Total));
+        Assert.Null((await k.ListTopicItemsAsync(Me, topic.Id, null, 6, Ct)).ContinuationToken);
+        Assert.Equal(["c", "a", "e", "b", "d", "late"], await k.ListTopicItemIdsAsync(Me, topic.Id, Ct));
+        Assert.Empty(await k.ListTopicItemIdsAsync(Other, topic.Id, Ct));
+        Assert.Equal(0, (await k.ListTopicItemsAsync(Other, topic.Id, null, 2, Ct)).Total);
+        foreach (var bad in new[] { "x", "-1", "" })
+        {
+            await Assert.ThrowsAsync<InvalidContinuationTokenException>(() => k.ListTopicItemsAsync(Me, topic.Id, bad, 2, Ct));
+        }
+    }
+
+    [Fact]
     public async Task Another_owner_cannot_read_or_change_a_topic()
     {
         var k = await StoreWithItemsAsync();

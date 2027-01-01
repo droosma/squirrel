@@ -13,12 +13,13 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         public List<string> Aliases = []; public DateTimeOffset CreatedAt = DateTimeOffset.UtcNow; public string? MergedInto; public string? Url; public string? Status; public string? CheckedAt;
     }
 
-    private sealed record LinkData(KnowledgeOwner Owner, KnowledgeLink Link, DateTimeOffset CreatedAt);
+    private sealed record LinkData(KnowledgeOwner Owner, KnowledgeLink Link, DateTimeOffset CreatedAt, long Number);
 
     private readonly Lock gate = new();
     private readonly Dictionary<string, TopicData> topics = [];
     private readonly Dictionary<string, EntityData> entities = [];
     private readonly List<LinkData> links = [];
+    private long lastLink;
     private readonly List<(KnowledgeOwner Owner, KnowledgeClaim Claim)> claims = [];
     private readonly List<(KnowledgeOwner Owner, DigestRun Run)> runs = [];
 
@@ -348,6 +349,39 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
         return result;
     }
 
+    public async Task<IReadOnlyList<string>> ListTopicItemIdsAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken) =>
+        (await TopicItemsAsync(owner, topicId, cancellationToken)).Select(x => x.Item.Id).ToList();
+
+    public async Task<TopicItemPage> ListTopicItemsAsync(KnowledgeOwner owner, string topicId, string? continuationToken, int limit, CancellationToken cancellationToken)
+    {
+        var before = KeysetToken.DecodeTopicItems(continuationToken);
+        var all = await TopicItemsAsync(owner, topicId, cancellationToken);
+        var rows = all.Where(x => x.Number < before).OrderByDescending(x => x.Number).Take(limit + 1).ToList();
+        var next = rows.Count > limit ? KeysetToken.EncodeTopicItems(rows[limit - 1].Number) : null;
+        return new TopicItemPage([.. rows.Take(limit).Select(x => x.Item)], next, all.Count);
+    }
+
+    /// <summary>The items of the topic that exist, with the number of their link, in the order they joined.</summary>
+    private async Task<List<(long Number, CaptureItem Item)>> TopicItemsAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken)
+    {
+        (long Number, string Id)[] linked;
+        lock (gate)
+        {
+            linked = links.Where(l => l.Owner == owner && l.Link.Kind == "item-topic" && l.Link.ToId == topicId).Select(l => (l.Number, l.Link.FromId)).ToArray();
+        }
+
+        var result = new List<(long, CaptureItem)>();
+        foreach (var (number, id) in linked)
+        {
+            if (await items.GetAsync(id, cancellationToken) is { } item)
+            {
+                result.Add((number, item));
+            }
+        }
+
+        return result;
+    }
+
     public async Task<int> CountItemsWithoutTopicAsync(OwnerScope scope, CancellationToken cancellationToken)
     {
         var owner = new KnowledgeOwner(scope.Owner.Provider, scope.Owner.UserId);
@@ -617,7 +651,7 @@ public sealed class InMemoryKnowledgeStore(ICaptureStore items) : IKnowledgeStor
                 return false;
             }
 
-            links.Add(new LinkData(owner, link, DateTimeOffset.UtcNow));
+            links.Add(new LinkData(owner, link, DateTimeOffset.UtcNow, ++lastLink));
             return true;
         }
     }

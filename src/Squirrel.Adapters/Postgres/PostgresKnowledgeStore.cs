@@ -189,15 +189,36 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
                 .SetProperty(r => r.ItemsFolded, itemsFolded).SetProperty(r => r.Skipped, skipped), cancellationToken) == 1;
     }
 
+    // to_type adds nothing to the result; with it the index on the to end serves the read.
+    private static IQueryable<LinkRow> TopicLinks(SquirrelDbContext db, KnowledgeOwner owner, string topicId) =>
+        db.Links.Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.ToType == KnowledgeModel.Topic && l.ToId == topicId && l.Kind == "item-topic");
+
     public async Task<IReadOnlyList<CaptureItem>> ListItemsAfterAsync(KnowledgeOwner owner, string topicId, string? afterItemId, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        // to_type adds nothing to the result; with it the index on the to end serves the read.
-        var topicLinks = db.Links.Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.ToType == KnowledgeModel.Topic && l.ToId == topicId && l.Kind == "item-topic");
+        var topicLinks = TopicLinks(db, owner, topicId);
         var afterLink = afterItemId is null ? 0 : await topicLinks.Where(l => l.FromId == afterItemId).Select(l => l.Id).FirstOrDefaultAsync(cancellationToken);
         return await topicLinks.Where(l => l.Id > afterLink).OrderBy(l => l.Id)
             .Join(db.Captures, l => l.FromId, c => c.Id, (l, c) => new { l.Id, Item = c })
             .OrderBy(x => x.Id).Select(x => x.Item).AsNoTracking().ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<string>> ListTopicItemIdsAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await TopicLinks(db, owner, topicId).Join(db.Captures, l => l.FromId, c => c.Id, (l, c) => new { l.Id, ItemId = c.Id })
+            .OrderBy(x => x.Id).Select(x => x.ItemId).ToListAsync(cancellationToken);
+    }
+
+    public async Task<TopicItemPage> ListTopicItemsAsync(KnowledgeOwner owner, string topicId, string? continuationToken, int limit, CancellationToken cancellationToken)
+    {
+        var before = KeysetToken.DecodeTopicItems(continuationToken);
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var joined = TopicLinks(db, owner, topicId).Join(db.Captures, l => l.FromId, c => c.Id, (l, c) => new { l.Id, Item = c });
+        var total = await joined.CountAsync(cancellationToken);
+        var rows = await joined.Where(x => x.Id < before).OrderByDescending(x => x.Id).Take(limit + 1).AsNoTracking().ToListAsync(cancellationToken);
+        var next = rows.Count > limit ? KeysetToken.EncodeTopicItems(rows[limit - 1].Id) : null;
+        return new TopicItemPage([.. rows.Take(limit).Select(x => x.Item)], next, total);
     }
 
     public async Task<int> CountItemsWithoutTopicAsync(OwnerScope scope, CancellationToken cancellationToken)

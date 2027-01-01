@@ -117,6 +117,176 @@ public class TopicsTests : IClassFixture<TopicsTests.Host>
         Assert.Equal(["3", "4"], body.GetProperty("items").EnumerateArray().Select(e => e.GetProperty("id").GetString()!).Order().ToArray());
     }
 
+    private async Task<KnowledgeTopic> TopicWithAsync(string name, int count)
+    {
+        var k = services.GetRequiredService<IKnowledgeStore>();
+        var topic = (await k.CreateTopicAsync(Me, name, "topic", "active", null, null, default))!;
+        for (var i = 0; i < count; i++)
+        {
+            await JoinAsync(topic, $"{name}-{i:000}");
+        }
+
+        return topic;
+    }
+
+    private async Task JoinAsync(KnowledgeTopic topic, string id)
+    {
+        await services.GetRequiredService<ICaptureStore>().CreateIfAbsentAsync(new CaptureItem(id, 2, "https://example.com/" + id, null, null, null, "web", "captured",
+            "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", "pwa/1", null, [], [], null, "2026-11-01T00:00:00.000Z"), default);
+        await services.GetRequiredService<IKnowledgeStore>().AddLinkAsync(Me, new KnowledgeLink("item-topic", id, topic.Id, "owner"), default);
+    }
+
+    private static string[] Ids(JsonElement list) => [.. list.EnumerateArray().Select(e => e.GetProperty("id").GetString()!)];
+
+    [Fact]
+    public async Task Parts_of_50_give_each_item_once_also_when_one_arrives_between_two_parts()
+    {
+        var topic = await TopicWithAsync("inparts", 120);
+        var path = $"/api/topics/{topic.Id}";
+
+        var (status, first) = await Get(path + "?limit=50");
+        await JoinAsync(topic, "inparts-late");
+        var (_, second) = await Get($"{path}?limit=50&continuationToken={first.GetProperty("continuationToken").GetString()}");
+        var (_, third) = await Get($"{path}?limit=50&continuationToken={second.GetProperty("continuationToken").GetString()}");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("inparts-119", Ids(first.GetProperty("items"))[0]);
+        Assert.Equal(120, first.GetProperty("itemCount").GetInt32());
+        Assert.Equal(121, second.GetProperty("itemCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, third.GetProperty("continuationToken").ValueKind);
+        Assert.Equal(Enumerable.Range(0, 120).Select(i => $"inparts-{i:000}").Reverse(),
+            new[] { first, second, third }.SelectMany(part => Ids(part.GetProperty("items"))));
+        Assert.Empty(second.GetProperty("entities").EnumerateObject());
+        Assert.Empty(second.GetProperty("entityCounts").EnumerateObject());
+
+        var (_, whole) = await Get(path);
+        Assert.Equal("inparts-000", Ids(whole.GetProperty("items"))[0]);
+        Assert.Equal(121, whole.GetProperty("items").GetArrayLength());
+        Assert.False(whole.TryGetProperty("itemCount", out _));
+        Assert.False(whole.TryGetProperty("continuationToken", out _));
+    }
+
+    [Fact]
+    public async Task A_limit_above_200_counts_as_200_and_a_wrong_limit_or_token_gives_400()
+    {
+        var topic = await TopicWithAsync("limits", 201);
+        var path = $"/api/topics/{topic.Id}";
+
+        var (_, largest) = await Get(path + "?limit=99999999999999999999");
+
+        Assert.Equal(200, largest.GetProperty("items").GetArrayLength());
+        foreach (var (query, code) in new[]
+        {
+            ("?limit=0", "invalid-limit"), ("?limit=-1", "invalid-limit"), ("?limit=ten", "invalid-limit"), ("?continuationToken=5", "invalid-limit"),
+            ("?limit=5&continuationToken=zz", "invalid-continuation-token"), ("/entities", "invalid-type"), ("/entities?type=film", "invalid-type"),
+            ("/entities?type=book&limit=0", "invalid-limit"), ("/entities?type=book&continuationToken=%21", "invalid-continuation-token"),
+            ("/entities?type=book&continuationToken=eA%3D%3D", "invalid-continuation-token"),
+        })
+        {
+            var (status, error) = await Get(path + query);
+            Assert.Equal((query, HttpStatusCode.BadRequest, code), (query, status, error.GetProperty("error").GetString()));
+        }
+
+        Assert.Equal(201, (await Get(path + "?limit=")).Body.GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task The_parts_routes_need_the_owner_of_the_topic()
+    {
+        var theirs = (await services.GetRequiredService<IKnowledgeStore>().CreateTopicAsync(new KnowledgeOwner("github", "43"), "Not mine", "topic", "active", null, null, default))!;
+
+        foreach (var path in new[] { $"/api/topics/{theirs.Id}?limit=5", $"/api/topics/{theirs.Id}/entities?type=book" })
+        {
+            Assert.Equal(HttpStatusCode.NotFound, (await Get(path)).Status);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Get(path, null)).Status);
+            Assert.Equal(HttpStatusCode.Forbidden, (await Get(path, "github:99")).Status);
+        }
+    }
+
+    [Fact]
+    public async Task A_topic_without_items_gives_an_empty_part()
+    {
+        var topic = await TopicWithAsync("none", 0);
+
+        var (_, part) = await Get($"/api/topics/{topic.Id}?limit=50");
+        var (_, books) = await Get($"/api/topics/{topic.Id}/entities?type=book");
+
+        Assert.Equal(0, part.GetProperty("itemCount").GetInt32());
+        Assert.Empty(Ids(part.GetProperty("items")));
+        Assert.Equal(JsonValueKind.Null, part.GetProperty("continuationToken").ValueKind);
+        Assert.Empty(part.GetProperty("entityCounts").EnumerateObject());
+        Assert.Equal(0, books.GetProperty("entityCount").GetInt32());
+        Assert.Empty(Ids(books.GetProperty("entities")));
+    }
+
+    [Fact]
+    public async Task A_part_holds_the_20_entities_with_the_most_items_and_the_entities_route_gives_all()
+    {
+        var k = services.GetRequiredService<IKnowledgeStore>();
+        var topic = await TopicWithAsync("ranked", 30);
+        var books = new List<KnowledgeEntity>();
+        for (var i = 0; i < 25; i++)
+        {
+            // Book 00 is named by 25 items, book 24 by one.
+            var book = await k.UpsertEntityAsync(Me, "book", $"ranked book {i:00}", [], default);
+            books.Add(book);
+            for (var item = 0; item < 25 - i; item++)
+            {
+                await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", $"ranked-{item:000}", book.Id, "model"), default);
+            }
+        }
+
+        var skill = await k.UpsertEntityAsync(Me, "skill", "ranked skill", [], default);
+        await k.AddLinkAsync(Me, new KnowledgeLink("entity-topic", skill.Id, topic.Id, "model"), default);
+
+        var (_, part) = await Get($"/api/topics/{topic.Id}?limit=50");
+
+        var top = part.GetProperty("entities").GetProperty("book");
+        Assert.Equal(books.Take(20).Select(b => b.Id), Ids(top));
+        Assert.Equal(25, part.GetProperty("entityCounts").GetProperty("book").GetInt32());
+        Assert.Equal(1, part.GetProperty("entityCounts").GetProperty("skill").GetInt32());
+        Assert.Equal(25, top[0].GetProperty("itemCount").GetInt32());
+        Assert.Equal(Enumerable.Range(5, 20).Reverse().Select(i => $"ranked-{i:000}"), top[0].GetProperty("itemIds").EnumerateArray().Select(e => e.GetString()!));
+        Assert.Equal(6, top[19].GetProperty("itemIds").GetArrayLength());
+        Assert.Equal(0, part.GetProperty("entities").GetProperty("skill")[0].GetProperty("itemCount").GetInt32());
+
+        var all = new List<string>();
+        var token = "";
+        do
+        {
+            var (status, page) = await Get($"/api/topics/{topic.Id}/entities?type=book&limit=10&continuationToken={Uri.EscapeDataString(token)}");
+            Assert.Equal((HttpStatusCode.OK, 25), (status, page.GetProperty("entityCount").GetInt32()));
+            all.AddRange(Ids(page.GetProperty("entities")));
+            token = page.GetProperty("continuationToken").GetString() ?? "";
+        }
+        while (token.Length > 0);
+
+        Assert.Equal(books.Select(b => b.Id), all);
+    }
+
+    [Fact]
+    public async Task With_many_entities_in_one_answer_each_one_gets_fewer_ids()
+    {
+        var k = services.GetRequiredService<IKnowledgeStore>();
+        var topic = await TopicWithAsync("many", 20);
+        foreach (var type in new[] { "book", "skill", "project", "concept" })
+        {
+            for (var i = 0; i < 20; i++)
+            {
+                var entity = await k.UpsertEntityAsync(Me, type, $"many {type} {i:00}", [], default);
+                for (var item = 0; item < 20; item++)
+                {
+                    await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", $"many-{item:000}", entity.Id, "model"), default);
+                }
+            }
+        }
+
+        var (_, part) = await Get($"/api/topics/{topic.Id}?limit=50");
+
+        Assert.All(part.GetProperty("entities").EnumerateObject().SelectMany(t => t.Value.EnumerateArray()),
+            e => Assert.Equal((12, 20), (e.GetProperty("itemIds").GetArrayLength(), e.GetProperty("itemCount").GetInt32())));
+    }
+
     [Fact]
     public async Task The_answer_keeps_its_order_and_content_with_merged_entities_and_links_from_the_topic_and_its_items()
     {

@@ -1,0 +1,1 @@
+- The page of a topic with many links opens fast on a phone and shows them in parts: the newest 50 items first, with "Show more", and "All … books" below a list that holds more than 20. The MCP tool `get_topic` also answers in parts. (#1268)
