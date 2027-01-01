@@ -6,7 +6,7 @@ using Squirrel.Core;
 namespace Squirrel.Pipeline;
 
 public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphReader reader, IStepStore steps, IProcessingQueue queue,
-    IJobQueries jobs, TimeProvider time, ILogger<VaultSyncJob> logger) : IKindJob
+    IJobQueries jobs, TimeProvider time, ILogger<VaultSyncJob> logger, Action<string>? composed = null) : IKindJob
 {
     public const int MaxWrites = 200;
     public const int MaxRestarts = 3;
@@ -54,8 +54,6 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
     private static string Hash(string part) => Hash(Encoding.UTF8.GetBytes(part));
 
     private static string Hash(ReadOnlySpan<byte> part) => Convert.ToHexStringLower(SHA256.HashData(part));
-
-    private static VaultNode NodeOf(VaultNote note) => new(note.NodeType, note.NodeId);
 
     private static string Stem(string fileName) =>
         fileName.EndsWith(Extension, StringComparison.OrdinalIgnoreCase) ? fileName[..^Extension.Length] : fileName;
@@ -109,15 +107,50 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
     private sealed class Disconnected : Exception;
 
     private sealed record Plan(
-        Dictionary<VaultNode, VaultNote> Notes,
+        VaultWriter.VaultWriting Writing,
+        Dictionary<VaultNode, VaultName> Notes,
         Dictionary<VaultNode, string> Parts,
-        Lazy<Dictionary<VaultNode, string>> Contents,
+        Contents Contents,
         List<(VaultNode Old, VaultNode New)> Moved,
         int Held,
         List<string> LinksNewestFirst,
         ILookup<string, string> LearningsByLink)
     {
-        public VaultHashes Hashes(VaultNode node) => new(Parts[node], Contents.Value[node]);
+        public VaultHashes Hashes(VaultNode node) => new(Parts[node], Contents.Of(node));
+    }
+
+    // The content hash is of the note with ids for names. A run without a change never asks for it, so it is made on demand.
+    private sealed class Contents(VaultGraph graph, Action<string>? composed)
+    {
+        private readonly Dictionary<VaultNode, string> made = [];
+        private VaultWriter.VaultWriting? writing;
+
+        private VaultWriter.VaultWriting Writing => writing ??= VaultWriter.Open(graph, graph.Items.Select(i => (VaultNodes.Link, i.Id))
+            .Concat(graph.Learnings.Select(l => (VaultNodes.Learning, l.Learning.Id)))
+            .Concat(graph.Topics.Select(t => (VaultNodes.Topic, t.Id)))
+            .Concat(graph.Entities.Select(e => (VaultNodes.Entity, e.Entity.Id)))
+            .Append((VaultNodes.Home, VaultNodes.Home))
+            .ToDictionary(n => VaultNames.Key(n.Item1, n.Item2), n => n.Item2), composed: composed);
+
+        public string Of(VaultNode node)
+        {
+            if (!made.TryGetValue(node, out var content))
+            {
+                made[node] = content = Hash(Writing.Compose(node).OwnPart);
+            }
+
+            return content;
+        }
+
+        public Dictionary<VaultNode, string> All()
+        {
+            foreach (var name in Writing.Names)
+            {
+                Of(name.Node);
+            }
+
+            return made;
+        }
     }
 
     private sealed class Run(VaultSyncJob job, OneDriveConnection connection, CancellationToken ct)
@@ -156,7 +189,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         {
             rows = (await job.Store.ListNotesAsync(owner, connection.AccountId, ct)).ToDictionary(n => n.Node);
             var graph = await job.Reader.ReadAsync(owner, ct);
-            var plan = await MakeAsync(graph, []);
+            var plan = await MakeAsync(graph, [], null);
             var working = false;
             List<string> foreign = [];
             string? trouble = null;
@@ -165,11 +198,11 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             try
             {
                 await MoveAsync(plan);
-                working = Due(plan).Count > 0 || Retitled(plan).Count > 0;
+                working = Due(plan).Count > 0 || Retitled(plan.Notes).Count > 0;
                 if (working)
                 {
                     foreign = await ReadFolderAsync();
-                    plan = await MakeAsync(graph, foreign);
+                    plan = await MakeAsync(graph, foreign, plan);
                     await RetitleAsync(plan);
                     capped = await WriteAsync(plan);
                     trouble = unreachable ? VaultTrouble.OutOfReach : null;
@@ -212,18 +245,20 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 return true;
             }
 
-            var written = plan.Contents.Value;
-            plan = await MakeAsync(await job.Reader.ReadAsync(owner, ct), foreign);
-            return Changed(written, plan.Contents.Value) || Retitled(plan).Count > 0;
+            var written = plan.Contents.All();
+            plan = null;
+            graph = null;
+            var (later, _) = await HoldAsync(await job.Reader.ReadAsync(owner, ct));
+            return Changed(written, new Contents(later, job.Composed).All()) || Retitled(Names(later, foreign)).Count > 0;
         }
 
-        private List<WrittenVaultNote> Retitled(Plan plan) => [.. rows.Values
-            .Where(r => plan.Notes.TryGetValue(r.Node, out var note) && note.Name != r.Name && !IsHeld(r, note.Name))
-            .Select(r => r with { Name = plan.Notes[r.Node].Name, FileName = r.Name })];
+        private List<WrittenVaultNote> Retitled(Dictionary<VaultNode, VaultName> notes) => [.. rows.Values
+            .Where(r => notes.TryGetValue(r.Node, out var note) && note.Name != r.Name && !IsHeld(r, note.Name))
+            .Select(r => r with { Name = notes[r.Node].Name, FileName = r.Name })];
 
         private async Task RetitleAsync(Plan plan)
         {
-            var retitled = Retitled(plan);
+            var retitled = Retitled(plan.Notes);
             if (retitled.Count > 0)
             {
                 await ChangeAsync([], retitled);
@@ -236,9 +271,11 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         private static bool Changed(Dictionary<VaultNode, string> before, Dictionary<VaultNode, string> after) =>
             before.Count != after.Count || after.Any(n => !before.TryGetValue(n.Key, out var content) || content != n.Value);
 
-        private async Task<Plan> MakeAsync(UserGraph user, IReadOnlyCollection<string> foreign)
+        private Dictionary<VaultNode, VaultName> Names(VaultGraph graph, IReadOnlyCollection<string> foreign) =>
+            Open(graph, foreign).Names.ToDictionary(n => n.Node);
+
+        private VaultWriter.VaultWriting Open(VaultGraph graph, IReadOnlyCollection<string> foreign)
         {
-            var (graph, held) = await HoldAsync(user);
             var kept = rows.Values.ToDictionary(r => VaultNames.Key(r.Node.Type, r.Node.Id), r => r.Name);
             var number = 0;
             foreach (var name in foreign)
@@ -247,16 +284,17 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             }
 
             var renamable = rows.Values.Where(CanRetitle).Select(r => VaultNames.Key(r.Node.Type, r.Node.Id)).ToHashSet(StringComparer.Ordinal);
-            var notes = VaultWriter.Write(graph, kept, renamable).ToDictionary(NodeOf);
-            var ids = graph.Items.Select(i => (VaultNodes.Link, i.Id))
-                .Concat(graph.Learnings.Select(l => (VaultNodes.Learning, l.Learning.Id)))
-                .Concat(graph.Topics.Select(t => (VaultNodes.Topic, t.Id)))
-                .Concat(graph.Entities.Select(e => (VaultNodes.Entity, e.Entity.Id)))
-                .Append((VaultNodes.Home, VaultNodes.Home))
-                .ToDictionary(n => VaultNames.Key(n.Item1, n.Item2), n => n.Item2);
-            var parts = notes.ToDictionary(n => n.Key, n => Hash(n.Value.OwnPart));
-            // The content hash is of the note with ids for names. A run without a change never asks for it, so it is made on demand.
-            var contents = new Lazy<Dictionary<VaultNode, string>>(() => VaultWriter.Write(graph, ids).ToDictionary(NodeOf, n => Hash(n.OwnPart)));
+            return VaultWriter.Open(graph, kept, renamable, job.Composed);
+        }
+
+        private async Task<Plan> MakeAsync(UserGraph user, IReadOnlyCollection<string> foreign, Plan? before)
+        {
+            var (graph, held) = await HoldAsync(user);
+            var writing = Open(graph, foreign);
+            var notes = writing.Names.ToDictionary(n => n.Node);
+            var same = before is not null && before.Notes.Count == notes.Count && !notes.Values.Except(before.Notes.Values).Any();
+            var parts = same ? before!.Parts : notes.Keys.ToDictionary(n => n, n => Hash(writing.Compose(n).OwnPart));
+            var contents = new Contents(graph, job.Composed);
 
             var moved = new List<(VaultNode, VaultNode)>();
             foreach (var (node, note) in notes.Where(n => n.Key.Type == VaultNodes.Entity && !rows.ContainsKey(n.Key)))
@@ -271,7 +309,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             var newest = graph.Items.OrderByDescending(i => CaptureValidator.ParseTimestamp(i.CapturedAt))
                 .ThenBy(i => i.Id, StringComparer.Ordinal).Select(i => i.Id).ToList();
             var learnings = graph.Learnings.SelectMany(l => l.Sources, (l, s) => (s.ItemId, l.Learning.Id)).ToLookup(p => p.ItemId, p => p.Id);
-            return new Plan(notes, parts, contents, moved, held, newest, learnings);
+            return new Plan(writing, notes, parts, contents, moved, held, newest, learnings);
         }
 
         private async Task<(VaultGraph Graph, int Held)> HoldAsync(UserGraph user)
@@ -328,9 +366,9 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
         private List<VaultNode> Due(Plan plan)
         {
-            var links = plan.Notes.Values.Where(n => n.NodeType == VaultNodes.Link).ToDictionary(n => n.NodeId);
+            var links = plan.Notes.Keys.Where(n => n.Type == VaultNodes.Link).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
             var ordered = new List<VaultNode>();
-            foreach (var id in plan.LinksNewestFirst.Where(links.ContainsKey))
+            foreach (var id in plan.LinksNewestFirst.Where(links.Contains))
             {
                 ordered.Add(new VaultNode(VaultNodes.Link, id));
                 ordered.AddRange(plan.LearningsByLink[id].Select(l => new VaultNode(VaultNodes.Learning, l)));
@@ -660,8 +698,9 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 var leftBefore = left;
                 try
                 {
-                    if (plan.Notes.TryGetValue(node, out var note))
+                    if (plan.Notes.ContainsKey(node))
                     {
+                        var note = plan.Writing.Compose(node);
                         await WriteNoteAsync(note, plan.Hashes(node), rows.GetValueOrDefault(node));
                     }
                     else
@@ -703,7 +742,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
         private async Task WriteNoteAsync(VaultNote note, VaultHashes hashes, WrittenVaultNote? row)
         {
-            row ??= new WrittenVaultNote(NodeOf(note), note.Folder, note.Name, null, null, VaultWriter.FormatVersion, VaultNoteStates.Synced,
+            row ??= new WrittenVaultNote(new VaultNode(note.NodeType, note.NodeId), note.Folder, note.Name, null, null, VaultWriter.FormatVersion, VaultNoteStates.Synced,
                 null, null, null, false, false);
             if (row.State == VaultNoteStates.Deleting)
             {
@@ -1029,4 +1068,6 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
     private TimeProvider Time => time;
 
     private ILogger Logger => logger;
+
+    private Action<string>? Composed => composed;
 }

@@ -85,7 +85,7 @@ internal static partial class VaultText
             }
             else
             {
-                result.Append(rune.ToString());
+                result.Append(rune);
             }
         }
 
@@ -113,7 +113,7 @@ internal static partial class VaultText
                     result.Append('-');
                 }
 
-                result.Append(rune.ToString());
+                result.Append(rune);
                 gap = false;
             }
             else
@@ -134,7 +134,7 @@ internal static partial class VaultText
         {
             if (rune.Value == '\n' || !Rune.IsControl(rune))
             {
-                result.Append(rune.ToString());
+                result.Append(rune);
             }
         }
 

@@ -2,6 +2,8 @@ using System.Text;
 
 namespace Squirrel.Core;
 
+public sealed record VaultName(VaultNode Node, string Folder, string Name);
+
 public sealed record VaultNote(string NodeType, string NodeId, string Folder, string Name, string OwnPart)
 {
     public const string Line = "%% Squirrel writes everything above this line. What you write below it stays. %%";

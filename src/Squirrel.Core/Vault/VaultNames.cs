@@ -18,6 +18,11 @@ public static partial class VaultNames
 
     public static string OneLine(string text)
     {
+        if (IsOneLine(text))
+        {
+            return text;
+        }
+
         var result = new StringBuilder();
         var space = false;
         foreach (var rune in Runes(text))
@@ -33,12 +38,28 @@ public static partial class VaultNames
             }
             else if (!Rune.IsControl(rune) && !IsNoncharacter(rune))
             {
-                result.Append(rune.ToString());
+                result.Append(rune);
                 space = false;
             }
         }
 
         return result.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    private static bool IsOneLine(string text)
+    {
+        var space = false;
+        foreach (var c in text)
+        {
+            if (c is < ' ' or > '~' || (space && c == ' '))
+            {
+                return false;
+            }
+
+            space = c == ' ';
+        }
+
+        return true;
     }
 
     public static string Clean(string text)
