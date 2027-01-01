@@ -1,0 +1,1 @@
+- After a power cut or a crash Squirrel removes the temporary files that the stopped work left behind (#1285).

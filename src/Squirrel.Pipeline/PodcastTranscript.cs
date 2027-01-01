@@ -139,7 +139,7 @@ public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converte
 
     private async Task<(string? Text, StepOutcome? Stop)> TranscribeAsync(PodcastEpisode episode, CancellationToken cancellationToken)
     {
-        var folder = CreateRunFolder();
+        var folder = MediaAudio.CreateRunFolder(media, WorkFolders.Transcript);
         try
         {
             var path = Path.Combine(folder, "audio");
@@ -183,18 +183,8 @@ public sealed class PodcastTranscript(PodcastHttp http, IAudioConverter converte
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // YouTubeTranscript.CleanStale removes the folder at the next worker start.
+                // A later worker start removes the folder (WorkFolders).
             }
         }
-    }
-
-    /// <summary>A private folder under <c>Media:TempRoot</c>. The prefix is the one that <see cref="YouTubeTranscript.CleanStale"/> removes.</summary>
-    private string CreateRunFolder()
-    {
-        var root = media.TempRoot.Length > 0 ? media.TempRoot : Path.GetTempPath();
-        var folder = Path.Combine(root, "squirrel-yt-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        ChildUser.Share(folder, ChildUser.Media);
-        return folder;
     }
 }
