@@ -4,6 +4,20 @@
 /** The entity types shown as lists on a topic page, in this order. */
 export const LIST_GROUPS = [['book', 'Books'], ['skill', 'Skills'], ['project', 'Repos and projects']];
 
+const countOf = (entry) => entry.itemCount ?? entry.itemIds.length;
+
+/** The entries of a list with the most links first, then by name. */
+export const byLinks = (entries) => [...entries].sort((a, b) => countOf(b) - countOf(a) || a.name.localeCompare(b.name));
+
+export const linkCount = countOf;
+
+/** The site and the date of a link, in one line. A link without a web address says its `fallback` type. */
+export function siteLine({ url, capturedAt }, fallback) {
+  let site = fallback;
+  if (/^https?:/i.test(url ?? '')) site = new URL(url).hostname.replace(/^www\./, '') || fallback;
+  return [site, capturedAt && new Date(capturedAt).toLocaleDateString()].filter(Boolean).join(' · ');
+}
+
 /** True while a digest run is queued or running (the busy state of the button). */
 export const isBusy = (run) => run?.status === 'requested' || run?.status === 'running';
 

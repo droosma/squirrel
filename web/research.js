@@ -3,12 +3,14 @@
 import { itemHref } from './lib/ask.js';
 import { isHttpUrl } from './lib/capture.js';
 import { connectLive } from './lib/live.js';
+import { cardLink, foldRows, remember, unfolding } from './lib/overview-row.js';
 import { link, showAuthProblem } from './lib/page.js';
 import {
   changeResearch, citedParts, declineWeb, followResearch, isBusyResearch, isRead, itemStatusWords, keepSource, kindWords,
   kindTone, lookForSources, missingAnswer, numberSources, placeName, questionProblem, readSource, skipSource, stateLine,
   unlistedCitations, unreadable, updatedWords, webDeclined, WEB_NOTE,
 } from './lib/research.js';
+import { siteLine } from './lib/topics.js';
 
 export const el = (tag, className, value) => {
   const node = document.createElement(tag);
@@ -121,8 +123,14 @@ function openStopDialog({ opener, send, done }) {
   keep.focus();
 }
 
-/** The text of a statement with one button per marker. `numbers` is the map of `numberSources`. */
-export function cited(text, citations, numbers) {
+const FIRST_FINDINGS = 5;
+const FIRST_SOURCES = 10;
+
+/**
+ * The text of a statement with one button per marker. `numbers` is the map of `numberSources`. A marker opens the page of
+ * its link, unless `go` takes it to another place.
+ */
+export function cited(text, citations, numbers, go = (id) => location.assign(itemHref(id))) {
   const p = el('p', 'said');
   p.append(...citedParts(text, citations).map((part) => {
     if (!part.id) return part.text;
@@ -132,7 +140,7 @@ export function cited(text, citations, numbers) {
       removed.append(el('span', 'number', String(n)), ' This link was removed');
       return removed;
     }
-    const open = button('number', String(n), () => location.assign(itemHref(part.id)));
+    const open = button('number', String(n), () => go(part.id, n));
     open.setAttribute('aria-label', source.title || `Source ${n}`);
     return open;
   }));
@@ -144,7 +152,7 @@ export function cited(text, citations, numbers) {
  * `onState` runs with each version whose status the page shows.
  * `reread` reads the research again after a change of the reader, so that its text shows at once.
  */
-export function showResearch(root, id, { onShown, onState } = {}) {
+export function showResearch(root, id, { onShown, onState, unfolded = new Set() } = {}) {
   let research = null;
   let renders = 0;
   let onScreen = null; // the version whose text the page shows
@@ -159,7 +167,7 @@ export function showResearch(root, id, { onShown, onState } = {}) {
   const renewalItems = new Set(); // the kept items that the current renewal waits for
   const cards = new Map(); // suggestion id -> its card
   let renewFrom; // after "Keep": the `updatedAt` of the answer that a run has to replace
-  let unfolded = false;
+  let allCards = false;
 
   const waitingSuggestions = (next) => (next.suggestions ?? []).filter((suggestion) => !decided.has(suggestion.id));
   const asksForWeb = (next) => next.web === false && !next.stopped && !webDeclined(next.id);
@@ -283,7 +291,7 @@ export function showResearch(root, id, { onShown, onState } = {}) {
   fresh.dataset.section = 'new';
   const cardList = el('div', 'fresh-cards');
   const showAll = button('secondary', 'Show all', () => {
-    unfolded = true;
+    allCards = true;
     renderCards(onScreen);
     cardList.children[2]?.focus();
   });
@@ -412,10 +420,10 @@ export function showResearch(root, id, { onShown, onState } = {}) {
     waiting.forEach((suggestion, i) => {
       if (!cards.has(suggestion.id)) cards.set(suggestion.id, suggestionCard(suggestion));
       const card = cards.get(suggestion.id);
-      card.hidden = !unfolded && i >= 2;
+      card.hidden = !allCards && i >= 2;
       if (cardList.children[i] !== card) cardList.insertBefore(card, cardList.children[i] ?? null);
     });
-    showAll.hidden = unfolded || waiting.length <= 2;
+    showAll.hidden = allCards || waiting.length <= 2;
     ask.hidden = !asksForWeb(next);
   }
 
@@ -516,6 +524,61 @@ export function showResearch(root, id, { onShown, onState } = {}) {
     if (line.textContent !== words) line.textContent = words;
   }
 
+  // The rows of the sources, and the function that unfolds the list of them.
+  const sourceList = el('ul', 'items short');
+  sourceList.id = 'research-sources';
+  const allSources = button('secondary show-all', '');
+  const drawSources = foldRows(allSources, sourceList, FIRST_SOURCES, unfolded, 'sources');
+  const findList = el('ul', 'finds');
+  findList.id = 'research-findings';
+  const allFindings = button('secondary show-all', '');
+  const drawFindings = foldRows(allFindings, findList, FIRST_FINDINGS, unfolded, 'findings');
+
+  /** A marker takes the reader to the row of its source. */
+  function goToSource(_, n) {
+    const row = sourceList.querySelector(`[data-n="${n}"]`);
+    if (row.hidden) allSources.click();
+    row.scrollIntoView({ block: 'center' });
+    row.querySelector('a').focus({ preventScroll: true });
+  }
+
+  function findingRow(finding, i, numbers) {
+    const li = el('li');
+    const marker = el('span', `gem ${kindTone(finding)}`);
+    marker.setAttribute('aria-hidden', 'true');
+    marker.append(el('i'));
+    const words = el('div');
+    words.append(cited(finding.text, finding.citations, numbers, goToSource));
+    const kind = el('span', 'kind', kindWords(finding));
+    if (!finding.why) words.append(el('p', 'quiet-text kind', kind.textContent));
+    else {
+      const why = el('p', 'why', finding.why);
+      why.id = `why-${finding.id ?? i}`;
+      const toggle = button('secondary finds-box', '');
+      toggle.append(el('b', '', 'Why it matters'), ' ', kind);
+      unfolding(toggle, why, unfolded.has(why.id), (open) => {
+        remember(unfolded, why.id, open);
+        why.hidden = !open;
+      });
+      words.append(toggle, why);
+    }
+    li.append(marker, words);
+    return li;
+  }
+
+  function sourceRow({ n, source }) {
+    const li = el('li', 'item row source');
+    li.dataset.n = n;
+    const line = el('span', 'row-line', siteLine(source, source.sourceType));
+    const status = el('span', 'read-status');
+    status.dataset.item = source.id;
+    line.append(' ', status);
+    const card = el('div', 'row-card');
+    card.append(cardLink(itemHref(source.id), el('span', 'number', String(n)), source.title || `Source ${n}`, line));
+    li.append(card);
+    return li;
+  }
+
   /** The text of the page as `next` gives it: the numbered sources and one signature per part. */
   function contentOf(next) {
     const numbers = numberSources(next, extras);
@@ -574,27 +637,16 @@ export function showResearch(root, id, { onShown, onState } = {}) {
 
     fill('answer', signatures.answer, () => {
       if (!next.answer) return [el('p', 'status', missingAnswer(next))];
-      const content = [cited(next.answer, next.citations, numbers)];
+      const content = [cited(next.answer, next.citations, numbers, goToSource)];
       if (next.updatedAt) content.push(el('p', 'quiet-text updated'));
       return content;
     });
 
     fill('found', signatures.found, () => {
       if (next.findings.length === 0) return [el('p', 'status', 'No findings yet.')];
-      const list = el('ul', 'finds');
-      list.append(...next.findings.map((finding) => {
-        const li = el('li');
-        const marker = el('span', `gem ${kindTone(finding)}`);
-        marker.setAttribute('aria-hidden', 'true');
-        marker.append(el('i'));
-        const words = el('div');
-        words.append(cited(finding.text, finding.citations, numbers));
-        if (finding.why) words.append(el('p', 'why', finding.why));
-        words.append(el('p', 'quiet-text kind', kindWords(finding)));
-        li.append(marker, words);
-        return li;
-      }));
-      return [sheet(list)];
+      findList.replaceChildren(...next.findings.map((finding, i) => findingRow(finding, i, numbers)));
+      drawFindings();
+      return [sheet(findList, allFindings)];
     });
 
     fill('open', signatures.open, () => {
@@ -617,23 +669,9 @@ export function showResearch(root, id, { onShown, onState } = {}) {
 
     fill('sources', signatures.sources, () => {
       if (sources.length === 0) return [el('p', 'status', 'No sources yet.')];
-      const list = el('ul', 'items');
-      list.append(...sources.map(({ n, source }) => {
-        const li = el('li', 'item source');
-        const title = el('h3');
-        const open = link(source.title || `Source ${n}`, itemHref(source.id));
-        title.append(el('span', 'number', String(n)), open);
-        li.append(title);
-        const meta = el('p', 'meta', [source.sourceType, source.capturedAt && new Date(source.capturedAt).toLocaleDateString()].filter(Boolean).join(' · '));
-        if (source.url && isHttpUrl(source.url)) meta.append(link('Original page', source.url));
-        const status = el('span', 'read-status');
-        status.dataset.item = source.id;
-        meta.append(status);
-        li.append(meta);
-        if (source.summary) li.append(el('p', 'summary', source.summary));
-        return li;
-      }));
-      return [list];
+      sourceList.replaceChildren(...sources.map(sourceRow));
+      drawSources();
+      return [sourceList, allSources];
     });
     renderStatuses();
     renderUpdated();

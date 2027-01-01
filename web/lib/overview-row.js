@@ -1,4 +1,5 @@
-// One row of the overview (capture contract v39): the link, its state line and its finds. Every value is set with textContent (D21).
+// One row of the overview (capture contract v39): the link, its state line and its finds. The page of a topic uses the same row, box
+// and unfolding. Every value is set with textContent (D21).
 import { firstSentence, kindWord, madeWords, problemWords } from './overview.js';
 import { itemHref } from './found.js';
 import { linkHref } from './learnings.js';
@@ -38,9 +39,60 @@ function wordsLine(entry, word) {
 function rowLink(entry) {
   const word = kindWord(entry.sourceType, entry.url);
   const summary = firstSentence(entry.summary);
-  const a = el('a', 'row-link', icon(word), el('span', 'row-text', el('h3', '', titleOf(entry)), wordsLine(entry, word), summary ? el('span', 'row-summary', summary) : null));
-  a.href = linkHref(entry.id);
+  return cardLink(linkHref(entry.id), icon(word), titleOf(entry), wordsLine(entry, word), summary ? el('span', 'row-summary', summary) : null);
+}
+
+/** The link of a row: what stands before the title, the title and the lines below it. */
+export function cardLink(href, lead, title, ...lines) {
+  const a = el('a', 'row-link', lead, el('span', 'row-text', el('h3', '', title), ...lines));
+  a.href = href;
   return a;
+}
+
+/** A short row inside a box. */
+export function findRow(href, lead, title, line) {
+  const a = el('a', 'find-link', lead, el('span', 'row-text', el('b', '', title), line));
+  a.href = href;
+  return el('li', '', a);
+}
+
+/** Makes `toggle` fold and unfold what `panel` names. `show(open)` runs now and after each press. The button keeps the focus. */
+export function unfolding(toggle, panel, open, show) {
+  toggle.type = 'button';
+  toggle.setAttribute('aria-controls', panel.id);
+  const set = (on) => {
+    toggle.setAttribute('aria-expanded', String(on));
+    return show(on);
+  };
+  toggle.addEventListener('click', () => set(toggle.getAttribute('aria-expanded') !== 'true'));
+  set(open);
+}
+
+/** Adds or removes `key` of what the reader unfolded. */
+export function remember(unfolded, key, on) {
+  if (on) unfolded.add(key);
+  else unfolded.delete(key);
+}
+
+/**
+ * Shows the first `limit` rows of `list`, and `toggle` ("Show all 25") shows the rest. Returns the function that draws it
+ * again after the rows changed; `after` runs each time.
+ */
+export function foldRows(toggle, list, limit, unfolded, key, after) {
+  let draw;
+  unfolding(toggle, list, unfolded.has(key), (open) => {
+    remember(unfolded, key, open);
+    draw = () => {
+      const rows = [...list.children];
+      rows.forEach((row, i) => { row.hidden = !unfolded.has(key) && i >= limit; });
+      toggle.hidden = rows.length <= limit;
+      toggle.textContent = unfolded.has(key) ? 'Show fewer' : `Show all ${rows.length}`;
+      toggle.setAttribute('aria-expanded', String(unfolded.has(key)));
+      after?.();
+    };
+    draw();
+  });
+  return draw;
 }
 
 function foundLine(entry, showVia) {
@@ -81,28 +133,20 @@ async function findsOf(id) {
   return items;
 }
 
-function findRow(entry) {
+function madeRow(entry) {
   const word = kindWord(entry.sourceType, entry.url);
-  const a = el('a', 'find-link', icon(word), el('span', 'row-text', el('b', '', titleOf(entry)), wordsLine(entry, word)));
-  a.href = linkHref(entry.id);
-  return el('li', '', a);
+  return findRow(linkHref(entry.id), icon(word), titleOf(entry), wordsLine(entry, word));
 }
 
 function findsBox(entry, words) {
   const list = el('ul', 'finds');
   list.id = `finds-${entry.id}`;
-  list.hidden = true;
   const toggle = el('button', 'secondary finds-box', el('b', '', words.count), ` ${words.names}`);
-  toggle.type = 'button';
-  toggle.setAttribute('aria-expanded', 'false');
-  toggle.setAttribute('aria-controls', list.id);
-  toggle.addEventListener('click', async () => {
-    const open = toggle.getAttribute('aria-expanded') !== 'true';
-    toggle.setAttribute('aria-expanded', String(open));
+  unfolding(toggle, list, false, async (open) => {
     list.hidden = !open;
     if (!open) return;
     try {
-      list.replaceChildren(...(await findsOf(entry.id)).map(findRow));
+      list.replaceChildren(...(await findsOf(entry.id)).map(madeRow));
     } catch {
       list.replaceChildren(el('li', 'status', 'Could not load them. Tap again to fold, then once more.'));
     }
