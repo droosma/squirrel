@@ -148,8 +148,11 @@ jobs:
           global-json-file: global.json
       - name: Restore
         run: sh deploy/retry.sh "nuget.org (restore)" dotnet restore tests/Squirrel.Adapters.Tests
+      # Its own step: the build servers keep files in TMPDIR, which the check of the next step would count.
+      - name: Build
+        run: dotnet build tests/Squirrel.Adapters.Tests -c Release --no-restore
       - name: Test
-        run: node tools/temp-check.mjs dotnet test tests/Squirrel.Adapters.Tests -c Release --no-restore --filter "Backend=AzureEmulators" --logger "console;verbosity=normal"
+        run: node tools/temp-check.mjs dotnet test tests/Squirrel.Adapters.Tests -c Release --no-build --filter "Backend=AzureEmulators" --logger "console;verbosity=normal"
 
   migration-bundle:
     needs: changes
