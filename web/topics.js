@@ -230,9 +230,9 @@ function topicParts(topic, unfolded) {
   const newChip = (list, entry) => {
     const key = `chip:${list.type}:${entry.id ?? entry.name}`;
     const li = el('li');
-    const chip = el('button', 'chip', entry.name);
+    const chip = el('button', 'chip');
     const count = el('b');
-    chip.append(' ', count);
+    chip.append(el('span', '', entry.name), ' ', count);
     const panel = el('div', 'chip-panel');
     panel.id = `chip-${list.type}-${list.chips.size}`;
     li.append(chip, panel);
@@ -240,7 +240,7 @@ function topicParts(topic, unfolded) {
       remember(unfolded, key, open);
       panel.hidden = !open;
     });
-    return { li, count, panel };
+    return { li, chip, count, panel };
   };
 
   const drawList = (list) => {
@@ -252,7 +252,9 @@ function topicParts(topic, unfolded) {
         chip = newChip(list, entry);
         list.chips.set(entry.id ?? entry.name, chip);
       }
-      chip.count.textContent = String(linkCount(entry));
+      const links = linkCount(entry);
+      chip.count.textContent = links.toLocaleString();
+      chip.chip.setAttribute('aria-label', `${entry.name}, ${links.toLocaleString()} ${links === 1 ? 'link' : 'links'}`);
       fillPanel(chip.panel, entry);
       chip.li.hidden = !open && i >= FIRST_CHIPS;
       // A node that moves loses the focus, so only one that is out of place moves.

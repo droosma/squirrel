@@ -151,6 +151,49 @@ test('a research without an answer says so and keeps its sources and lists', asy
   }
 });
 
+test('the number of links stands apart from the name of a chip, is never cut and is said in words (#1284)', async () => {
+  const LONG = 'A sample skill with a very long name that does not fit in one line of a phone, 2'.padEnd(80, '0');
+  const cases = [['Python 3', 12, 'Python 3, 12 links'], [LONG, 1234, `${LONG}, 1,234 links`], ['Sample tool', 1, 'Sample tool, 1 link']];
+  mock.state.topics[0].entities = { skill: cases.map(([name, count], i) => ({ id: `s${i}`, name, url: null, status: null, itemIds: Array.from({ length: count }, (_, n) => `l${n + 1}`) })) };
+  assert.equal(LONG.length, 80);
+  for (const width of [320, 390, 1280]) {
+    await view(width);
+    await open();
+    const chips = await p.evaluate(`[...document.querySelectorAll('${SKILLS} .chip')].map((chip) => {
+      const [name, count] = chip.children;
+      const box = chip.getBoundingClientRect(), n = name.getBoundingClientRect(), c = count.getBoundingClientRect();
+      return { name: name.textContent, count: count.textContent, gap: c.left - n.right, inside: count.scrollWidth <= count.clientWidth && c.left >= box.left && c.right <= box.right && box.right <= innerWidth, cut: name.scrollWidth > name.clientWidth };
+    })`);
+    assert.deepEqual(chips.map((chip) => chip.count).sort(), ['1', '1,234', '12'], `${width}`);
+    for (const chip of chips) {
+      assert.ok(chip.gap >= 7.9, `${width} ${chip.name}: gap ${chip.gap}`);
+      assert.equal(chip.inside, true, `${width} ${chip.name}`);
+      if (width < 1280) assert.equal(chip.cut, chip.name === LONG, `${width} ${chip.name}`);
+    }
+    assert.equal(await p.evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, `${width}`);
+  }
+  const { nodes } = await browser.send('Accessibility.getFullAXTree', {}, p.sessionId);
+  const names = nodes.filter((node) => node.role?.value === 'button').map((node) => node.name?.value);
+  for (const [, , said] of cases) assert.ok(names.includes(said), `${said} in ${names.join(' | ')}`);
+  await view(320);
+  await click(`${SKILLS} .chip`);
+  assert.equal(await p.evaluate(`(() => { const name = document.querySelector('${SKILLS} .chip span'); return name.scrollWidth <= name.clientWidth; })()`), true, 'an open chip shows the whole name');
+});
+
+test('screens of the chips', { skip: !process.env.SHOT }, async () => {
+  const skill = (name, count, i) => ({ id: `s${i}`, name, url: null, status: null, itemIds: Array.from({ length: count }, (_, n) => `l${n + 1}`) });
+  mock.state.topics[0].entities = { skill: [skill('Sample skill 1', 14, 1), skill('Python 3', 12, 2), skill('Sample tool', 1, 3), skill('A sample skill with a very long name that does not fit in one line of a phone', 1234, 4)] };
+  await view(390);
+  for (const scheme of ['light', 'dark']) {
+    await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, p.sessionId);
+    await open();
+    const clip = await p.evaluate(`(() => { const box = document.querySelector('#topic-lists section').getBoundingClientRect(); return { x: 0, y: box.top + scrollY - 8, width: innerWidth, height: box.height + 16, scale: 1 }; })()`);
+    const { data } = await browser.send('Page.captureScreenshot', { captureBeyondViewport: true, clip }, p.sessionId);
+    await writeFile(`${process.env.SHOT}-chips-390-${scheme}.png`, Buffer.from(data, 'base64'));
+  }
+  await browser.send('Emulation.setEmulatedMedia', { features: [] }, p.sessionId);
+});
+
 test('screens', { skip: !process.env.SHOT }, async () => {
   for (const width of [390, 1280]) {
     for (const scheme of ['light', 'dark']) {
