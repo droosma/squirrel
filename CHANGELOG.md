@@ -11,6 +11,20 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.34.0] - 2027-01-01
+
+Topics and the page of a link open much faster, also when you have saved thousands of links. A large topic shows its links in parts.
+
+### Changed
+
+- A topic and the list of topics open much faster, also when you have saved thousands of links. (#1266)
+- The page of a topic with many links opens fast on a phone and shows them in parts: the newest 50 items first, with "Show more", and "All … books" below a list that holds more than 20. The MCP tool `get_topic` also answers in parts. (#1268)
+
+### Fixed
+
+- The installation tries again when the download of Claude Code breaks off (#1261)
+- The page of a link loads faster, and no longer holds up the next page when you have many links. (#1267)
+
 ## [0.33.0] - 2026-12-31
 
 Squirrel writes down the general idea of an article and not only its examples, and it keeps learnings apart that are not the same. Your older links get this step by step.

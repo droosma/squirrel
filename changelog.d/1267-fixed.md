@@ -1,1 +1,0 @@
-- The page of a link loads faster, and no longer holds up the next page when you have many links. (#1267)
