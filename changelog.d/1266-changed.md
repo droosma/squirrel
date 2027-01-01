@@ -1,1 +1,0 @@
-- A topic and the list of topics open much faster, also when you have saved thousands of links. (#1266)
