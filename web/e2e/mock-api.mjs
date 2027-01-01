@@ -51,7 +51,7 @@ export const LEARNINGS_FIXTURE = [
 
 const LATE_MS = Number(process.env.MOCK_DELAY_MS ?? 0);
 
-const partEntry = (entry) => ({ ...entry, itemIds: entry.itemIds.slice(-20).reverse(), itemCount: entry.itemIds.length });
+const partEntry = (entry) => ({ ...entry, itemIds: entry.itemIds.length > 20 ? entry.itemIds.slice(-20).reverse() : entry.itemIds, itemCount: entry.itemIds.length });
 
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.

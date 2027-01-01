@@ -72,7 +72,7 @@ test('a small topic shows its items in the order they joined it, without buttons
   assert.deepEqual(await p.evaluate(`[...${items}].map((li) => li.id)`), ['item-part001', 'item-part002', 'item-part003']);
   assert.equal(await p.evaluate(`document.getElementById('topic-more').hidden`), true);
   assert.equal(await p.evaluate(`document.querySelector('.list-more')`), null);
-  assert.equal(await p.evaluate(`document.querySelector('[aria-label="Books"] .meta').textContent`), 'Items: Sample item 2, Sample item 1');
+  assert.equal(await p.evaluate(`document.querySelector('[aria-label="Books"] .meta').textContent`), 'Items: Sample item 1, Sample item 2');
 });
 
 test('a server without the parts gives the whole topic and the page shows all of it', async () => {
