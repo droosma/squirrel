@@ -171,6 +171,20 @@ public abstract class CaptureStoreContract
     }
 
     [Fact]
+    public async Task A_page_of_every_item_has_more_items_than_the_largest_page_of_the_API_and_no_token()
+    {
+        var store = await EmptyStoreAsync();
+        for (var i = 0; i <= CaptureQuery.MaxPageSize; i++)
+        {
+            await store.CreateIfAbsentAsync(Item($"i{i:000}", Day(1)), CancellationToken.None);
+        }
+
+        var page = await store.ListAsync(AnyScope, new CaptureQuery([], [], null, CaptureQuery.EveryItem), CancellationToken.None);
+
+        Assert.Equal((CaptureQuery.MaxPageSize + 1, null), (page.Items.Count, page.ContinuationToken));
+    }
+
+    [Fact]
     public virtual async Task A_new_item_does_not_shift_the_next_page()
     {
         var store = await EmptyStoreAsync();

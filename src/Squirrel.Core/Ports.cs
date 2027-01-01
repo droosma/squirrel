@@ -299,6 +299,10 @@ public sealed record CaptureQuery(IReadOnlyList<string> Statuses, IReadOnlyList<
 {
     public const int DefaultPageSize = 50;
     public const int MaxPageSize = 100;
+
+    /// <summary>For a read inside the server that needs every item: one question to the store, not one for each page. One below the
+    /// highest number, because a store reads one item more than the page.</summary>
+    public const int EveryItem = int.MaxValue - 1;
     public const int MaxSearchLength = 200;
     public const int MaxFilterValues = 10;
 

@@ -12,7 +12,7 @@ public sealed class VaultGraphReader(ICaptureStore captures, IKnowledgeStore kno
         var graphOwner = new KnowledgeOwner(owner.Provider, owner.UserId);
         var scope = new OwnerScope(owner, policy.InstanceOwner == owner);
         var items = new Dictionary<string, CaptureListItem>();
-        var query = new CaptureQuery([], [], null, CaptureQuery.MaxPageSize) { Archived = ArchivedFilter.All };
+        var query = new CaptureQuery([], [], null, CaptureQuery.EveryItem) { Archived = ArchivedFilter.All };
         do
         {
             var page = await captures.ListAsync(scope, query, ct);

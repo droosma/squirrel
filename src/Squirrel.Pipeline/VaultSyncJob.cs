@@ -110,11 +110,15 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
 
     private sealed record Plan(
         Dictionary<VaultNode, VaultNote> Notes,
-        Dictionary<VaultNode, VaultHashes> Hashes,
+        Dictionary<VaultNode, string> Parts,
+        Lazy<Dictionary<VaultNode, string>> Contents,
         List<(VaultNode Old, VaultNode New)> Moved,
         int Held,
         List<string> LinksNewestFirst,
-        ILookup<string, string> LearningsByLink);
+        ILookup<string, string> LearningsByLink)
+    {
+        public VaultHashes Hashes(VaultNode node) => new(Parts[node], Contents.Value[node]);
+    }
 
     private sealed class Run(VaultSyncJob job, OneDriveConnection connection, CancellationToken ct)
     {
@@ -153,7 +157,6 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             rows = (await job.Store.ListNotesAsync(owner, connection.AccountId, ct)).ToDictionary(n => n.Node);
             var graph = await job.Reader.ReadAsync(owner, ct);
             var plan = await MakeAsync(graph, []);
-            var start = plan.Hashes;
             var working = false;
             List<string> foreign = [];
             string? trouble = null;
@@ -209,8 +212,9 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 return true;
             }
 
-            var after = await MakeAsync(await job.Reader.ReadAsync(owner, ct), foreign);
-            return Changed(start, after.Hashes) || Retitled(after).Count > 0;
+            var written = plan.Contents.Value;
+            plan = await MakeAsync(await job.Reader.ReadAsync(owner, ct), foreign);
+            return Changed(written, plan.Contents.Value) || Retitled(plan).Count > 0;
         }
 
         private List<WrittenVaultNote> Retitled(Plan plan) => [.. rows.Values
@@ -229,8 +233,8 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
         private static bool CanRetitle(WrittenVaultNote row) =>
             row is { ItemId: not null, FileName: null, NotThere: false, NamedByUser: false, State: VaultNoteStates.Synced };
 
-        private static bool Changed(Dictionary<VaultNode, VaultHashes> before, Dictionary<VaultNode, VaultHashes> after) =>
-            before.Count != after.Count || after.Any(n => !before.TryGetValue(n.Key, out var hashes) || hashes.Content != n.Value.Content);
+        private static bool Changed(Dictionary<VaultNode, string> before, Dictionary<VaultNode, string> after) =>
+            before.Count != after.Count || after.Any(n => !before.TryGetValue(n.Key, out var content) || content != n.Value);
 
         private async Task<Plan> MakeAsync(UserGraph user, IReadOnlyCollection<string> foreign)
         {
@@ -250,8 +254,9 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 .Concat(graph.Entities.Select(e => (VaultNodes.Entity, e.Entity.Id)))
                 .Append((VaultNodes.Home, VaultNodes.Home))
                 .ToDictionary(n => VaultNames.Key(n.Item1, n.Item2), n => n.Item2);
-            var plain = VaultWriter.Write(graph, ids).ToDictionary(NodeOf);
-            var hashes = notes.ToDictionary(n => n.Key, n => new VaultHashes(Hash(n.Value.OwnPart), Hash(plain[n.Key].OwnPart)));
+            var parts = notes.ToDictionary(n => n.Key, n => Hash(n.Value.OwnPart));
+            // The content hash is of the note with ids for names. A run without a change never asks for it, so it is made on demand.
+            var contents = new Lazy<Dictionary<VaultNode, string>>(() => VaultWriter.Write(graph, ids).ToDictionary(NodeOf, n => Hash(n.OwnPart)));
 
             var moved = new List<(VaultNode, VaultNode)>();
             foreach (var (node, note) in notes.Where(n => n.Key.Type == VaultNodes.Entity && !rows.ContainsKey(n.Key)))
@@ -266,7 +271,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
             var newest = graph.Items.OrderByDescending(i => CaptureValidator.ParseTimestamp(i.CapturedAt))
                 .ThenBy(i => i.Id, StringComparer.Ordinal).Select(i => i.Id).ToList();
             var learnings = graph.Learnings.SelectMany(l => l.Sources, (l, s) => (s.ItemId, l.Learning.Id)).ToLookup(p => p.ItemId, p => p.Id);
-            return new Plan(notes, hashes, moved, held, newest, learnings);
+            return new Plan(notes, parts, contents, moved, held, newest, learnings);
         }
 
         private async Task<(VaultGraph Graph, int Held)> HoldAsync(UserGraph user)
@@ -310,9 +315,9 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 return true;
             }
 
-            if (plan.Hashes.TryGetValue(node, out var hashes))
+            if (plan.Parts.TryGetValue(node, out var part))
             {
-                return row.Written?.Part != hashes.Part || RenameWaits(row) || (row.NotThere && row.Format != VaultWriter.FormatVersion);
+                return row.Written?.Part != part || RenameWaits(row) || (row.NotThere && row.Format != VaultWriter.FormatVersion);
             }
 
             return RenameWaits(row)
@@ -657,7 +662,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                 {
                     if (plan.Notes.TryGetValue(node, out var note))
                     {
-                        await WriteNoteAsync(note, plan.Hashes[node], rows.GetValueOrDefault(node));
+                        await WriteNoteAsync(note, plan.Hashes(node), rows.GetValueOrDefault(node));
                     }
                     else
                     {
@@ -972,7 +977,7 @@ public sealed class VaultSyncJob(IVaultStore store, IOneDrive drive, VaultGraphR
                     && (r.Format != VaultWriter.FormatVersion || r.LookedSinceGone))
                 .Select(r => r with
                 {
-                    Written = r.Format != VaultWriter.FormatVersion && r.Written is not null ? plan.Hashes[r.Node] : r.Written,
+                    Written = r.Format != VaultWriter.FormatVersion && r.Written is not null ? plan.Hashes(r.Node) : r.Written,
                     Format = VaultWriter.FormatVersion,
                     LookedSinceGone = false,
                 })
