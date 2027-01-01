@@ -114,7 +114,7 @@ test('Keep with the keyboard: the card leaves, the link is a source with its sta
   await keyboard(control(CARD(1), 'Keep'), 'Enter');
   await p.waitFor(`document.querySelectorAll('li.source').length === 2`, { what: 'the source' });
   assert.deepEqual(await titles(), ['ggml-org/llama.cpp']);
-  assert.match(await text('li.source:nth-child(2) .meta'), /Waiting to be read/);
+  assert.match(await text('li.source:nth-child(2) .row-line'), /Waiting to be read/);
   assert.equal(await stateLine(), 'Renewing the answer with the new link. This is the last answer.');
   assert.equal(await focusedText(), 'ggml-org/llama.cpp');
   assert.deepEqual(posts(), ['/api/research/res1/suggestions/s1/keep']);
@@ -194,7 +194,7 @@ test('a kept link that cannot be read ends the words about a renewed answer', as
   mock.state.items.get('kept-s1').status = 'failed';
   push();
   await p.waitFor(`document.querySelector('.research-state-line').textContent.startsWith('Answer ready')`, { what: 'no renewal' });
-  assert.match(await text('li.source:nth-child(2) .meta'), /Could not be read/);
+  assert.match(await text('li.source:nth-child(2) .row-line'), /Could not be read/);
 });
 
 test('a second kept link that cannot be read ends the words, after a first one that was read', async () => {

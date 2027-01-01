@@ -1826,9 +1826,11 @@ test('topics: Build digest shows a busy state, then the topic page shows the dig
     assert.equal(await p.evaluate(`window.pwned`), undefined, 'the digest is text, not markup');
     await p.waitFor(`document.querySelectorAll('#topic-lists section').length === 3`, { what: 'three lists' });
     assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#topic-lists h2')].map((h) => h.textContent)`), ['Books', 'Skills', 'Repos and projects']);
-    // The skill names both items: one entry, two links that point at the item rows.
-    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[aria-label="Skills"] li a')].map((a) => a.getAttribute('href'))`), ['#item-tp1', '#item-tp2']);
-    assert.equal(await p.evaluate(`document.querySelector('[aria-label="Books"] h3 a').href`), 'https://doc.rust-lang.org/book/');
+    // The skill names both items: one chip, which unfolds the two links.
+    assert.equal(await p.evaluate(`document.querySelector('[aria-label="Skills"] .chip').textContent`), 'Borrow checking 2');
+    await p.evaluate(`document.querySelector('[aria-label="Skills"] .chip').click()`);
+    assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[aria-label="Skills"] li a')].map((a) => a.getAttribute('href'))`), ['/index.html?item=tp1', '/index.html?item=tp2']);
+    assert.equal(await p.evaluate(`document.querySelector('[aria-label="Books"] .about a').href`), 'https://doc.rust-lang.org/book/');
     await shot('topic-page');
   } finally {
     mock.state.topics = [];
