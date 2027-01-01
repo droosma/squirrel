@@ -7,6 +7,9 @@ namespace Squirrel.Adapters.Postgres;
 /// <summary>KnowledgeStore adapter: the topics, entities, entity_aliases, claims and links tables (D80). Plain tables, no extension (D81).</summary>
 public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> contexts) : IKnowledgeStore
 {
+    /// <summary>The longest list of ids in one question.</summary>
+    private const int IdsPerQuestion = 1000;
+
     private static string NewId() => Guid.NewGuid().ToString("N");
 
     private static string Format(DateTimeOffset value) => CaptureValidator.FormatTimestamp(value);
@@ -189,7 +192,8 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
     public async Task<IReadOnlyList<CaptureItem>> ListItemsAfterAsync(KnowledgeOwner owner, string topicId, string? afterItemId, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
-        var topicLinks = db.Links.Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == "item-topic" && l.ToId == topicId);
+        // to_type adds nothing to the result; with it the index on the to end serves the read.
+        var topicLinks = db.Links.Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.ToType == KnowledgeModel.Topic && l.ToId == topicId && l.Kind == "item-topic");
         var afterLink = afterItemId is null ? 0 : await topicLinks.Where(l => l.FromId == afterItemId).Select(l => l.Id).FirstOrDefaultAsync(cancellationToken);
         return await topicLinks.Where(l => l.Id > afterLink).OrderBy(l => l.Id)
             .Join(db.Captures, l => l.FromId, c => c.Id, (l, c) => new { l.Id, Item = c })
@@ -218,10 +222,21 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
             .Select(t => new
             {
                 Topic = t,
-                Count = db.Links.Count(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == "item-topic" && l.ToId == t.Id),
+                Count = db.Links.Count(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.ToType == KnowledgeModel.Topic && l.ToId == t.Id && l.Kind == "item-topic"),
             })
             .AsNoTracking().ToListAsync(cancellationToken);
         return rows.Select(r => new KnowledgeTopicSummary(ToTopic(r.Topic), r.Count)).ToList();
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> ListLastCapturedAtAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var rows = await db.Links.Where(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == "item-topic")
+            .Join(db.Captures, l => l.FromId, c => c.Id, (l, c) => new { l.ToId, c.CapturedAt })
+            .GroupBy(x => x.ToId)
+            .Select(g => new { TopicId = g.Key, Last = g.Max(x => x.CapturedAt) })
+            .ToListAsync(cancellationToken);
+        return rows.ToDictionary(r => r.TopicId, r => r.Last!);
     }
 
     public async Task<KnowledgeTopic?> GetTopicAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken)
@@ -265,6 +280,20 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         var row = await Entities(db, owner).SingleOrDefaultAsync(e => e.Id == entityId, cancellationToken);
         return row is null ? null : await ToEntityAsync(db, await ResolveAsync(db, row, cancellationToken), cancellationToken);
+    }
+
+    public async Task<IReadOnlyDictionary<string, KnowledgeEntity>> GetEntitiesAsync(KnowledgeOwner owner, IReadOnlyCollection<string> entityIds, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var targets = await ResolveManyAsync(db, owner, entityIds, cancellationToken);
+        var aliases = new List<EntityAliasRow>();
+        foreach (var chunk in targets.Values.Select(r => r.Id).Distinct().Chunk(IdsPerQuestion))
+        {
+            aliases.AddRange(await db.EntityAliases.AsNoTracking().Where(a => chunk.Contains(a.EntityId)).ToListAsync(cancellationToken));
+        }
+
+        var byEntity = aliases.ToLookup(a => a.EntityId, a => a.Alias);
+        return targets.ToDictionary(t => t.Key, t => ToEntity(t.Value, byEntity[t.Value.Id]));
     }
 
     public async Task<bool> SetEntityCheckAsync(KnowledgeOwner owner, string entityId, string? url, string status, CancellationToken cancellationToken)
@@ -454,15 +483,7 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         var result = new List<KnowledgeNeighbour>();
         for (var d = 1; d <= depth && frontier.Count > 0; d++)
         {
-            var types = frontier.Select(f => f.Type).ToArray();
-            var ids = frontier.Select(f => f.Id).ToArray();
-            // One query per level; the unnest join uses the (provider, user_id, type, id) indexes on both ends.
-            var rows = await db.Links.FromSql($"""
-                SELECT l.* FROM links l
-                WHERE l.provider = {owner.Provider} AND l.user_id = {owner.UserId}
-                  AND (EXISTS (SELECT 1 FROM unnest({types}, {ids}) AS f(t, i) WHERE f.t = l.from_type AND f.i = l.from_id)
-                    OR EXISTS (SELECT 1 FROM unnest({types}, {ids}) AS f(t, i) WHERE f.t = l.to_type AND f.i = l.to_id))
-                """).AsNoTracking().ToListAsync(cancellationToken);
+            var rows = await LinksAtAsync(db, owner, frontier.Select(f => f.Type).ToArray(), frontier.Select(f => f.Id).ToArray(), cancellationToken);
             var next = new List<(string, string)>();
             foreach (var l in rows)
             {
@@ -482,6 +503,83 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         }
 
         return result.OrderBy(n => n.Depth).ThenBy(n => n.Type, StringComparer.Ordinal).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
+    }
+
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<KnowledgeNeighbour>>> NeighboursOfAsync(KnowledgeOwner owner, string nodeType,
+        IReadOnlyCollection<string> nodeIds, CancellationToken cancellationToken)
+    {
+        KnowledgeModel.Require([KnowledgeModel.Item, KnowledgeModel.Topic, KnowledgeModel.Entity], nodeType, nameof(nodeType));
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        var merged = nodeType == KnowledgeModel.Entity ? await ResolveManyAsync(db, owner, nodeIds, cancellationToken) : [];
+        var nodes = nodeIds.Distinct().ToDictionary(id => id, id => merged.TryGetValue(id, out var row) ? row.Id : id);
+        var near = nodes.Values.Distinct().ToDictionary(id => id, _ => new HashSet<(string Type, string Id)>());
+        foreach (var chunk in near.Keys.Chunk(IdsPerQuestion))
+        {
+            foreach (var l in await LinksAtAsync(db, owner, Enumerable.Repeat(nodeType, chunk.Length).ToArray(), chunk, cancellationToken))
+            {
+                var a = (l.FromType, l.FromId);
+                var b = (l.ToType, l.ToId);
+                foreach (var (from, to) in new[] { (a, b), (b, a) })
+                {
+                    if (from.Item1 == nodeType && from != to && near.TryGetValue(from.Item2, out var found))
+                    {
+                        found.Add(to);
+                    }
+                }
+            }
+        }
+
+        return nodes.ToDictionary(n => n.Key, n => (IReadOnlyList<KnowledgeNeighbour>)near[n.Value]
+            .OrderBy(f => f.Type, StringComparer.Ordinal).ThenBy(f => f.Id, StringComparer.Ordinal)
+            .Select(f => new KnowledgeNeighbour(f.Type, f.Id, 1)).ToList());
+    }
+
+    /// <summary>
+    /// The owner's links with one of the nodes at either end, each once. One part for each end, so that each uses its index; LATERAL with
+    /// OFFSET 0 keeps the planner from reading the whole table for a long list.
+    /// </summary>
+    private static Task<List<LinkRow>> LinksAtAsync(SquirrelDbContext db, KnowledgeOwner owner, string[] types, string[] ids, CancellationToken cancellationToken) =>
+        db.Links.FromSql($"""
+            SELECT l.* FROM unnest({types}, {ids}) AS f(t, i)
+            CROSS JOIN LATERAL (SELECT * FROM links WHERE provider = {owner.Provider} AND user_id = {owner.UserId} AND from_type = f.t AND from_id = f.i OFFSET 0) AS l
+            UNION
+            SELECT l.* FROM unnest({types}, {ids}) AS f(t, i)
+            CROSS JOIN LATERAL (SELECT * FROM links WHERE provider = {owner.Provider} AND user_id = {owner.UserId} AND to_type = f.t AND to_id = f.i OFFSET 0) AS l
+            """).AsNoTracking().ToListAsync(cancellationToken);
+
+    /// <summary>For each id of an entity of the owner, its row or the row of its merge target. One question for each step of the chains.</summary>
+    private static async Task<Dictionary<string, EntityRow>> ResolveManyAsync(SquirrelDbContext db, KnowledgeOwner owner, IReadOnlyCollection<string> ids,
+        CancellationToken cancellationToken)
+    {
+        var rows = new Dictionary<string, EntityRow>();
+        var wanted = ids.Distinct().ToArray();
+        var from = Entities(db, owner);
+        for (var ask = wanted; ask.Length > 0; from = db.Entities)
+        {
+            var level = new List<EntityRow>();
+            foreach (var chunk in ask.Chunk(IdsPerQuestion))
+            {
+                level.AddRange(await from.AsNoTracking().Where(e => chunk.Contains(e.Id)).ToListAsync(cancellationToken));
+            }
+
+            foreach (var row in level)
+            {
+                rows[row.Id] = row;
+            }
+
+            ask = level.Select(r => r.MergedInto).OfType<string>().Where(id => !rows.ContainsKey(id)).Distinct().ToArray();
+        }
+
+        return wanted.Where(rows.ContainsKey).ToDictionary(id => id, id =>
+        {
+            var row = rows[id];
+            while (row.MergedInto is { } next)
+            {
+                row = rows[next];
+            }
+
+            return row;
+        });
     }
 
     public async Task<KnowledgeGraph> ReadGraphAsync(KnowledgeOwner owner, CancellationToken cancellationToken)
@@ -558,8 +656,11 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
     private static async Task<KnowledgeEntity> ToEntityAsync(SquirrelDbContext db, EntityRow row, CancellationToken cancellationToken)
     {
         var aliases = await db.EntityAliases.Where(a => a.EntityId == row.Id).Select(a => a.Alias).ToListAsync(cancellationToken);
-        return new KnowledgeEntity(row.Id, row.Type, row.Name, aliases.Order(StringComparer.Ordinal).ToList(), row.Url, row.Status, row.CheckedAt is { } at ? Format(at) : null);
+        return ToEntity(row, aliases);
     }
+
+    private static KnowledgeEntity ToEntity(EntityRow row, IEnumerable<string> aliases) =>
+        new(row.Id, row.Type, row.Name, aliases.Order(StringComparer.Ordinal).ToList(), row.Url, row.Status, row.CheckedAt is { } at ? Format(at) : null);
 
     /// <summary>The id to store for a node: an entity resolves to its merge target. Null when a topic, entity or item is not there (or not the owner's).</summary>
     private static async Task<string?> NodeIdAsync(SquirrelDbContext db, KnowledgeOwner owner, string type, string id, CancellationToken cancellationToken)

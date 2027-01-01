@@ -116,4 +116,35 @@ public class TopicsTests : IClassFixture<TopicsTests.Host>
         Assert.Equal(["3", "4"], only.GetProperty("itemIds").EnumerateArray().Select(e => e.GetString()!).Order().ToArray());
         Assert.Equal(["3", "4"], body.GetProperty("items").EnumerateArray().Select(e => e.GetProperty("id").GetString()!).Order().ToArray());
     }
+
+    [Fact]
+    public async Task The_answer_keeps_its_order_and_content_with_merged_entities_and_links_from_the_topic_and_its_items()
+    {
+        var k = services.GetRequiredService<IKnowledgeStore>();
+        var topic = (await k.CreateTopicAsync(Me, "Order", "topic", "active", null, null, default))!;
+        foreach (var id in new[] { "6", "7" })
+        {
+            await ItemAsync(id);
+        }
+
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "7", topic.Id, "owner"), default);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-topic", "6", topic.Id, "owner"), default);
+        var named = await k.UpsertEntityAsync(Me, "concept", "Named", [], default);
+        var old = await k.UpsertEntityAsync(Me, "concept", "Old", [], default);
+        var seventh = await k.UpsertEntityAsync(Me, "concept", "Seventh", [], default);
+        var sixth = await k.UpsertEntityAsync(Me, "concept", "Sixth", [], default);
+        await k.AddLinkAsync(Me, new KnowledgeLink("entity-topic", named.Id, topic.Id, "model"), default);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "7", seventh.Id, "model"), default);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "6", sixth.Id, "model"), default);
+        await k.AddLinkAsync(Me, new KnowledgeLink("item-entity", "6", old.Id, "model"), default);
+        await k.MergeEntityAsync(Me, old.Id, named.Id, default);
+
+        var (_, body) = await Get("/api/topics/" + topic.Id);
+
+        static string Entry(KnowledgeEntity e, string itemId) => $$"""{"id":"{{e.Id}}","name":"{{e.Name}}","url":null,"status":null,"itemIds":["{{itemId}}"]}""";
+        static string Item(string id) => $$"""{"id":"{{id}}","title":"T{{id}}","url":"https://example.com/{{id}}","capturedAt":"2026-11-0{{id}}T00:00:00.000Z"}""";
+        Assert.Equal(
+            $$"""{"id":"{{topic.Id}}","name":"Order","kind":"topic","state":"active","description":null,"digest":null,"items":[{{Item("7")}},{{Item("6")}}],"entities":{"concept":[{{Entry(named, "6")}},{{Entry(seventh, "7")}},{{Entry(sixth, "6")}}]},"researchId":null,"stoppedResearchId":null}""",
+            body.GetRawText());
+    }
 }

@@ -38,14 +38,9 @@ public sealed class EntityConfirm(IKnowledgeStore knowledge, IGitHubClient githu
         var neighbours = await knowledge.NeighboursAsync(owner, KnowledgeModel.Item, item.Id, 1, cancellationToken);
         try
         {
-            var entities = new List<KnowledgeEntity>();
-            foreach (var neighbour in neighbours.Where(n => n.Type == KnowledgeModel.Entity))
-            {
-                if (await knowledge.GetEntityAsync(owner, neighbour.Id, cancellationToken) is { } found)
-                {
-                    entities.Add(found);
-                }
-            }
+            var ids = neighbours.Where(n => n.Type == KnowledgeModel.Entity).Select(n => n.Id).ToList();
+            var found = await knowledge.GetEntitiesAsync(owner, ids, cancellationToken);
+            var entities = ids.Where(found.ContainsKey).Select(id => found[id]);
 
             foreach (var entity in entities.OrderBy(e => e.Name, StringComparer.Ordinal))
             {

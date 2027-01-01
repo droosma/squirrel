@@ -35,10 +35,10 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy poli
         var owner = new KnowledgeOwner(caller!.Provider, caller.UserId);
         var topics = new List<TopicListItem>();
         var researches = await ResearchByTopicAsync(owner, cancellationToken);
+        var newest = await knowledge.ListLastCapturedAtAsync(owner, cancellationToken);
         foreach (var summary in await knowledge.ListTopicsAsync(owner, state, cancellationToken))
         {
-            // shortcut: one query per topic for the last item date, fine at one owner's scale, upgrade with a store count query.
-            var last = (await knowledge.ListItemsAfterAsync(owner, summary.Topic.Id, null, cancellationToken)).Select(i => i.CapturedAt).DefaultIfEmpty().Max(StringComparer.Ordinal);
+            var last = newest.GetValueOrDefault(summary.Topic.Id);
             var digest = summary.Topic.Digest;
             var (running, stopped) = ResearchIds(researches, summary.Topic.Id);
             topics.Add(new TopicListItem(summary.Topic.Id, summary.Topic.Name, summary.Topic.Kind, summary.Topic.State, summary.ItemCount, last,
@@ -65,24 +65,17 @@ public sealed class TopicEndpoints(IKnowledgeStore knowledge, IAccessPolicy poli
         var items = await knowledge.ListItemsAfterAsync(owner, id, null, cancellationToken);
         var inTopic = items.Select(i => i.Id).ToHashSet();
         var entities = new SortedDictionary<string, IReadOnlyList<TopicEntityView>>(StringComparer.Ordinal);
-        var seen = new HashSet<string>();
         // Entities linked to the topic (a project named in a note) and entities named by the topic's items (the repo or book of a reel).
-        var candidates = (await knowledge.NeighboursAsync(owner, KnowledgeModel.Topic, id, 1, cancellationToken)).Where(n => n.Type == KnowledgeModel.Entity).ToList();
-        foreach (var item in items)
+        var ofTopic = await knowledge.NeighboursOfAsync(owner, KnowledgeModel.Topic, [id], cancellationToken);
+        var ofItems = await knowledge.NeighboursOfAsync(owner, KnowledgeModel.Item, [.. items.Select(i => i.Id)], cancellationToken);
+        var candidates = ofTopic[id].Concat(items.SelectMany(i => ofItems[i.Id])).Where(n => n.Type == KnowledgeModel.Entity).Select(n => n.Id).ToList();
+        var found = await knowledge.GetEntitiesAsync(owner, candidates, cancellationToken);
+        var named = candidates.Where(found.ContainsKey).Select(c => found[c]).DistinctBy(e => e.Id).ToList();
+        var ofEntities = await knowledge.NeighboursOfAsync(owner, KnowledgeModel.Entity, [.. named.Select(e => e.Id)], cancellationToken);
+        foreach (var entity in named)
         {
-            candidates.AddRange((await knowledge.NeighboursAsync(owner, KnowledgeModel.Item, item.Id, 1, cancellationToken)).Where(n => n.Type == KnowledgeModel.Entity));
-        }
-
-        foreach (var node in candidates)
-        {
-            if (await knowledge.GetEntityAsync(owner, node.Id, cancellationToken) is not { } entity || !seen.Add(entity.Id))
-            {
-                continue;
-            }
-
             // The items of this topic that name the entity: the repo of two items is one entry with both ids.
-            var itemIds = (await knowledge.NeighboursAsync(owner, KnowledgeModel.Entity, entity.Id, 1, cancellationToken))
-                .Where(n => n.Type == KnowledgeModel.Item && inTopic.Contains(n.Id)).Select(n => n.Id).ToList();
+            var itemIds = ofEntities[entity.Id].Where(n => n.Type == KnowledgeModel.Item && inTopic.Contains(n.Id)).Select(n => n.Id).ToList();
             var view = new TopicEntityView(entity.Id, entity.Name, entity.Url, entity.Status, itemIds);
             entities[entity.Type] = [.. entities.GetValueOrDefault(entity.Type) ?? [], view];
         }
