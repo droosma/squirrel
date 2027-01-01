@@ -48,7 +48,7 @@ test('120 items come in three parts, the lists can be completed, and the place s
   await open(50);
   assert.equal(await p.evaluate(`${items}[0].id`), 'item-part120');
   assert.equal(await p.evaluate(`document.getElementById('topic-more').hidden`), true);
-  assert.equal(await p.evaluate(`document.getElementById('topic-all').textContent`), 'Show all 50');
+  assert.equal(await p.evaluate(`document.getElementById('topic-all').textContent`), 'Show 50 of 120');
   await p.evaluate(`document.getElementById('topic-all').click()`);
   assert.equal(await p.evaluate(`document.getElementById('topic-more').hidden`), false);
   assert.equal(await p.evaluate(`${listButton}.textContent`), 'All 25');
@@ -63,6 +63,9 @@ test('120 items come in three parts, the lists can be completed, and the place s
   await p.waitFor(`${items}.length === 120`, { what: 'third part' });
   assert.equal(await p.evaluate(`document.getElementById('topic-more').hidden`), true);
   assert.equal(await p.evaluate(`new Set([...${items}].map((li) => li.id)).size`), 120);
+  await p.evaluate(`document.getElementById('topic-all').click()`);
+  assert.equal(await p.evaluate(`document.getElementById('topic-all').textContent`), 'Show all 120');
+  await p.evaluate(`document.getElementById('topic-all').click()`);
   // The items of the third part give the entries their titles.
   assert.equal(await p.evaluate(`${titles}.length`), 20);
   assert.equal(await p.evaluate(`${titles}[0]`), 'Sample item 25');

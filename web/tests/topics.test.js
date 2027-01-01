@@ -1,6 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isBusy, listTopics, requestDigest } from '../lib/topics.js';
+import { byLinks, isBusy, listTopics, requestDigest } from '../lib/topics.js';
+
+test('byLinks puts the most links first, then sorts by name, and itemCount wins over itemIds', () => {
+  const entries = [
+    { name: 'Cedar', itemIds: ['a'] },
+    { name: 'Birch', itemIds: ['a', 'b'] },
+    { name: 'Alder', itemIds: ['a'] },
+    { name: 'Dogwood', itemIds: ['a'], itemCount: 9 },
+  ];
+  assert.deepEqual(byLinks(entries).map((entry) => entry.name), ['Dogwood', 'Birch', 'Alder', 'Cedar']);
+  assert.equal(entries[0].name, 'Cedar');
+});
 
 test('isBusy is true for a requested or running run only', () => {
   assert.deepEqual(['requested', 'running', 'done', 'failed'].map((status) => isBusy({ status })), [true, true, false, false]);
