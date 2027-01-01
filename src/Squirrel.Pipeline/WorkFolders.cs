@@ -77,8 +77,8 @@ public static class WorkFolders
 
     private static bool IsStale(DirectoryInfo folder, uint user)
     {
-        var age = All.Where(p => folder.Name.StartsWith(p.Prefix, StringComparison.Ordinal)).Select(p => (TimeSpan?)p.Age).FirstOrDefault();
-        return age is not null && folder.LinkTarget is null && folder.LastWriteTimeUtc <= DateTime.UtcNow - age && IsOwnedBy(folder.FullName, user);
+        var kind = All.FirstOrDefault(p => folder.Name.StartsWith(p.Prefix, StringComparison.Ordinal));
+        return kind.Prefix is not null && folder.LinkTarget is null && folder.LastWriteTimeUtc <= DateTime.UtcNow - kind.Age && IsOwnedBy(folder.FullName, user);
     }
 
     /// <summary>The size of the files in the folder. Links are not followed.</summary>
@@ -91,15 +91,18 @@ public static class WorkFolders
 
     private static bool IsOwnedBy(string path, uint user)
     {
+        // no-test-begin: the tests run on Linux
         if (!OperatingSystem.IsLinux())
         {
-            return true; // no-test: the tests run on Linux
+            return true;
         }
+        // no-test-end
 
         // struct statx has the same layout on every architecture: stx_uid is the 32 bit value at offset 20.
         const int CurrentFolder = -100, NoFollow = 0x100;
         const uint WantUser = 0x8;
         var status = new byte[256];
+        // no-test: statx fails only when the folder goes away between the listing and this call
         return statx(CurrentFolder, Encoding.UTF8.GetBytes(path + '\0'), NoFollow, WantUser, status) == 0 && BitConverter.ToUInt32(status, 20) == user;
     }
 
