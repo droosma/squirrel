@@ -78,7 +78,7 @@ beforeEach(async () => {
   await browser.send('Network.setBlockedURLs', { urls: [] }, p.sessionId);
   await p.goto(`${base}/__mock/blank`);
   await p.evaluate(`localStorage.clear()`);
-  Object.assign(mock.state, { offline: false, auth: true, requests: [], itemFailures: 0 });
+  Object.assign(mock.state, { offline: false, auth: true, requests: [], itemFailures: 0, itemTopicsServed: true });
   mock.state.items.clear();
   mock.state.topics = [];
   mock.seed(Object.entries(LINKS).map(([id, link]) => ({ id, ...link, status: 'summarised', tags: [], capturedAt: link.capturedAt ?? new Date().toISOString() })));
@@ -422,5 +422,86 @@ test('the keyboard opens and closes a long summary, and 360 px has no sideways s
     assert.equal((await folding()).expanded, expanded);
     assert.equal(await p.evaluate(`document.activeElement.matches('.read-more')`), true);
     assert.equal(await noSideways(), true);
+  }
+});
+
+const apiRequests = () => mock.state.requests.filter((r) => r.path.startsWith('/api/')).map((r) => `${r.method} ${r.path}`);
+const topicsOfTheBlog = () => [
+  { id: 't1', name: 'Agent setup', itemIds: ['blog', 'reel'] },
+  { id: 't2', name: 'Home lab', itemIds: ['dorm'] },
+  { id: 't3', name: 'Sandboxes & <safety>', itemIds: ['blog'] },
+];
+
+test('the chips come from the item: the page asks for no topic', async () => {
+  mock.state.topics = topicsOfTheBlog();
+  await open('blog');
+  await shared();
+  assert.deepEqual(await texts('.link-details .item-topics a'), ['Agent setup', 'Sandboxes & <safety>']);
+  assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('.item-topics a')].map((a) => a.getAttribute('href'))`), ['/topics.html?id=t1', '/topics.html?id=t3']);
+  assert.equal(await p.evaluate(`document.querySelector('.item-topics').getAttribute('aria-label')`), 'Topics');
+  const requests = apiRequests();
+  assert.deepEqual(requests.filter((r) => r.includes('/api/topics')), []);
+  // The item, one read for each learning that more links say, and the two of the account menu.
+  const several = LEARNINGS.filter(([, , , links]) => links.includes('blog') && links.length > 1).map(([id]) => `GET /api/learnings/${id}`);
+  assert.deepEqual([...requests].sort(), ['GET /api/captures/blog', 'GET /api/logins', 'GET /api/tokens', ...several].sort());
+  assert.equal(await noSideways(), true);
+  if (process.env.SHOT) {
+    await p.evaluate(`document.querySelector('.item-topics').scrollIntoView({ block: 'center' })`);
+    const { data } = await browser.send('Page.captureScreenshot', {}, p.sessionId);
+    await writeFile(`${process.env.SHOT}-chips-390.png`, Buffer.from(data, 'base64'));
+    console.log(requests.join('\n'));
+  }
+});
+
+test('an older server sends no topics: no chips, and no request in their place', async () => {
+  mock.state.topics = topicsOfTheBlog();
+  mock.state.itemTopicsServed = false;
+  await open('blog');
+  await shared();
+  assert.equal(await p.evaluate(`document.querySelector('.item-topics')`), null);
+  assert.deepEqual(apiRequests().filter((r) => r.includes('/api/topics')), []);
+});
+
+test('the page of one item in the list shows the chips of the item and asks for no topic in full', async () => {
+  mock.state.topics = topicsOfTheBlog();
+  await p.goto(`${base}/index.html?item=blog`);
+  await p.waitFor(`document.querySelectorAll('#server-list .item-topics a').length === 2`, { what: 'the chips' });
+  assert.deepEqual(await texts('#server-list .item-topics a'), ['Agent setup', 'Sandboxes & <safety>']);
+  assert.deepEqual(apiRequests().filter((r) => r.startsWith('GET /api/topics/')), []);
+});
+
+// Before the scripts of the page: records the signal of each read, and holds the reads of one learning for ever.
+const watchReads = `(() => {
+  const real = window.fetch;
+  window.signals = {};
+  window.fetch = (url, init = {}) => {
+    const path = String(url);
+    if (!/^\\/api\\/(captures|learnings)\\//.test(path)) return real(url, init);
+    window.signals[path] = init.signal;
+    if (path !== '/api/learnings/short' || sessionStorage.getItem('answer')) return real(url, init);
+    return new Promise((resolve, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason)));
+  };
+})()`;
+
+test('the reads end when the user leaves, and a page that comes back with a cut read loads again', async () => {
+  const { identifier } = await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: watchReads }, p.sessionId);
+  try {
+    await p.evaluate(`sessionStorage.clear()`);
+    await open('blog');
+    await p.waitFor(`'/api/learnings/short' in window.signals`, { what: 'the held read' });
+    const aborted = `Object.entries(window.signals).map(([path, s]) => [path, s?.aborted])`;
+    assert.ok((await p.evaluate(aborted)).every(([, ended]) => ended === false));
+    await p.evaluate(`dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`);
+    assert.ok((await p.evaluate(aborted)).every(([, ended]) => ended === true));
+
+    await p.evaluate(`sessionStorage.setItem('answer', '1'); window.old = true; dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))`);
+    await p.waitFor(`window.old === undefined`, { what: 'the reload' });
+    await shared();
+    await p.evaluate(`window.old = true; dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(await p.evaluate(`window.old`), true, 'a page that had all its answers stays as it is');
+  } finally {
+    await browser.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }, p.sessionId);
+    await p.evaluate(`sessionStorage.clear()`);
   }
 });

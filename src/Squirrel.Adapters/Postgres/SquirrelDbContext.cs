@@ -109,6 +109,7 @@ public sealed class SquirrelDbContext(DbContextOptions<SquirrelDbContext> option
             capture.Ignore(c => c.KnownLearnings);
             capture.Ignore(c => c.Extracts); // read-time field (contract v27), not stored
             capture.Ignore(c => c.Creator);
+            capture.Ignore(c => c.Topics); // read-time field (contract v43), not stored
             capture.Ignore(c => c.HasText); // read-time field (contract v42), not stored
             capture.Property(c => c.CapturedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));
             capture.Property(c => c.ReceivedAt).HasConversion(v => ToTimestamp(v), v => CaptureValidator.FormatTimestamp(v));

@@ -1,4 +1,4 @@
-// link.html?id=<item>: the page of one link with what it teaches (capture contract v23).
+// link.html?id=<item>: the page of one link with what it teaches (capture contract v43).
 // Every value from the API is set with textContent (D21).
 import { isHttpUrl, summaryOf } from './lib/capture.js';
 import { byOf, creatorOf, dayOf, extractsOf, firstOpening, foundThroughOf, headingOf, headingWords, hintWords, kindOf, learningsOf, scoreOf, sharedOf, showsNew, sightingsOf, subjectsOf } from './lib/learnings.js';
@@ -7,7 +7,6 @@ import { anchor, el, renderAuthLink, setUpBack, showAuthProblem, startServiceWor
 import { failureMessage, patchCapture, reprocessBody, statusHelp } from './lib/list-api.js';
 import { displayUrl, isProblem, problemLine, showsRetry, suggestionPatch, toneFor } from './lib/row-rules.js';
 import { forgetTagsToCheck, suggestionsFor } from './lib/suggestions.js';
-import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
 import { mountAir } from './lib/scene.js';
 import { readHref, readLabel } from './lib/speed-read.js';
 import { factsOf, isMaking, siteOf, thingsOf } from './lib/things.js';
@@ -17,20 +16,39 @@ const ITEM_DELAY_MS = 2000;
 const ITEM_TRIES = 15;
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
+let leaving = new AbortController();
+let reading = 0; // the reads under way
+let cut = false; // the user left while a read was under way
 
 startServiceWorker();
 mountAir(document.querySelector('header'));
 renderAuthLink($('auth-link'));
 setUpBack($('back'));
 load();
+// A read of a page that the user leaves ends, so it holds no connection that the next page needs.
+addEventListener('pagehide', () => {
+  cut = reading > 0;
+  leaving.abort();
+});
 // Back from the reader can restore this page from the back/forward cache with the old words on the button.
-addEventListener('pageshow', () => {
+addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    leaving = new AbortController();
+    if (cut) location.reload();
+  }
   const button = document.querySelector('.speed-read');
   if (button) button.textContent = readLabel(localStorage, id);
 });
 
-function get(path) {
-  return fetch(path, { credentials: 'same-origin', redirect: 'manual' });
+/** GET with its body. The body is null when the answer is not OK or not JSON. Throws when there is no answer. */
+async function get(path) {
+  reading++;
+  try {
+    const res = await fetch(path, { credentials: 'same-origin', redirect: 'manual', signal: leaving.signal });
+    return { res, body: res.ok ? await res.json().catch(() => null) : null };
+  } finally {
+    reading--;
+  }
 }
 
 async function load() {
@@ -42,8 +60,9 @@ async function load() {
   }
   status.textContent = 'Loading...';
   let res;
+  let item;
   try {
-    res = await get(`/api/captures/${encodeURIComponent(id)}`);
+    ({ res, body: item } = await get(`/api/captures/${encodeURIComponent(id)}`));
   } catch {
     status.textContent = 'Offline. The item cannot be loaded.';
     return;
@@ -53,7 +72,6 @@ async function load() {
     await showAuthProblem($('banner'));
     return;
   }
-  const item = res.ok ? await res.json().catch(() => null) : null;
   if (!item) {
     status.textContent = res.status === 404 ? gone : `Could not load the item (HTTP ${res.status}).`;
     return;
@@ -91,7 +109,6 @@ async function show(item) {
   const summary = $('link').querySelector('.summary');
   if (summary && learningsOf(item)?.length) foldSummary(summary);
   heading.focus();
-  showTopics(item.id);
   drawnThings = thingsOf(item);
   watchPending(item.id);
 
@@ -128,6 +145,12 @@ function detailsPart(item, status) {
     box.append(chips, problem);
   } else if (status) {
     box.append(status);
+  }
+  // An older server sends no topics.
+  if (item.topics?.length) {
+    const topics = el('div', 'chips item-topics', ...item.topics.map((t) => anchor(`/topics.html?id=${encodeURIComponent(t.id)}`, 'chip topic', t.name)));
+    topics.setAttribute('aria-label', 'Topics');
+    box.append(topics);
   }
   return box;
 }
@@ -170,8 +193,6 @@ async function undoTag(before, tag, box, status, undo) {
 function redraw(box, item, status) {
   forgetTagsToCheck();
   const fresh = detailsPart(item, status);
-  const topics = box.querySelector('.item-topics');
-  if (topics) fresh.append(topics);
   box.replaceWith(fresh);
   status.textContent = '';
   return fresh;
@@ -214,22 +235,10 @@ async function retryItem(itemId, retry, message) {
   if (status === 401 || status === 403) await showAuthProblem($('banner'));
 }
 
-async function showTopics(itemId) {
-  const body = await listTopics();
-  if (!body?.topics.length) return;
-  const topics = topicsByItem(await Promise.all(body.topics.map((t) => getTopic(t.id)))).get(itemId);
-  const box = $('link').querySelector('.link-details');
-  if (!topics || !box) return;
-  const chips = el('div', 'chips item-topics', ...topics.map((t) => anchor(`/topics.html?id=${encodeURIComponent(t.id)}`, 'chip topic', t.name)));
-  chips.setAttribute('aria-label', 'Topics');
-  box.append(chips);
-}
-
 /** A learning with its sources, or null: the page then says less, it does not fail. */
 async function getLearning(learningId) {
   try {
-    const res = await get(`/api/learnings/${encodeURIComponent(learningId)}`);
-    return res.ok ? await res.json() : null;
+    return (await get(`/api/learnings/${encodeURIComponent(learningId)}`)).body;
   } catch {
     return null;
   }
@@ -357,8 +366,7 @@ async function watchPending(itemId) {
 
 async function getItem(itemId) {
   try {
-    const res = await get(`/api/captures/${encodeURIComponent(itemId)}`);
-    return res.ok ? await res.json() : null;
+    return (await get(`/api/captures/${encodeURIComponent(itemId)}`)).body;
   } catch {
     return null;
   }

@@ -1,4 +1,4 @@
-# Capture contract v42
+# Capture contract v43
 
 This is the contract between capture clients (the PWA and the browser extension) and the Capture port.
 Both sides build against this file.
@@ -8,6 +8,23 @@ Queue messages, pipeline steps, handlers and artifacts are internal: see `docs/p
 
 Targets: the self-hosted host implements every endpoint.
 Azure is a capture-only target (DESIGN.md D47): it stores and queues captures, and runs no pipeline, so items there stay in `captured`.
+
+## What is new in v43
+
+v43 gives the topics of an item with the item, so that the page of a link shows them without a read of any topic ([#1267](https://github.com/droosma/squirrel/issues/1267)): the field `topics` of `GET /api/captures/{id}`.
+It is additive: no field or route of v42 goes away, and the `schemaVersion` of capture bodies stays 2.
+A client of an earlier release ignores it.
+
+### `topics` (v43)
+
+`GET /api/captures/{id}` has `topics`: one `{ "id", "name" }` for each topic of the caller that holds the item, in every state, in the order of `GET /api/topics`.
+It is `[]` when there is none.
+A topic of another user is never in it.
+An archived item has its topics too.
+The list items (`GET /api/captures` and `PATCH`) do not have the field.
+A client that does not find the field (an older server) shows no topics, and does not read the topics in its place.
+In the MCP tool `get_item`, `topics[].name` is wrapped in the untrusted-content envelope with `source="model-generated"`.
+The Azure host has no topics, so the list is `[]` there (D47).
 
 ## What is new in v42
 

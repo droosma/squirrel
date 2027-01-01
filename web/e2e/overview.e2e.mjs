@@ -315,12 +315,9 @@ test('two quick taps on suggested tags keep the topics and lose no tag', async (
   const suggestedTags = [{ tag: 'rust', kind: 'new' }, { tag: 'go', kind: 'new' }];
   mock.seed([item('tagged', { steps: [{ step: 'summarise', status: 'done', result: { suggestedTags } }] })]);
   mock.state.learnings = [];
+  mock.state.topics = [{ id: 't1', name: 'A topic', itemIds: ['tagged'] }];
   await p.goto(`${base}/link.html?id=tagged`);
   await p.waitFor(`document.querySelector('#link .item-suggestions button') !== null`, { what: 'the page' });
-  await q(`(async () => {
-    const box = document.querySelector('#link .link-details');
-    box.insertAdjacentHTML('beforeend', '<div class="chips item-topics">A topic</div>');
-  })()`);
   await q(`document.querySelectorAll('#link .item-suggestions button').forEach((b) => b.click())`);
   await p.waitFor(`document.querySelectorAll('#link .item-tags a').length === 2`, { what: 'the first tag' });
   assert.equal(await q(`document.querySelector('#link .item-topics').textContent`), 'A topic');

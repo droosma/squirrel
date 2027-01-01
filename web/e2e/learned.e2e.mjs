@@ -121,6 +121,7 @@ test('one topic: only its learnings, its name, the way back, and the filters kee
   await rowCount(3);
   await settled(`document.querySelector('#count').textContent === '3 learnings in “agentic-os” from 2 links.'`, 'the name of the topic');
   assert.equal(await p.evaluate(`document.querySelector('#to-topic').getAttribute('href')`), '/topics.html?id=t1');
+  assert.deepEqual(mock.state.requests.filter((r) => r.path.startsWith('/api/topics/')), [], 'the name does not need the topic in full');
   await click('[data-filter="todo"]');
   await rowCount(3);
   assert.equal(await search(), '?filter=todo&topicId=t1');

@@ -2,7 +2,7 @@ import { learningRow } from './lib/learning-row.js';
 import { countWords, emptyWords, FILTERS, filterOf, learnedAddress, learnedPath } from './lib/learnings.js';
 import { el, renderAuthLink, showAuthProblem, startServiceWorker } from './lib/page.js';
 import { mountAir } from './lib/scene.js';
-import { getTopic } from './lib/topics.js';
+import { listTopics } from './lib/topics.js';
 
 const $ = (id) => document.getElementById(id);
 const topicId = new URLSearchParams(location.search).get('topicId');
@@ -31,8 +31,8 @@ press();
 if (topicId) {
   $('learned-of').hidden = false;
   $('to-topic').href = `/topics.html?id=${encodeURIComponent(topicId)}`;
-  getTopic(topicId).then((found) => {
-    topic = found?.name ?? '';
+  listTopics().then((found) => {
+    topic = found?.topics.find((t) => t.id === topicId)?.name ?? '';
     count();
   });
 }

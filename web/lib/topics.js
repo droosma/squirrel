@@ -42,12 +42,3 @@ export async function requestDigest(fetchFn = fetch) {
     return null;
   }
 }
-
-/** Item id -> [{ id, name }] of the topics that hold it, from topic details. */
-export function topicsByItem(details) {
-  const map = new Map();
-  for (const topic of details.filter(Boolean)) {
-    for (const item of topic.items ?? []) map.set(item.id, [...(map.get(item.id) ?? []), { id: topic.id, name: topic.name }]);
-  }
-  return map;
-}

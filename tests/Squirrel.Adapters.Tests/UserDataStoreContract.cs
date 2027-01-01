@@ -501,6 +501,8 @@ public abstract class UserDataStoreContract
 
         var topics = (await knowledge.ListTopicsAsync(into, null, Ct)).ToDictionary(t => t.Topic.Id);
         Assert.Equal(new[] { kept.Id, alone.Id, apart.Id }.Order(), topics.Keys.Order());
+        // The item of a merged topic is in the topic that stays, once.
+        Assert.Single(await knowledge.ListTopicsOfItemAsync(into, "a", Ct), t => t.Id == kept.Id);
         var joined = topics[kept.Id].Topic;
         Assert.Equal(("Home-Lab", "topic", "active", "Servers.", "My digest.", "lab"), (joined.Name, joined.Kind, joined.State, joined.Description, joined.Digest, joined.Tag));
         Assert.Null(joined.DigestLastItemId);

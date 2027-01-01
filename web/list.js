@@ -23,7 +23,7 @@ import { displayUrl } from './lib/row-rules.js';
 import { cheer, closeRow, fadeOut, land, settle, shake, tuck } from './lib/motion.js';
 import { helloPicture, mountScene } from './lib/scene.js';
 import { squirrelArt, squirrelFor, VOICE } from './lib/squirrel.js';
-import { getTopic, listTopics, topicsByItem } from './lib/topics.js';
+import { listTopics } from './lib/topics.js';
 import { forgetTagsToCheck, keepTagsToCheck, readTagsToCheck, suggestionsFor } from './lib/suggestions.js';
 import { renderTagChips } from './lib/tag-filter.js';
 import { unreadCount } from './queue.js';
@@ -103,17 +103,12 @@ onSyncResult(async (result) => {
   }
 });
 
-// Topics (D64): links in the filter pane, and a topic chip on each item. No new storage: both come from GET /api/topics.
-// shortcut: one detail request per topic to learn each topic's items, fine at one owner's scale, upgrade with topic ids on the list items.
-let topicsOfItem = new Map();
+// Topics (D64): links in the filter pane from GET /api/topics, and on the page of one item a chip for each topic of the item.
 async function loadTopics() {
   const body = await listTopics();
   if (!body || body.topics.length === 0) return;
   $('topic-filter').hidden = false;
   $('topic-filter-options').replaceChildren(...body.topics.map((t) => topicLink(t, 'chip suggestion')));
-  if (itemId === null) return;
-  topicsOfItem = topicsByItem(await Promise.all(body.topics.map((t) => getTopic(t.id))));
-  for (const li of $('server-list').children) addTopicChips(li);
 }
 
 function topicLink(topic, className) {
@@ -124,10 +119,10 @@ function topicLink(topic, className) {
   return a;
 }
 
-function addTopicChips(li) {
-  li.querySelector(':scope > .item-topics')?.remove();
-  const topics = topicsOfItem.get(li.dataset.id);
-  if (!topics) return;
+// An older server sends no topics.
+function addTopicChips(li, topics) {
+  li.topics = topics; // the answer to a PATCH has none, so the row keeps them
+  if (!topics?.length) return;
   const row = document.createElement('div');
   row.className = 'chips item-topics';
   row.setAttribute('aria-label', 'Topics');
@@ -558,7 +553,7 @@ function cardItem(item) {
   });
   li.dataset.id = item.id;
   li.dataset.sort = `${item.capturedAt}|${item.id}`;
-  addTopicChips(li);
+  addTopicChips(li, item.topics);
   const summary = summaryOf(item);
   if (summary) li.append(line('summary', summary));
   tagsAfterSummary(li);
@@ -986,7 +981,7 @@ function relatedSection(item) {
 }
 
 // The row after a PATCH: the response has no `related`, so the row keeps what it had.
-const patchedItem = (li, body) => (isRow(li) ? rowItem(entryOf(body, li.entry)) : cardItem({ related: li.related, ...body }));
+const patchedItem = (li, body) => (isRow(li) ? rowItem(entryOf(body, li.entry)) : cardItem({ related: li.related, topics: li.topics, ...body }));
 
 // Suggested tags (D39) as tap-to-add chips, the same look as the editor's suggestions. A tap sends the PATCH; nothing else applies a tag.
 function showSuggestions(li, item) {

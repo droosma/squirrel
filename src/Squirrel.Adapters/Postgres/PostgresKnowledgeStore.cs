@@ -239,6 +239,16 @@ public sealed class PostgresKnowledgeStore(IDbContextFactory<SquirrelDbContext> 
         return rows.ToDictionary(r => r.TopicId, r => r.Last!);
     }
 
+    public async Task<IReadOnlyList<ItemTopic>> ListTopicsOfItemAsync(KnowledgeOwner owner, string itemId, CancellationToken cancellationToken)
+    {
+        await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        return await Mine(db, owner)
+            .Where(t => db.Links.Any(l => l.Provider == owner.Provider && l.UserId == owner.UserId && l.Kind == "item-topic" && l.FromId == itemId && l.ToId == t.Id))
+            .OrderBy(t => t.NameKey).ThenBy(t => t.Id)
+            .Select(t => new ItemTopic(t.Id, t.Name))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<KnowledgeTopic?> GetTopicAsync(KnowledgeOwner owner, string topicId, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);

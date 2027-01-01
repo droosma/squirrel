@@ -54,7 +54,7 @@ const LATE_MS = Number(process.env.MOCK_DELAY_MS ?? 0);
 export function createMockApi() {
   // forbidden: /api answers 403 to a signed-in user (not on the allow-list). providers: the answer of /.auth/providers.
   // requireCookie: /api answers 401 unless the request carries the cookie that /__mock/login sets (like squirrel.auth).
-  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, textFailures: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, answerFailure: 0, making: [], messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [], learningFailures: 0 };
+  const state = { items: new Map(), requests: [], offline: false, auth: true, requireCookie: false, forbidden: false, postDelay: 0, textFailures: 0, tokens: [], tokensServed: true, listFailures: 0, live: false, providers: ['github'], clock: Date.UTC(2026, 10, 29, 12), topics: [], digestRun: null, digestMs: 600, recall: RECALL_FIXTURE, asks: [], queue: new Map(), queueFailures: 0, admin: false, users: [], userFailures: 0, githubLogins: {}, research: [], researchServed: true, webServed: true, itemTopicsServed: true, researchFailures: 0, sourceFailures: 0, lookRefusal: null, itemFailures: 0, answerFailure: 0, making: [], messages: [], messageFailures: 0, messageReadFailures: 0, keepFailures: 0, keepDelay: 0, openListFailures: 0, learnings: [], learningFailures: 0 };
   const now = () => new Date(state.clock += 1000).toISOString();
   Object.assign(state, {
     // Contract v29 logins of the signed-in user, of the providers in `providers`. `loginTicket`: the ticket of the last POST.
@@ -428,12 +428,14 @@ export function createMockApi() {
   function fullItem(item) {
     const { creatorName, article, ...rest } = item;
     const learnings = itemLearnings(item);
-    return { ...rest, hasText: hasText(item), learnings, knownLearnings: learnings && learnings.filter((l) => !l.isNew).length, creator: itemCreator(item) };
+    // Contract v43. `itemTopicsServed: false` is an older server.
+    const topics = state.topics.filter((t) => t.itemIds.includes(item.id)).map(({ id, name }) => ({ id, name }));
+    return { ...rest, ...(state.itemTopicsServed ? { topics } : {}), hasText: hasText(item), learnings, knownLearnings: learnings && learnings.filter((l) => !l.isNew).length, creator: itemCreator(item) };
   }
 
   // Contract v3: list items and PATCH responses have no text and no steps (BUG-9), and (v17) no related.
   function listItem(item) {
-    const { text, steps, related, learnings, creator, extracts, hasText: _, ...rest } = fullItem(item);
+    const { text, steps, related, learnings, creator, extracts, hasText: _, topics, ...rest } = fullItem(item);
     const suggested = steps.find((s) => s.step === 'summarise')?.result?.suggestedTags;
     return { ...rest, learningCount: learnings && learnings.length, suggestedTags: suggested ?? null };
   }
