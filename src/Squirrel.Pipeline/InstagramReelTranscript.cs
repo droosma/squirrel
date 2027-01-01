@@ -14,7 +14,6 @@ public sealed class InstagramReelTranscript(InstagramCaptionExtract caption, IYt
     /// <summary>The longest reel that Instagram offers. It sets the audio filter and the transcription timeout.</summary>
     internal const int MaxSeconds = 180;
 
-    private const string FolderPrefix = "squirrel-ig-";
     private const string FlagsVersion = "2";
 
     public string Step => PipelineSteps.Extract;
@@ -59,7 +58,7 @@ public sealed class InstagramReelTranscript(InstagramCaptionExtract caption, IYt
             return outcome;
         }
 
-        var folder = MediaAudio.CreateRunFolder(media, FolderPrefix);
+        var folder = MediaAudio.CreateRunFolder(media, WorkFolders.Reel);
         try
         {
             var mark = proxy.Mark;

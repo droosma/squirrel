@@ -11,29 +11,12 @@ public interface IPostMediaDownload
 /// <summary>The work folders for the video, the photos and the frames of the <c>things</c> step. The step deletes its folder at its end.</summary>
 public sealed class PostMediaFolder(IPostMediaDownload download, MediaOptions media)
 {
-    private const string Prefix = "squirrel-things-";
-
-    public string Create() => MediaAudio.CreateRunFolder(media, Prefix);
+    public string Create() => MediaAudio.CreateRunFolder(media, WorkFolders.Things);
 
     public Task<PostMedia?> DownloadAsync(CaptureItem item, string folder, CancellationToken cancellationToken) =>
         download.DownloadAsync(item, folder, cancellationToken);
 
     public static void Delete(string folder) => MediaAudio.TryDelete(folder);
-
-    /// <summary>Deletes work folders older than one hour: a killed worker leaves them. Call once at worker start.</summary>
-    public static void CleanStale(string tempRoot)
-    {
-        var root = tempRoot.Length > 0 ? tempRoot : Path.GetTempPath();
-        if (!Directory.Exists(root))
-        {
-            return;
-        }
-
-        foreach (var folder in new DirectoryInfo(root).EnumerateDirectories(Prefix + "*").Where(d => d.CreationTimeUtc < DateTime.UtcNow.AddHours(-1)))
-        {
-            Delete(folder.FullName);
-        }
-    }
 }
 
 /// <summary>The download of the <c>extract</c> step again: yt-dlp through the loopback proxy (D75), with the smallest video of at least 640 px height.</summary>

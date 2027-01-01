@@ -394,20 +394,6 @@ public sealed class YouTubeTranscriptTests : IDisposable
         Assert.Contains("captions=manual", handler.Configuration);
         Assert.Contains("transcriber=fake", handler.Configuration);
     }
-
-    [Fact]
-    public void Stale_run_folders_are_deleted_and_fresh_ones_and_other_folders_stay()
-    {
-        var stale = Directory.CreateDirectory(Path.Combine(root, "squirrel-yt-old"));
-        stale.CreationTimeUtc = DateTime.UtcNow.AddHours(-2);
-        var fresh = Directory.CreateDirectory(Path.Combine(root, "squirrel-yt-new"));
-        var other = Directory.CreateDirectory(Path.Combine(root, "other"));
-        other.CreationTimeUtc = DateTime.UtcNow.AddHours(-2);
-
-        YouTubeTranscript.CleanStale(root);
-
-        Assert.Equal(["other", "squirrel-yt-new"], Directory.GetDirectories(root).Select(Path.GetFileName).Order());
-    }
 }
 
 internal static class ContextExtensions

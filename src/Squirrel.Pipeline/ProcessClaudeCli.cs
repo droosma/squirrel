@@ -27,7 +27,7 @@ public sealed class ProcessClaudeCli(string path) : IClaudeCli
 
     public async Task<ClaudeCliResult> RunAsync(IReadOnlyList<string> arguments, string stdin, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var workingDirectory = Directory.CreateTempSubdirectory("squirrel-claude-");
+        var workingDirectory = Directory.CreateTempSubdirectory(WorkFolders.Claude);
         try
         {
             var result = await ChildProcess.RunAsync(path, arguments, workingDirectory.FullName, timeout, cancellationToken, stdin, IsPassed, claude: true);
@@ -41,7 +41,7 @@ public sealed class ProcessClaudeCli(string path) : IClaudeCli
             }
             catch (IOException)
             {
-                // A file can stay locked for a moment after the process ends. The temp folder is cleaned up by the OS later.
+                // A file can stay locked for a moment after the process ends. A later worker start removes the folder (WorkFolders).
             }
         }
     }

@@ -13,8 +13,6 @@ namespace Squirrel.Pipeline;
 /// </summary>
 public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy proxy, IAudioConverter converter, ITranscriber transcriber, MediaOptions media, YouTubeOptions options) : IHandler
 {
-    private const string FolderPrefix = "squirrel-yt-";
-
     /// <summary>Raise when the fixed yt-dlp flags change, so the config hash changes.</summary>
     private const string FlagsVersion = "1";
 
@@ -33,21 +31,6 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
 
     public bool CanHandle(CaptureItem item) => item.SourceType == SourceTypes.YouTube && PageAddress.VideoId(item.Url) is not null;
 
-    /// <summary>Deletes run folders older than one hour: a killed worker leaves them (D76). Call once at worker start.</summary>
-    public static void CleanStale(string tempRoot)
-    {
-        var root = tempRoot.Length > 0 ? tempRoot : Path.GetTempPath();
-        if (!Directory.Exists(root))
-        {
-            return;
-        }
-
-        foreach (var folder in new DirectoryInfo(root).EnumerateDirectories(FolderPrefix + "*").Where(d => d.CreationTimeUtc < DateTime.UtcNow.AddHours(-1)))
-        {
-            MediaAudio.TryDelete(folder.FullName);
-        }
-    }
-
     public async Task<StepOutcome> RunAsync(PipelineContext context, CancellationToken cancellationToken)
     {
         var video = JsonNode.Parse(context.Get(Artifacts.VideoJson) ?? throw new InvalidOperationException("The transcript step needs video.json.")) as JsonObject
@@ -59,7 +42,7 @@ public sealed class YouTubeTranscript(IYtDlpRunner runner, PublicAddressProxy pr
 
         var duration = video["duration"]?.GetValue<int>() ?? 0;
         var hasCaptions = video["captionLanguages"] is JsonArray { Count: > 0 };
-        var folder = MediaAudio.CreateRunFolder(media, FolderPrefix);
+        var folder = MediaAudio.CreateRunFolder(media, WorkFolders.Transcript);
         try
         {
             var mark = proxy.Mark;

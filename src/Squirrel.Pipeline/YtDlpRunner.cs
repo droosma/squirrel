@@ -43,7 +43,7 @@ public sealed class YtDlpRunner(string path) : IYtDlpRunner
 
     public async Task<YtDlpResult> RunAsync(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var workingDirectory = Directory.CreateTempSubdirectory("squirrel-ytdlp-");
+        var workingDirectory = Directory.CreateTempSubdirectory(WorkFolders.YtDlp);
         try
         {
             ChildUser.Share(workingDirectory.FullName, ChildUser.Media);
@@ -57,7 +57,7 @@ public sealed class YtDlpRunner(string path) : IYtDlpRunner
             }
             catch (IOException)
             {
-                // A file can stay locked for a moment after the process ends. The OS cleans the temp folder later.
+                // A file can stay locked for a moment after the process ends. A later worker start removes the folder (WorkFolders).
             }
         }
     }

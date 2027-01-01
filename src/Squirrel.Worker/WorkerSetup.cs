@@ -58,7 +58,7 @@ public static class WorkerSetup
         }
 
         services.AddSingleton(media);
-        PostMediaFolder.CleanStale(media.TempRoot);
+        services.AddHostedService<WorkFolderCleanup>();
         // D129: without its speech model the worker runs as with media off, and restarts when the model is there.
         var modelMissing = SpeechModel.IsMissing(media.Enabled, media.Transcriber, media.WhisperModelPath);
         services.AddSingleton(new WorkerMedia(media.Enabled, modelMissing, media.WhisperModelPath));
@@ -89,7 +89,6 @@ public static class WorkerSetup
             services.AddSingleton<IHandler, YouTubeMetadata>();
             services.AddSingleton<IAudioConverter>(new FfmpegConverter(media.FfmpegPath));
             services.AddSingleton(CreateTranscriber(media));
-            YouTubeTranscript.CleanStale(media.TempRoot);
             services.AddSingleton<YouTubeTranscript>();
             services.AddSingleton<IHandler>(sp => sp.GetService<ScreenReader>() is { } screen
                 ? WithScreen(sp, sp.GetRequiredService<YouTubeTranscript>(), screen)

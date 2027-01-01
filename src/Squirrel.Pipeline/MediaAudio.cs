@@ -31,7 +31,7 @@ internal static class MediaAudio
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A file can stay locked for a moment. CleanStale removes the folder at the next worker start.
+            // A file can stay locked for a moment. A later worker start removes the folder (WorkFolders).
         }
     }
 

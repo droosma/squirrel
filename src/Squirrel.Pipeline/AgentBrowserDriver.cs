@@ -13,7 +13,7 @@ public sealed class AgentBrowserDriver(BrowserOptions options, PublicAddressProx
     {
         var session = "squirrel-" + Guid.NewGuid().ToString("N")[..12];
         ChildUser.KillAll(ChildUser.Browser);
-        var folder = Directory.CreateTempSubdirectory("squirrel-browser-");
+        var folder = Directory.CreateTempSubdirectory(WorkFolders.Browser);
         var deadline = Stopwatch.StartNew();
         try
         {
@@ -47,7 +47,7 @@ public sealed class AgentBrowserDriver(BrowserOptions options, PublicAddressProx
             }
             catch (IOException)
             {
-                // The OS cleans the temp folder later.
+                // A later worker start removes the folder (WorkFolders).
             }
         }
     }
