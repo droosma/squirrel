@@ -19,8 +19,10 @@ public sealed class ProxyAddressTests : IDisposable
     private const string PublicName = "squirrel.example.com";
     private const string Server = "10.0.0.2";
 
-    private readonly string keyFile = Path.GetTempFileName();
-    private readonly string folder = Directory.CreateTempSubdirectory("squirrel-proxy").FullName;
+    private readonly TempFolder keyFolder = new("key");
+    private string keyFile => keyFolder.At("settings.key");
+    private readonly TempFolder folderFolder = new("proxy");
+    private string folder => folderFolder.FullName;
     private readonly List<IDisposable> disposables = [];
     private readonly WebApplicationFactory<Program> host;
     private readonly HttpClient client;
@@ -64,8 +66,8 @@ public sealed class ProxyAddressTests : IDisposable
             disposable.Dispose();
         }
 
-        File.Delete(keyFile);
-        Directory.Delete(folder, recursive: true);
+        keyFolder.Dispose();
+        folderFolder.Dispose();
     }
 
     private async Task<(HttpStatusCode Status, string Body, HttpResponseMessage Response)> Send(string method, string url, string? body = null,

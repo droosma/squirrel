@@ -32,7 +32,8 @@ public sealed class SharedReelPipelineTests : IDisposable
     private readonly InMemoryReadingQueueStore readingQueue;
     private readonly FakeClaude claude = new();
     private readonly List<string> requests = [];
-    private readonly string temp = Directory.CreateTempSubdirectory("reel-test-").FullName;
+    private readonly TempFolder tempFolder = new("reel");
+    private string temp => tempFolder.FullName;
     private readonly PublicAddressProxy proxy = new(new SafeConnect((_, _) => Task.FromResult<IPAddress[]>([]), PublicAddress.IsPublic));
     private readonly JobProcessor processor;
 
@@ -85,7 +86,7 @@ public sealed class SharedReelPipelineTests : IDisposable
     public void Dispose()
     {
         proxy.Dispose();
-        Directory.Delete(temp, recursive: true);
+        tempFolder.Dispose();
     }
 
     private static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "articles", name));

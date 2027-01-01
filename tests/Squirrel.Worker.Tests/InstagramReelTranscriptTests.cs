@@ -11,13 +11,14 @@ public sealed class InstagramReelTranscriptTests : IDisposable
     private const string Caption = "Stop prompting, start improving. This agent skill rewrites your components.";
     private const string Page = $$"""<html><head><meta property="og:title" content="ann on Instagram: &quot;{{Caption}}&quot;"></head></html>""";
 
-    private readonly string root = Directory.CreateTempSubdirectory("ig-test-").FullName;
+    private readonly TempFolder rootFolder = new("ig");
+    private string root => rootFolder.FullName;
     private readonly PublicAddressProxy proxy = new(new SafeConnect((_, _) => Task.FromResult<IPAddress[]>([]), PublicAddress.IsPublic));
 
     public void Dispose()
     {
         proxy.Dispose();
-        Directory.Delete(root, recursive: true);
+        rootFolder.Dispose();
     }
 
     private static PipelineContext Context(string url = ReelUrl) => new(Items.New("a", url: url)) { Page = new FetchedPage(new Uri(url), "text/html", Page) };

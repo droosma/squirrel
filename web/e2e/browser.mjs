@@ -51,6 +51,7 @@ export async function until(read, what, timeout = WAIT_MS) {
 const live = new Set();
 const PROFILE_PREFIX = 'squirrel-e2e-';
 const REMOVE = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 };
+const TMPDIR_MAX = 60;
 let handlersInstalled = false;
 
 /** Kills the browser with its renderers and zygotes: it leads its own process group (not on Windows). */
@@ -209,8 +210,11 @@ async function start(exe, extraArgs, pipe, timeoutMs) {
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', '--enable-logging=stderr', ...extraArgs, 'about:blank',
   ];
   const stdio = pipe ? ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'];
+  // The browser makes its temporary folders in the profile, so they go with it, also after a kill (#1283).
+  // Its socket in such a folder has a path limit: with a long temporary folder it stays outside.
+  const env = profile.length <= TMPDIR_MAX ? { ...process.env, TMPDIR: profile } : process.env;
   const began = Date.now();
-  const proc = spawn(exe, args, { stdio, detached: process.platform !== 'win32' }); // detached: a process group to kill
+  const proc = spawn(exe, args, { env, stdio, detached: process.platform !== 'win32' }); // detached: a process group to kill
   const entry = { proc, profile };
   live.add(entry);
   let stderr = '';

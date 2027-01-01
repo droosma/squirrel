@@ -26,6 +26,7 @@ namespace Squirrel.Tests;
 [Collection("Rerun")]
 public partial class RerunTests : IAsyncLifetime
 {
+    private readonly TempFolder keys = new("rerun");
     /// <summary>The step that version 2 runs from.</summary>
     protected virtual string FromStep => PipelineSteps.Summarise;
 
@@ -75,6 +76,7 @@ public partial class RerunTests : IAsyncLifetime
         await worker.StopAsync();
         worker.Dispose();
         factory.Dispose();
+        keys.Dispose();
         await using var connection = new Npgsql.NpgsqlConnection(connectionString);
         Npgsql.NpgsqlConnection.ClearPool(connection);
     }
@@ -200,7 +202,7 @@ public partial class RerunTests : IAsyncLifetime
     private async Task<IHost> StartWorkerAsync()
     {
         var builder = Host.CreateApplicationBuilder();
-        var settingsKey = Path.Combine(Directory.CreateTempSubdirectory().FullName, "settings.key");
+        var settingsKey = keys.At("settings.key");
         await File.WriteAllBytesAsync(settingsKey, new byte[32]);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {

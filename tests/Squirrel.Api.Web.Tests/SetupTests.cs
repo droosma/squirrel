@@ -21,7 +21,8 @@ public sealed class SetupTests : IDisposable
     private const string Nginx = "10.0.0.5";
 
     private readonly Clock clock = new();
-    private readonly string keyFile = Path.GetTempFileName();
+    private readonly TempFolder keyFolder = new("key");
+    private string keyFile => keyFolder.At("settings.key");
     private readonly SettingsTests.FakeLoginApps loginApps = new();
     private readonly List<IDisposable> disposables = [];
     private readonly WebApplicationFactory<Program> host;
@@ -41,7 +42,7 @@ public sealed class SetupTests : IDisposable
             disposable.Dispose();
         }
 
-        File.Delete(keyFile);
+        keyFolder.Dispose();
     }
 
     /// <summary>No user, the nginx address as known proxy and the AllowedHosts of an installed server.</summary>

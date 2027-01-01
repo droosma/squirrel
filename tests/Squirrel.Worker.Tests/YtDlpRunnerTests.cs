@@ -6,9 +6,9 @@ namespace Squirrel.Tests;
 /// <summary>The runner with a shell script in place of yt-dlp (POSIX only; tests never call the real binary).</summary>
 public sealed class YtDlpRunnerTests : IDisposable
 {
-    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("squirrel-ytdlp-test-");
+    private readonly TempFolder folder = new("ytdlp-test");
 
-    public void Dispose() => folder.Delete(recursive: true);
+    public void Dispose() => folder.Dispose();
 
     private YtDlpRunner Script(string body)
     {

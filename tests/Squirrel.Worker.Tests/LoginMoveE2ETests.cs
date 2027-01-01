@@ -38,7 +38,7 @@ public sealed class LoginMoveE2ETests(ITestOutputHelper output) : IAsyncLifetime
     private static readonly ItemOwner Bystander = new("github", "43");
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(90);
 
-    private readonly DirectoryInfo keys = Directory.CreateTempSubdirectory();
+    private readonly TempFolder keys = new("login-move");
     private readonly FakeMicrosoft oneDrive = new();
     private readonly FakeMicrosoftSignIn signIn = new(ClientId, ObjectId);
     private readonly LearningCli learnings = new();
@@ -55,7 +55,7 @@ public sealed class LoginMoveE2ETests(ITestOutputHelper output) : IAsyncLifetime
     public Task DisposeAsync()
     {
         signIn.Dispose();
-        keys.Delete(true);
+        keys.Dispose();
         return Task.CompletedTask;
     }
 

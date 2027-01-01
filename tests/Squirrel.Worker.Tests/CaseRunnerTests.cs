@@ -22,12 +22,13 @@ public sealed class CaseRunnerTests : IDisposable
     private const string Caught = "People caught 14% of commands";
     private const string Stopped = "Auto mode caught 89% of commands";
 
-    private readonly string folder = Directory.CreateTempSubdirectory("squirrel-cases-").FullName;
+    private readonly TempFolder folderFolder = new("cases");
+    private string folder => folderFolder.FullName;
     private readonly Claude claude = new();
     private readonly HashSet<string> gone = [];
     private readonly Dictionary<string, string> captions = [];
 
-    public void Dispose() => Directory.Delete(folder, true);
+    public void Dispose() => folderFolder.Dispose();
 
     private sealed class Claude : IClaudeCli
     {

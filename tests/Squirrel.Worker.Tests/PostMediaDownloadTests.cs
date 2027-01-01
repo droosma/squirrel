@@ -5,13 +5,13 @@ namespace Squirrel.Tests;
 
 public sealed class PostMediaDownloadTests : IDisposable
 {
-    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("squirrel-media-");
+    private readonly TempFolder folder = new("media");
     private readonly PublicAddressProxy proxy = new(SafeConnect.For(new FetchOptions()));
 
     public void Dispose()
     {
         proxy.Dispose();
-        folder.Delete(recursive: true);
+        folder.Dispose();
     }
 
     private sealed class Runner(YtDlpResult result, params string[] files) : IYtDlpRunner

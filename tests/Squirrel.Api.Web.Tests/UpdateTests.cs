@@ -14,7 +14,8 @@ public sealed class UpdateTests : IDisposable
     private const string Admin = "github:42";
     private const string Plain = "github:43";
 
-    private readonly string root = Directory.CreateTempSubdirectory("squirrel-update-").FullName;
+    private readonly TempFolder rootFolder = new("update");
+    private string root => rootFolder.FullName;
     private readonly FakeGitHub gitHub = new();
     private readonly MovingClock clock = new();
     private readonly List<IDisposable> hosts = [];
@@ -34,7 +35,7 @@ public sealed class UpdateTests : IDisposable
     public void Dispose()
     {
         hosts.ForEach(h => h.Dispose());
-        Directory.Delete(root, recursive: true);
+        rootFolder.Dispose();
     }
 
     private HttpClient Start(string? requests = null)

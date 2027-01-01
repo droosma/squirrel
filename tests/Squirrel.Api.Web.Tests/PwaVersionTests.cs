@@ -7,7 +7,8 @@ namespace Squirrel.Tests;
 /// <summary>D44: /sw.js carries a content hash of the PWA root, so any change to a served file makes it byte-different.</summary>
 public sealed class PwaVersionTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("squirrel-pwa-").FullName;
+    private readonly TempFolder rootFolder = new("pwa");
+    private string root => rootFolder.FullName;
 
     public PwaVersionTests()
     {
@@ -17,7 +18,7 @@ public sealed class PwaVersionTests : IDisposable
         File.WriteAllText(Path.Combine(root, "lib", "a.js"), "export const a = 1;\n");
     }
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => rootFolder.Dispose();
 
     private static async Task<(string Version, string ServiceWorker, HttpResponseMessage Response)> Fetch(string webRoot)
     {

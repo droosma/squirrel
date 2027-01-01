@@ -28,7 +28,7 @@ test('the needed check is red for each result of the parts but success', { skip:
 test('the parts together run the files of "npm run e2e", each file once', () => {
   const list = /^ {8}part: \[([\d, ]+)\]$/m.exec(parts)[1].split(',').map(Number);
   assert.deepEqual(list, list.map((_, i) => i + 1));
-  const command = /^ {8}run: (node --test .*)$/m.exec(parts)[1];
+  const command = /^ {8}run: node \.\.\/tools\/temp-check\.mjs (node --test .*)$/m.exec(parts)[1];
   assert.ok(command.includes(`--test-shard=\${{ matrix.part }}/${list.length} `), command);
   assert.equal(command.replace(/--test-shard=\$\{\{ matrix\.part \}\}\/\d+ /, ''), JSON.parse(read('web/package.json')).scripts.e2e);
   assert.doesNotMatch(parts, /continue-on-error/);

@@ -3,8 +3,12 @@ using System.Text.RegularExpressions;
 
 namespace Squirrel.Tests;
 
-public class TryScriptTests
+public sealed class TryScriptTests : IDisposable
 {
+    private readonly TempFolder temp = new("try");
+
+    public void Dispose() => temp.Dispose();
+
     private static string Script()
     {
         var folder = new DirectoryInfo(AppContext.BaseDirectory);
@@ -16,9 +20,9 @@ public class TryScriptTests
         return File.ReadAllText(Path.Combine(folder.FullName, "deploy", "proxmox", "install", "squirrel.sh"));
     }
 
-    private static string Folder()
+    private string Folder()
     {
-        var folder = Directory.CreateTempSubdirectory("squirrel-try-").FullName;
+        var folder = temp.FullName;
         Directory.CreateDirectory(Path.Combine(folder, "current", "worker"));
         Directory.CreateDirectory(Path.Combine(folder, "tmp"));
         File.WriteAllText(Path.Combine(folder, "worker.env"), "Knowledge__Owner='github:42'\n");
@@ -82,7 +86,6 @@ public class TryScriptTests
         Assert.Contains(reason, errors, StringComparison.Ordinal);
         Assert.Empty(output);
         Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(folder, "tmp")));
-        Directory.Delete(folder, true);
     }
 
     [Theory]
@@ -114,7 +117,6 @@ public class TryScriptTests
             Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(folder, "tmp")));
         }
 
-        Directory.Delete(folder, true);
     }
 
     [Fact]
@@ -145,7 +147,6 @@ public class TryScriptTests
         }
 
         Assert.Equal(["first", "more", "gone"], seen);
-        Directory.Delete(folder, true);
     }
 
     [Theory]
@@ -164,7 +165,6 @@ public class TryScriptTests
         Assert.Equal(1, exit);
         Assert.Contains(reason, errors, StringComparison.Ordinal);
         Assert.DoesNotContain("as squirrel-worker", output, StringComparison.Ordinal);
-        Directory.Delete(folder, true);
     }
 
     [Fact]
@@ -183,6 +183,5 @@ public class TryScriptTests
         Assert.Contains("dotnet Squirrel.Worker.dll try --cases --yes", output, StringComparison.Ordinal);
         Assert.Contains($"cases in {folder}/cases", output, StringComparison.Ordinal);
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(Path.Combine(folder, "cases")));
-        Directory.Delete(folder, true);
     }
 }

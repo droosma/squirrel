@@ -28,37 +28,31 @@ internal static class Ffmpeg
     /// <summary>The pixels of a picture as RGB, and its size.</summary>
     public static (int Width, int Height, byte[] Rgb) Decode(byte[] jpeg)
     {
-        var file = System.IO.Path.GetTempFileName();
-        try
+        using var folder = new TempFolder("picture");
+        var file = folder.At("picture.jpg");
+        File.WriteAllBytes(file, jpeg);
+        var ppm = Run(Path!, "-hide_banner", "-loglevel", "error", "-f", "image2", "-i", file, "-f", "image2pipe", "-c:v", "ppm", "-");
+        var at = 0;
+        string Token()
         {
-            File.WriteAllBytes(file, jpeg);
-            var ppm = Run(Path!, "-hide_banner", "-loglevel", "error", "-f", "image2", "-i", file, "-f", "image2pipe", "-c:v", "ppm", "-");
-            var at = 0;
-            string Token()
+            while (char.IsWhiteSpace((char)ppm[at]))
             {
-                while (char.IsWhiteSpace((char)ppm[at]))
-                {
-                    at++;
-                }
-
-                var start = at;
-                while (!char.IsWhiteSpace((char)ppm[at]))
-                {
-                    at++;
-                }
-
-                return System.Text.Encoding.ASCII.GetString(ppm, start, at - start);
+                at++;
             }
 
-            Token();
-            var (width, height) = (int.Parse(Token()), int.Parse(Token()));
-            Token();
-            return (width, height, ppm[(at + 1)..]);
+            var start = at;
+            while (!char.IsWhiteSpace((char)ppm[at]))
+            {
+                at++;
+            }
+
+            return System.Text.Encoding.ASCII.GetString(ppm, start, at - start);
         }
-        finally
-        {
-            File.Delete(file);
-        }
+
+        Token();
+        var (width, height) = (int.Parse(Token()), int.Parse(Token()));
+        Token();
+        return (width, height, ppm[(at + 1)..]);
     }
 
     /// <summary>The colours of the tiles of a contact sheet of 3 by 3, in reading order: "red", "green", "blue" or nothing for an empty tile.</summary>

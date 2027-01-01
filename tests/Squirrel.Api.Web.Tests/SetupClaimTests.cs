@@ -24,8 +24,10 @@ public sealed class SetupClaimTests : IDisposable
     private const string Local = "192.168.1.20";
 
     private readonly Clock clock = new();
-    private readonly string keyFile = Path.GetTempFileName();
-    private readonly string requests = Directory.CreateTempSubdirectory("squirrel-requests").FullName;
+    private readonly TempFolder keyFolder = new("key");
+    private string keyFile => keyFolder.At("settings.key");
+    private readonly TempFolder requestsFolder = new("requests");
+    private string requests => requestsFolder.FullName;
     private readonly List<IDisposable> disposables = [];
 
     public SetupClaimTests() => File.WriteAllBytes(keyFile, new byte[32]);
@@ -37,8 +39,8 @@ public sealed class SetupClaimTests : IDisposable
             disposable.Dispose();
         }
 
-        File.Delete(keyFile);
-        Directory.Delete(requests, true);
+        keyFolder.Dispose();
+        requestsFolder.Dispose();
     }
 
     private readonly Logs logs = new();

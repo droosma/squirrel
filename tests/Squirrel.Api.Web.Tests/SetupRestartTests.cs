@@ -23,7 +23,8 @@ namespace Squirrel.Tests;
 public sealed class SetupRestartTests : IAsyncLifetime
 {
     private readonly PostgreSqlContainer server = new PostgreSqlBuilder("postgres:17").Build();
-    private readonly string keyFile = Path.GetTempFileName();
+    private readonly TempFolder keyFolder = new("key");
+    private string keyFile => keyFolder.At("settings.key");
     private readonly List<IDisposable> disposables = [];
 
     public async Task InitializeAsync()
@@ -39,7 +40,7 @@ public sealed class SetupRestartTests : IAsyncLifetime
             disposable.Dispose();
         }
 
-        File.Delete(keyFile);
+        keyFolder.Dispose();
         await server.DisposeAsync();
     }
 

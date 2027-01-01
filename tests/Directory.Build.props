@@ -3,5 +3,6 @@
 
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)NoSettingsWatchers.cs" Link="NoSettingsWatchers.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TempFolder.cs" Link="TempFolder.cs" />
   </ItemGroup>
 </Project>

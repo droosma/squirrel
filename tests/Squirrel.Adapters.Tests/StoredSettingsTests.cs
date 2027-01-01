@@ -13,13 +13,14 @@ namespace Squirrel.Tests;
 /// <summary>The stored settings as a configuration source (D118, D119), on a real Postgres, and the version watcher (D120).</summary>
 public sealed class StoredSettingsTests : IDisposable
 {
-    private readonly string keyFile = Path.GetTempFileName();
+    private readonly TempFolder keyFolder = new("key");
+    private string keyFile => keyFolder.At("settings.key");
     private readonly byte[] key = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray();
     private readonly WarningLog log = new();
 
     public StoredSettingsTests() => File.WriteAllBytes(keyFile, key);
 
-    public void Dispose() => File.Delete(keyFile);
+    public void Dispose() => keyFolder.Dispose();
 
     /// <summary>The configuration of the server files, then the stored settings.</summary>
     private async Task<ConfigurationManager> LoadAsync(string connectionString, params (string Key, string Value)[] server)

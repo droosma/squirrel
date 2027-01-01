@@ -9,11 +9,12 @@ namespace Squirrel.Tests;
 public sealed class AzureSpeechTranscriberTests : IDisposable
 {
     private const string Key = "secret-key-123";
-    private readonly string wav = Path.Combine(Path.GetTempPath(), "az-" + Guid.NewGuid().ToString("N") + ".wav");
+    private readonly TempFolder folder = new("speech");
+    private string wav => folder.At("audio.wav");
 
     public AzureSpeechTranscriberTests() => File.WriteAllBytes(wav, new byte[44 + 32000 * 100]); // 100 s
 
-    public void Dispose() => File.Delete(wav);
+    public void Dispose() => folder.Dispose();
 
     private static string Json(int lastEndSeconds) =>
         $$"""{"durationMilliseconds":100000,"combinedPhrases":[{"channel":0,"text":"hello there world"}],"phrases":[{"offsetMilliseconds":0,"durationMilliseconds":1000,"text":"hello"},{"offsetMilliseconds":{{lastEndSeconds * 1000 - 1000}},"durationMilliseconds":1000,"text":"world"}]}""";
@@ -189,7 +190,7 @@ public sealed class AzureSpeechTranscriberTests : IDisposable
     [Fact]
     public async Task Audio_over_the_size_limit_ends_with_the_limit_reason_and_sends_nothing()
     {
-        var big = Path.Combine(Path.GetTempPath(), "az-big-" + Guid.NewGuid().ToString("N") + ".wav");
+        var big = folder.At("big.wav");
         try
         {
             await using (var f = File.Create(big))

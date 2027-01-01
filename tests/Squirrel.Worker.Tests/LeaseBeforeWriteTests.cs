@@ -27,7 +27,7 @@ public sealed class LeaseBeforeWriteTests : IDisposable
     private readonly IStepStore steps;
     private readonly IContentStore content;
     private readonly IKnowledgeStore knowledge;
-    private readonly DirectoryInfo temp = Directory.CreateTempSubdirectory("lease-");
+    private readonly TempFolder temp = new("lease");
     private readonly List<string> writes = [];
     private string? stealAt;
     private int callsBeforeSteal;
@@ -55,7 +55,7 @@ public sealed class LeaseBeforeWriteTests : IDisposable
     public void Dispose()
     {
         provider.Dispose();
-        temp.Delete(recursive: true);
+        temp.Dispose();
     }
 
     private void Steal()

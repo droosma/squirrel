@@ -42,23 +42,16 @@ public class ChildUserTests
             return;
         }
 
-        var folder = Directory.CreateTempSubdirectory("squirrel-childuser-");
-        try
-        {
-            File.SetUnixFileMode(folder.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var folder = new TempFolder("childuser");
+        File.SetUnixFileMode(folder.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
-            ChildUser.Share(folder.FullName, null);
-            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(folder.FullName));
+        ChildUser.Share(folder.FullName, null);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(folder.FullName));
 
-            ChildUser.Share(folder.FullName, "squirrel-media");
-            Assert.Equal(
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute,
-                File.GetUnixFileMode(folder.FullName));
-        }
-        finally
-        {
-            folder.Delete();
-        }
+        ChildUser.Share(folder.FullName, "squirrel-media");
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute,
+            File.GetUnixFileMode(folder.FullName));
     }
 
     [Fact]
