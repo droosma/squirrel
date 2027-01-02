@@ -385,6 +385,12 @@ const mouse = async (x, y) => {
   for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, p.sessionId);
 };
 
+const centre = (selector) => p.evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+const tap = async (selector) => {
+  const { x, y } = await centre(selector);
+  await mouse(x, y);
+};
+
 for (const motion of ['reduce', 'no-preference']) {
   test(`while it plays, every control is visible, on the screen and clickable (motion: ${motion})`, async () => {
     await emulate('light', motion);
@@ -415,15 +421,15 @@ test('faster, slower and the sentence buttons work while it plays, and the readi
   await open();
   await click('#begin');
   const at = () => p.evaluate(`Number(document.querySelector('#progress').value)`);
-  await click('#faster');
+  await tap('#faster');
   assert.equal(await text('#speed'), '325 words a minute');
-  await click('#slower');
+  await tap('#slower');
   assert.equal(await text('#speed'), '300 words a minute');
-  await click('#sentence-next');
+  await tap('#sentence-next');
   assert.ok((await at()) >= 15, 'the next sentence');
   assert.equal(await playing(), true);
-  await click('#sentence-next');
-  await click('#sentence-back');
+  await tap('#sentence-next');
+  await tap('#sentence-back');
   assert.ok((await at()) < 45, 'back again');
   assert.equal(await playing(), true);
 });
@@ -465,7 +471,6 @@ test('no button moves at Pause or Play, and the five buttons are on one row', as
 test('a tap beside a button does not pause; a tap on the word does', async () => {
   await open();
   await click('#begin');
-  const centre = (selector) => p.evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   const facts = await centre('.read-facts');
   await mouse(2, facts.y);
   await mouse(facts.x, facts.y);
