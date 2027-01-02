@@ -12,7 +12,6 @@ import { setUpAloud } from './read-aloud.js';
 
 const REQUEST = { credentials: 'same-origin', redirect: 'manual' };
 const SAVE_EVERY = 20;
-const CONTEXT_WORDS = 300;
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
 const settings = readSettings(localStorage);
@@ -28,6 +27,10 @@ let spent = 0;
 let playingSince = null;
 let queued = false;
 let wakeLock = null;
+let words = [];
+let marked = null;
+let following = true;
+let autoTop = 0;
 
 const aloud = setUpAloud({
   place: () => at,
@@ -134,6 +137,7 @@ function begin() {
   if (isHttpUrl(item.url)) $('original').href = item.url;
   $('read-text').replaceChildren(el('h1', '', title), ...reading.blocks.map(normalBlock));
   $('progress').max = String(reading.tokens.length - 1);
+  renderContext();
 
   const place = readPlace(localStorage, id);
   const same = place?.hash === hash && place.at < reading.tokens.length;
@@ -175,7 +179,7 @@ function play(from = at) {
   $('start').hidden = true;
   $('end').hidden = true;
   $('stage').hidden = false;
-  $('context').hidden = true;
+  followAgain();
   $('read-text').hidden = true;
   if (playingSince === null) playingSince = Date.now();
   document.body.classList.add('playing');
@@ -199,12 +203,11 @@ function pause() {
   setPlayLabel(false);
   releaseAwake();
   save();
-  showContext();
 }
 
 function toggle() {
   if (player.playing) pause();
-  else play(reading.tokens[at].notice && !$('context').hidden && at + 1 < reading.tokens.length ? at + 1 : at);
+  else play(reading.tokens[at].notice && at + 1 < reading.tokens.length ? at + 1 : at);
 }
 
 function setPlayLabel(playing) {
@@ -237,6 +240,7 @@ function save() {
 }
 
 function seek(index) {
+  followAgain();
   if (player.playing) {
     player.play(index);
     return;
@@ -244,7 +248,6 @@ function seek(index) {
   at = index;
   draw();
   save();
-  showContext();
 }
 
 function draw() {
@@ -265,6 +268,7 @@ function draw() {
   $('progress').value = String(at);
   $('speed').textContent = `${settings.speed.toLocaleString('en-US')} words a minute`;
   $('left').textContent = `${minuteWords(secondsLeft(tokens, at, settings))} left`;
+  markContext();
 }
 
 /** Makes a word that is wider than the screen smaller. The marked letter stays where it is. */
@@ -281,29 +285,36 @@ function fit() {
   if (scale < 1) line.style.fontSize = `${parseFloat(getComputedStyle(line).fontSize) * scale * 0.98}px`;
 }
 
-/** The paragraph around the word, with the word marked. A tap on a word goes on from there. */
-function showContext() {
+/** The whole text under the controls. Each word is a span; a block that is not read word by word is one element. */
+function renderContext() {
+  words = [];
+  marked = null;
+  $('context').replaceChildren(...reading.blocks.map((block) => {
+    const tokens = reading.tokens.slice(block.from, block.to);
+    if (tokens[0].notice) return (words[block.from] = el('pre', '', block.text));
+    const spans = tokens.map((token, i) => (words[block.from + i] = el('span', 'context-word', token.text)));
+    return el(block.kind === 'heading' ? 'h2' : 'p', '', ...spans.flatMap((span) => [span, ' ']));
+  }));
+}
+
+/** The text stands still until the word leaves the box, then it turns like a page. A scroll of the reader stops that until the word is in view again. */
+function markContext() {
   const box = $('context');
-  const token = reading.tokens[at];
-  const block = reading.blocks[token.block];
-  box.hidden = false;
-  if (token.notice) {
-    box.replaceChildren(el('pre', '', block.text));
-    box.scrollTop = 0;
-    return;
-  }
-  const from = Math.max(block.from, at - CONTEXT_WORDS);
-  const words = reading.tokens.slice(from, Math.min(block.to, at + CONTEXT_WORDS)).flatMap((word, i) => {
-    const index = from + i;
-    const button = el('button', 'context-word', word.text);
-    button.type = 'button';
-    if (index === at) button.setAttribute('aria-current', 'true');
-    button.addEventListener('click', () => play(index));
-    return [button, ' '];
-  });
-  box.replaceChildren(el('p', '', ...words));
-  const marked = box.querySelector('[aria-current]');
-  box.scrollTop = marked.offsetTop - box.clientHeight / 2;
+  marked?.removeAttribute('aria-current');
+  marked = words[at];
+  marked.setAttribute('aria-current', 'true');
+  if (Math.abs(box.scrollTop - autoTop) > 2) following = false;
+  const top = marked.offsetTop;
+  const line = Math.min(marked.offsetHeight, box.clientHeight - 8);
+  if (top >= box.scrollTop && top + line <= box.scrollTop + box.clientHeight) following = true;
+  else if (following) box.scrollTop = top - 8;
+  if (following) autoTop = box.scrollTop;
+}
+
+/** A control or a tap on a word: the text goes with the word again. */
+function followAgain() {
+  following = true;
+  autoTop = $('context').scrollTop;
 }
 
 async function keepAwake() {
@@ -333,6 +344,7 @@ function changed() {
 
 function setSpeed(speed) {
   settings.speed = clampSpeed(speed);
+  followAgain();
   changed();
 }
 
@@ -377,6 +389,15 @@ $('faster').addEventListener('click', () => setSpeed(settings.speed + SPEED_STEP
 $('sentence-back').addEventListener('click', () => seek(previousSentence(reading.tokens, at)));
 $('sentence-next').addEventListener('click', () => seek(nextSentence(reading.tokens, at)));
 $('progress').addEventListener('input', () => seek(Number($('progress').value)));
+$('context').addEventListener('click', (event) => {
+  const index = words.indexOf(event.target);
+  if (index >= 0) play(index);
+});
+new ResizeObserver(() => {
+  if (!marked || !following || $('stage').hidden) return;
+  followAgain();
+  markContext();
+}).observe($('context'));
 $('settings-open').addEventListener('click', openSettings);
 $('finish').addEventListener('click', finishIn);
 $('minutes').addEventListener('keydown', (event) => {
