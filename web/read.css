@@ -65,13 +65,11 @@ body.reader input#progress { width: calc(100% - 2rem); margin: 0 1rem; min-heigh
 .read-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; padding: 0 0.5rem; }
 .read-controls button { min-width: 44px; }
 .read-controls #play { min-width: 6rem; }
+@media (max-width: 340px) { .read-controls { gap: 0.25rem; } .read-controls #play { min-width: 5.5rem; padding-inline: 0.5rem; } }
 .read-facts { text-align: center; color: var(--muted); font-size: 0.875rem; margin: 0.5rem 1rem; }
 
-.read-fade { transition: opacity 0.3s; }
-body.playing .read-fade:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .read-fade { transition: none; } }
-
-.read-context { position: relative; max-height: 35vh; overflow-y: auto; max-width: 40rem; margin: 0.5rem auto 0; padding: 0 1rem; overflow-wrap: anywhere; }
+.read-context { position: relative; flex: 0 1 30vh; min-height: 0; width: 100%; overflow-y: auto; max-width: 40rem; margin: 0.5rem auto 0; padding: 0 1rem; overflow-wrap: anywhere; }
+body.reader .read-context[hidden] { display: block !important; visibility: hidden; }
 .read-context pre, #read-text pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }
 button.context-word, button.context-word:active:not(:disabled) { min-height: 0; padding: 0 1px; border: 0; border-radius: 3px; background: none; box-shadow: none; text-shadow: none; color: inherit; font-weight: 400; transform: none; line-height: 1.8; }
 button.context-word::before { content: none !important; }
@@ -88,7 +86,6 @@ button.context-word[aria-current] { background: var(--info-bg); color: var(--inf
 @media (max-height: 480px) {
   button.read-word { height: 6.5rem; }
   .read-bar { padding-block: 0; }
-  .read-context { max-height: 25vh; }
   .read-facts { margin-block: 0.25rem; }
 }
 
@@ -120,3 +117,8 @@ body.reader input#aloud-progress { width: calc(100% - 2rem); margin: 0 1rem; }
   .aloud-choices { flex-wrap: nowrap; }
   body.reader input#aloud-progress { min-height: 24px; }
 }
+
+body.reader:has(#stage:not([hidden])) { height: 100vh; height: 100dvh; min-height: 0; }
+body.reader:has(#stage:not([hidden])) main { min-height: 0; }
+#stage { display: flex; flex-direction: column; min-height: 0; }
+#stage > :not(.read-context) { flex-shrink: 0; }

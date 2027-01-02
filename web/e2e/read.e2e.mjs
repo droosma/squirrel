@@ -43,7 +43,7 @@ async function open(id = 'r-web') {
   await p.waitFor(`document.querySelector('#start').checkVisibility() || !['', 'Loading...'].includes(document.querySelector('#read-status').textContent) || document.querySelector('#banner').checkVisibility()`, { what: `the reader of ${id}` });
 }
 
-/** Sets the progress line as a drag does, which also pauses. */
+/** Sets the progress line as a drag does. */
 const drag = (at) => p.evaluate(`(() => { const range = document.querySelector('#progress'); range.value = ${at}; range.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 
 before(async () => {
@@ -375,7 +375,116 @@ test('landscape on a phone, 320 px and reduced motion', async () => {
   assert.ok(await p.evaluate(`document.querySelector('.read-controls').getBoundingClientRect().bottom <= innerHeight`), 'controls on the screen');
   await view(320, 640);
   assert.equal(await noSideways(), true);
-  assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('.read-controls')).transitionDuration`), '0s');
+});
+
+const SIZES = [[390, 844], [320, 568], [844, 390], [1280, 800]];
+const CONTROLS = ['#back', '#read-aloud', '#settings-open', '#sentence-back', '#slower', '#play', '#faster', '#sentence-next', '#progress'];
+const LONG = [{ kind: 'paragraph', text: 'A hook runs every time, so the rule holds even when the model is tired. '.repeat(40) }];
+
+const mouse = async (x, y) => {
+  for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, p.sessionId);
+};
+
+for (const motion of ['reduce', 'no-preference']) {
+  test(`while it plays, every control is visible, on the screen and clickable (motion: ${motion})`, async () => {
+    await emulate('light', motion);
+    for (const [width, height] of SIZES) {
+      await p.goto(`${base}/__mock/blank`);
+      await p.evaluate(`localStorage.clear()`);
+      await view(width, height);
+      await open();
+      await click('#begin');
+      await new Promise((resolve) => { setTimeout(resolve, 400); });
+      assert.equal(await playing(), true);
+      const bad = await p.evaluate(`${JSON.stringify(CONTROLS)}.concat('.read-facts', '.read-bar').filter((s) => {
+        const e = document.querySelector(s);
+        if (s === '#read-aloud' && e.hidden) return false;
+        let opacity = 1;
+        for (let n = e; n; n = n.parentElement) opacity *= Number(getComputedStyle(n).opacity);
+        const r = e.getBoundingClientRect();
+        const hit = s === '.read-facts' || s === '.read-bar' || e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        return !(opacity === 1 && e.checkVisibility({ visibilityProperty: true }) && hit && r.width > 0 && r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight);
+      })`);
+      assert.deepEqual(bad, [], `${width}x${height}`);
+    }
+  });
+}
+
+test('faster, slower and the sentence buttons work while it plays, and the reading goes on', async () => {
+  mock.state.items.get('r-web').article = article(LONG);
+  await open();
+  await click('#begin');
+  const at = () => p.evaluate(`Number(document.querySelector('#progress').value)`);
+  await click('#faster');
+  assert.equal(await text('#speed'), '325 words a minute');
+  await click('#slower');
+  assert.equal(await text('#speed'), '300 words a minute');
+  await click('#sentence-next');
+  assert.ok((await at()) >= 15, 'the next sentence');
+  assert.equal(await playing(), true);
+  await click('#sentence-next');
+  await click('#sentence-back');
+  assert.ok((await at()) < 45, 'back again');
+  assert.equal(await playing(), true);
+});
+
+test('the progress line moved while it plays goes on from there; while paused it stays paused', async () => {
+  mock.state.items.get('r-web').article = article(LONG);
+  await open();
+  await click('#begin');
+  await drag(100);
+  assert.equal(await playing(), true);
+  await p.waitFor(`Number(document.querySelector('#progress').value) > 100`);
+  await click('#play');
+  await drag(20);
+  assert.equal(await playing(), false);
+  assert.equal(await p.evaluate(`document.querySelector('#progress').value`), '20');
+});
+
+test('no button moves at Pause or Play, and the five buttons are on one row', async () => {
+  mock.state.items.get('r-web').article = article(LONG);
+  const tops = () => p.evaluate(`[...document.querySelectorAll('.read-controls:not(#aloud .read-controls) button')].map((b) => b.getBoundingClientRect().top)`);
+  for (const [width, height] of SIZES) {
+    await p.goto(`${base}/__mock/blank`);
+    await p.evaluate(`localStorage.clear()`);
+    await view(width, height);
+    await open();
+    await click('#begin');
+    const before = await tops();
+    assert.equal(before.length, 5);
+    assert.equal(new Set(before).size, 1, `one row at ${width}`);
+    await click('#play');
+    assert.equal(await visible('#context'), true);
+    assert.deepEqual(await tops(), before, `pause at ${width}x${height}`);
+    await click('#play');
+    assert.deepEqual(await tops(), before, `play at ${width}x${height}`);
+    assert.equal(await noSideways(), true, `${width}`);
+  }
+});
+
+test('a tap beside a button does not pause; a tap on the word does', async () => {
+  await open();
+  await click('#begin');
+  const centre = (selector) => p.evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  const facts = await centre('.read-facts');
+  await mouse(2, facts.y);
+  await mouse(facts.x, facts.y);
+  assert.equal(await playing(), true);
+  const spot = await centre('#word');
+  await mouse(spot.x, spot.y);
+  assert.equal(await playing(), false);
+});
+
+test('the hidden paragraph cannot get the focus and is not read aloud by a screen reader', async () => {
+  await open();
+  await click('#begin');
+  await click('#play');
+  await click('#play');
+  assert.equal(await p.evaluate(`document.querySelectorAll('#context button').length > 0`), true);
+  assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('#context')).visibility`), 'hidden');
+  assert.equal(await p.evaluate(`(() => { const b = document.querySelector('#context button'); b.focus(); return document.activeElement === b; })()`), false);
+  const { nodes } = await browser.send('Accessibility.getFullAXTree', {}, p.sessionId);
+  assert.deepEqual(nodes.filter((n) => !n.ignored && n.role?.value === 'button' && n.name?.value === 'forgotten.'), []);
 });
 
 test('screens for the proof', { skip: !process.env.SHOT }, async () => {
@@ -394,7 +503,6 @@ test('screens for the proof', { skip: !process.env.SHOT }, async () => {
       await shot(name('start'));
       await click('#begin');
       await drag(14);
-      await click('#play');
       await new Promise((resolve) => { setTimeout(resolve, 300); });
       await shot(name('word'));
       await space();
