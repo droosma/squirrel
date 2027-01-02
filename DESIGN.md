@@ -267,6 +267,7 @@ Source: a comparison with Karakeep (https://github.com/karakeep-app/karakeep, ht
 | Topic | Unblocked by |
 |---|---|
 | Source-specific extractors (GitHub, arXiv, YouTube, Reddit, podcasts) + the Extractor port. Options note for the port and GitHub, arXiv and Reddit: [docs/research/extractor-port.md](docs/research/extractor-port.md) (issue #42) | v1 in daily use. Pick the first extractor by the biggest group of parked items. |
+| The text of a Reddit post. Options note: [docs/research/reddit-text.md](docs/research/reddit-text.md). Recommended there: the user gives the text, through the extension or the button **Add the text**; no browser that passes the bot check in the product | The owner's word to start. |
 | Instagram reels | A legal and technical review. No official API, and downloaders break Instagram's terms. Fallback: share a screenshot or screen recording. |
 | Podcast timestamps (Pocket Casts `?t=`) | The podcast extractor. Resolve the episode to its RSS audio and transcribe around the timestamp. |
 | Knowledge store (graph + vectors) and entity resolution | v2. Options: Cosmos DB vector search, PostgreSQL + pgvector/Apache AGE, Neo4j. |
