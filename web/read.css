@@ -68,7 +68,7 @@ body.reader input#progress { width: calc(100% - 2rem); margin: 0 1rem; min-heigh
 @media (max-width: 340px) { .read-controls { gap: 0.25rem; } .read-controls #play { min-width: 5.5rem; padding-inline: 0.5rem; } }
 .read-facts { text-align: center; color: var(--muted); font-size: 0.875rem; margin: 0.5rem 1rem; }
 
-.read-context { position: relative; flex: 0 1 30vh; min-height: 0; width: 100%; overflow-y: auto; max-width: 40rem; margin: 0.5rem auto 0; padding: 0 1rem; overflow-wrap: anywhere; }
+.read-context { position: relative; flex: 0 1 30vh; min-height: 4.5rem; width: 100%; overflow-y: auto; max-width: 40rem; margin: 0.5rem auto 0; padding: 0 1rem; overflow-wrap: anywhere; }
 body.reader .read-context[hidden] { display: block !important; visibility: hidden; }
 .read-context pre, #read-text pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }
 button.context-word, button.context-word:active:not(:disabled) { min-height: 0; padding: 0 1px; border: 0; border-radius: 3px; background: none; box-shadow: none; text-shadow: none; color: inherit; font-weight: 400; transform: none; line-height: 1.8; }
@@ -119,6 +119,7 @@ body.reader input#aloud-progress { width: calc(100% - 2rem); margin: 0 1rem; }
 }
 
 body.reader:has(#stage:not([hidden])) { height: 100vh; height: 100dvh; min-height: 0; }
-body.reader:has(#stage:not([hidden])) main { min-height: 0; }
+body.reader:has(#stage:not([hidden])) main { min-height: 0; justify-content: safe center; }
+body.reader:has(#stage:not([hidden])) #read-status:empty { margin-block: 0; }
 #stage { display: flex; flex-direction: column; min-height: 0; }
 #stage > :not(.read-context) { flex-shrink: 0; }

@@ -449,22 +449,60 @@ test('the progress line moved while it plays goes on from there; while paused it
 
 test('no button moves at Pause or Play, and the five buttons are on one row', async () => {
   mock.state.items.get('r-web').article = article(LONG);
-  const tops = () => p.evaluate(`[...document.querySelectorAll('.read-controls:not(#aloud .read-controls) button')].map((b) => b.getBoundingClientRect().top)`);
-  for (const [width, height] of SIZES) {
+  const boxes = () => p.evaluate(`[...document.querySelectorAll('#stage .read-controls button')].map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.width]; })`);
+  for (const [width, height] of [...SIZES, [844, 340]]) {
     await p.goto(`${base}/__mock/blank`);
     await p.evaluate(`localStorage.clear()`);
     await view(width, height);
     await open();
     await click('#begin');
-    const before = await tops();
+    const before = await boxes();
     assert.equal(before.length, 5);
-    assert.equal(new Set(before).size, 1, `one row at ${width}`);
+    assert.equal(new Set(before.map(([, top]) => top)).size, 1, `one row at ${width}`);
     await click('#play');
     assert.equal(await visible('#context'), true);
-    assert.deepEqual(await tops(), before, `pause at ${width}x${height}`);
+    assert.deepEqual(await boxes(), before, `pause at ${width}x${height}`);
     await click('#play');
-    assert.deepEqual(await tops(), before, `play at ${width}x${height}`);
+    assert.deepEqual(await boxes(), before, `play at ${width}x${height}`);
     assert.equal(await noSideways(), true, `${width}`);
+  }
+});
+
+test('on a low screen the paragraph stays readable after Pause, and the buttons stay on the screen', async () => {
+  mock.state.items.get('r-web').article = article(LONG);
+  for (const [width, height] of [[844, 390], [844, 340], [740, 300], [667, 260]]) {
+    await p.goto(`${base}/__mock/blank`);
+    await p.evaluate(`localStorage.clear()`);
+    await view(width, height);
+    await open();
+    await click('#begin');
+    await click('#play');
+    const size = `${width}x${height}`;
+    const got = await p.evaluate(`(() => {
+      const box = (s) => document.querySelector(s).getBoundingClientRect();
+      const buttons = [...document.querySelectorAll('#stage .read-controls button')].map((b) => b.getBoundingClientRect());
+      const first = { word: box('#word').top, bar: box('.read-bar').bottom, buttons: Math.max(...buttons.map((r) => r.bottom)), context: box('#context').height };
+      document.querySelector('#context').scrollIntoView({ block: 'end' });
+      const r = box('#context');
+      return { ...first, seen: Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) };
+    })()`);
+    assert.ok(got.context >= 70, `paragraph at ${size}: ${got.context}`);
+    assert.ok(got.seen >= 70, `paragraph scrolled into view at ${size}: ${got.seen}`);
+    assert.ok(got.word >= got.bar, `word under the top bar at ${size}: ${got.word} < ${got.bar}`);
+    assert.ok(got.buttons <= height, `buttons at ${size}: ${got.buttons}`);
+  }
+});
+
+test('a page that has the room does not scroll', async () => {
+  mock.state.items.get('r-web').article = article(LONG);
+  for (const [width, height] of [[320, 568], [390, 844], [1280, 800]]) {
+    await p.goto(`${base}/__mock/blank`);
+    await p.evaluate(`localStorage.clear()`);
+    await view(width, height);
+    await open();
+    await click('#begin');
+    await click('#play');
+    assert.equal(await p.evaluate(`document.documentElement.scrollHeight <= innerHeight`), true, `${width}x${height}`);
   }
 });
 
@@ -497,7 +535,7 @@ test('screens for the proof', { skip: !process.env.SHOT }, async () => {
     const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, p.sessionId);
     await writeFile(`${process.env.SHOT}${name}.png`, Buffer.from(data, 'base64'));
   };
-  for (const [width, height] of [[390, 844], [1280, 800]]) {
+  for (const [width, height] of [[390, 844], [1280, 800], [844, 340], [740, 300]]) {
     for (const scheme of ['light', 'dark']) {
       const name = (screen) => `-${screen}-${width}-${scheme}`;
       await p.goto(`${base}/__mock/blank`);
