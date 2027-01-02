@@ -88,7 +88,7 @@ test('the queue and the page of a link offer Speed read only for a link with a t
   assert.equal(await visible('#stage'), false, 'it never starts by itself');
 });
 
-test('start, pause with the paragraph, a tap on a word goes on there, and faster', async () => {
+test('start, pause with the text, a tap on a word goes on there, and faster', async () => {
   await open();
   await click('#begin');
   assert.equal(await playing(), true);
@@ -104,7 +104,7 @@ test('start, pause with the paragraph, a tap on a word goes on there, and faster
   assert.equal(await text('#speed'), '325 words a minute');
   await drag(6);
   assert.equal(await word(), 'can');
-  await p.evaluate(`[...document.querySelectorAll('#context button')].find((b) => b.textContent === 'forgotten.').click()`);
+  await p.evaluate(`[...document.querySelectorAll('#context .context-word')].find((w) => w.textContent === 'forgotten.').click()`);
   assert.equal(await playing(), true);
   assert.equal(await word(), 'forgotten.');
   await click('#word');
@@ -468,7 +468,7 @@ test('no button moves at Pause or Play, and the five buttons are on one row', as
   }
 });
 
-test('on a low screen the paragraph stays readable after Pause, and the buttons stay on the screen', async () => {
+test('on a low screen the text stays readable after Pause, and the buttons stay on the screen', async () => {
   mock.state.items.get('r-web').article = article(LONG);
   for (const [width, height] of [[844, 390], [844, 340], [740, 300], [667, 260]]) {
     await p.goto(`${base}/__mock/blank`);
@@ -518,16 +518,183 @@ test('a tap beside a button does not pause; a tap on the word does', async () =>
   assert.equal(await playing(), false);
 });
 
-test('the hidden paragraph cannot get the focus and is not read aloud by a screen reader', async () => {
+const MIXED = Array.from({ length: 12 }, (_, i) => [
+  { kind: 'heading', level: 2, text: `Part ${i + 1} of the text` },
+  { kind: 'paragraph', text: 'A hook runs every time, so the rule holds even when the model is tired. Write the rule once and let the computer check it.' },
+]).flat();
+
+const speed = (wordsPerMinute) => p.evaluate(`localStorage.setItem('squirrel.read.settings', JSON.stringify({ speed: ${wordsPerMinute}, pauses: false }))`);
+const progress = () => p.evaluate(`Number(document.querySelector('#progress').value)`);
+const scrollTop = () => p.evaluate(`document.querySelector('#context').scrollTop`);
+const inView = () => p.evaluate(`(() => { const b = document.querySelector('#context').getBoundingClientRect(), w = document.querySelector('#context [aria-current]').getBoundingClientRect(); return w.top >= b.top - 0.5 && w.bottom <= b.bottom + 0.5 && w.left >= b.left && w.right <= b.right; })()`);
+const words = (count) => progress().then((from) => p.waitFor(`Number(document.querySelector('#progress').value) >= ${from + count}`, { what: `${count} words more` }));
+
+test('while it plays at 1,000 words a minute, the one marked word is the word in the middle and it is in view', async () => {
+  mock.state.items.get('r-web').article = article(MIXED);
+  for (const [width, height] of SIZES) {
+    await p.goto(`${base}/__mock/blank`);
+    await p.evaluate(`localStorage.clear()`);
+    await speed(1000);
+    await view(width, height);
+    await open();
+    await click('#begin');
+    const bad = await p.evaluate(`new Promise((resolve) => {
+      const box = document.querySelector('#context');
+      const bad = [];
+      let count = 0;
+      new MutationObserver((_, observer) => {
+        const marked = box.querySelectorAll('[aria-current]');
+        const shown = ['#before-text', '#letter', '#after-text'].map((s) => document.querySelector(s).textContent).join('');
+        const b = box.getBoundingClientRect();
+        const w = marked[0].getBoundingClientRect();
+        if (marked.length !== 1 || marked[0].textContent !== shown || w.top < b.top - 0.5 || w.bottom > b.bottom + 0.5 || w.left < b.left || w.right > b.right || !box.checkVisibility({ visibilityProperty: true })) bad.push([shown, marked.length, w.top - b.top, b.bottom - w.bottom]);
+        if (++count === 60) { observer.disconnect(); resolve(bad); }
+      }).observe(box, { subtree: true, attributeFilter: ['aria-current'] });
+    })`);
+    assert.deepEqual(bad, [], `${width}x${height}`);
+  }
+});
+
+test('the mark moves no line, and the text does not scroll while the word is in view', async () => {
+  mock.state.items.get('r-web').article = article(MIXED);
   await open();
   await click('#begin');
   await click('#play');
+  const boxes = () => p.evaluate(`[...document.querySelectorAll('#context .context-word')].slice(0, 60).map((w) => { const r = w.getBoundingClientRect(); return [r.left, r.top, r.width]; })`);
+  await drag(0);
+  const first = await boxes();
+  const top = await scrollTop();
+  for (let at = 1; at < 12; at++) {
+    await drag(at);
+    assert.deepEqual(await boxes(), first, `word ${at}`);
+    assert.equal(await scrollTop(), top, `word ${at}`);
+  }
+  await drag(100);
+  assert.notEqual(await scrollTop(), top, 'the page turns');
+  assert.equal(await inView(), true);
+  const offset = await p.evaluate(`document.querySelector('#context [aria-current]').offsetTop - document.querySelector('#context').scrollTop`);
+  assert.ok(offset >= 0 && offset < 20, `the line of the word is at the top: ${offset}`);
+});
+
+test('a tap on a word while it plays goes on there', async () => {
+  mock.state.items.get('r-web').article = article(MIXED);
+  await open();
+  await click('#begin');
+  await tap('#context p:nth-of-type(1) .context-word:nth-of-type(8)');
+  assert.equal(await playing(), true);
+  const at = await progress();
+  assert.ok(at >= 12 && at < 20, `${at}`);
+});
+
+test('a scroll of the reader stays while it plays, until he uses a control', async () => {
+  mock.state.items.get('r-web').article = article(MIXED);
+  const bottom = () => p.evaluate(`(() => { const b = document.querySelector('#context'); return b.scrollHeight - b.clientHeight; })()`);
+  const scrolls = {
+    wheel: async () => {
+      const { x, y } = await centre('#context');
+      await browser.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: 5000 }, p.sessionId);
+    },
+    scrollbar: () => p.evaluate(`document.querySelector('#context').scrollTop = 100000`),
+    keyboard: async () => {
+      await p.evaluate(`document.querySelector('#context').focus()`);
+      await key('End', 35);
+    },
+  };
+  for (const [how, scroll] of Object.entries(scrolls)) {
+    await p.goto(`${base}/__mock/blank`);
+    await p.evaluate(`localStorage.clear()`);
+    await speed(1000);
+    await open();
+    await click('#begin');
+    await scroll();
+    await p.waitFor(`document.querySelector('#context').scrollTop >= ${await bottom()} - 2`, { what: `the scroll by ${how}` });
+    const put = await scrollTop();
+    await words(20);
+    assert.equal(await scrollTop(), put, how);
+    assert.equal(await inView(), false, how);
+    await click('#sentence-next');
+    assert.equal(await inView(), true, `${how}, after Next sentence`);
+  }
+});
+
+test('the word stays in view when the screen turns', async () => {
+  mock.state.items.get('r-web').article = article(MIXED);
+  await open();
+  await click('#begin');
   await click('#play');
-  assert.equal(await p.evaluate(`document.querySelectorAll('#context button').length > 0`), true);
-  assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('#context')).visibility`), 'hidden');
-  assert.equal(await p.evaluate(`(() => { const b = document.querySelector('#context button'); b.focus(); return document.activeElement === b; })()`), false);
+  await drag(150);
+  for (const [width, height] of [[844, 390], [320, 568], [1280, 800]]) {
+    await view(width, height);
+    await p.evaluate(`new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); })`);
+    assert.equal(await inView(), true, `${width}x${height}`);
+  }
+});
+
+test('code is marked as a whole, a tap on it shows it, and Play goes on after it', async () => {
+  await open();
+  await click('#begin');
+  await click('#play');
+  await click('#context pre');
+  assert.equal(await playing(), true);
+  await click('#word');
+  assert.equal(await p.evaluate(`document.querySelector('#context pre').getAttribute('aria-current')`), 'true');
+  assert.equal(await p.evaluate(`document.querySelectorAll('#context [aria-current]').length`), 1);
+  await click('#play');
+  assert.equal(await word(), 'Block');
+});
+
+test('the bar, the word and the buttons do not move at Start, Pause, Play and a new paragraph', async () => {
+  mock.state.items.get('r-web').article = article(MIXED);
+  const boxes = () => p.evaluate(`[...document.querySelectorAll('.read-bar, #word, #stage .read-controls button')].map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })`);
+  for (const [width, height] of SIZES) {
+    await p.goto(`${base}/__mock/blank`);
+    await p.evaluate(`localStorage.clear()`);
+    await view(width, height);
+    await open();
+    await click('#begin');
+    const first = await boxes();
+    for (const step of [() => click('#play'), () => drag(3), () => drag(40), () => click('#play'), () => drag(200)]) {
+      await step();
+      assert.deepEqual(await boxes(), first, `${width}x${height}`);
+    }
+  }
+});
+
+test('a text of 20,000 words opens fast and keeps the pace', async () => {
+  const sentence = 'A hook runs every time, so the rule holds even when the model is tired. ';
+  const paragraphs = (count) => Array.from({ length: count }, () => ({ kind: 'paragraph', text: sentence.repeat(4) }));
+  const run = async (blocks) => {
+    mock.state.items.get('r-web').article = article(blocks);
+    await p.goto(`${base}/__mock/blank`);
+    await p.evaluate(`localStorage.clear()`);
+    await speed(1000);
+    const opening = Date.now();
+    await open();
+    const opened = Date.now() - opening;
+    await click('#begin');
+    await words(15);
+    const began = await p.evaluate(`performance.now()`);
+    const from = await progress();
+    await words(100);
+    const pace = await p.evaluate(`(performance.now() - ${began}) / (Number(document.querySelector('#progress').value) - ${from})`);
+    return { opened, pace };
+  };
+  const short = await run(paragraphs(4));
+  const long = await run(paragraphs(334));
+  assert.ok(Number(await p.evaluate(`document.querySelector('#progress').max`)) >= 20000);
+  assert.ok(long.opened < 2000, `opened in ${long.opened} ms`);
+  assert.ok(long.pace <= short.pace * 1.1, `${long.pace} ms a word, short: ${short.pace}`);
+});
+
+test('the text has a name, takes the focus, is not a live region and shows HTML as text', async () => {
+  await open();
+  await click('#begin');
+  assert.equal(await p.evaluate(`(() => { const box = document.querySelector('#context'); box.focus(); return document.activeElement === box; })()`), true);
+  assert.equal(await p.evaluate(`document.querySelector('#context').closest('[aria-live], [role="status"], [role="log"], [role="alert"]') ?? document.querySelector('#context [aria-live]')`), null);
+  assert.equal(await p.evaluate(`document.querySelectorAll('#context img').length`), 0);
+  assert.match(await text('#context'), /<img src=x onerror="window\.pwned=1"> is shown as text\./);
   const { nodes } = await browser.send('Accessibility.getFullAXTree', {}, p.sessionId);
-  assert.deepEqual(nodes.filter((n) => !n.ignored && n.role?.value === 'button' && n.name?.value === 'forgotten.'), []);
+  assert.equal(nodes.filter((n) => !n.ignored && n.role?.value === 'region' && n.name?.value === 'The text with the current word').length, 1);
 });
 
 test('screens for the proof', { skip: !process.env.SHOT }, async () => {
@@ -535,7 +702,7 @@ test('screens for the proof', { skip: !process.env.SHOT }, async () => {
     const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, p.sessionId);
     await writeFile(`${process.env.SHOT}${name}.png`, Buffer.from(data, 'base64'));
   };
-  for (const [width, height] of [[390, 844], [1280, 800], [844, 340], [740, 300]]) {
+  for (const [width, height] of [[390, 844], [1280, 800], [844, 340], [844, 390], [740, 300]]) {
     for (const scheme of ['light', 'dark']) {
       const name = (screen) => `-${screen}-${width}-${scheme}`;
       await p.goto(`${base}/__mock/blank`);
