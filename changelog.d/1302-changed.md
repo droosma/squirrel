@@ -1,1 +1,0 @@
-- The speed reader shows the text with the current word marked while you read, and a tap on a word goes on from there. (#1302)

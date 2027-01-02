@@ -11,6 +11,14 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.38.0] - 2027-01-02
+
+The speed reader shows the text with the current word marked while you read.
+
+### Changed
+
+- The speed reader shows the text with the current word marked while you read, and a tap on a word goes on from there. (#1302)
+
 ## [0.37.0] - 2027-01-02
 
 The controls of the speed reader are now always visible while you read.
