@@ -31,6 +31,7 @@ let words = [];
 let marked = null;
 let following = true;
 let autoTop = 0;
+let boxSize = '';
 
 const aloud = setUpAloud({
   place: () => at,
@@ -303,12 +304,21 @@ function markContext() {
   marked?.removeAttribute('aria-current');
   marked = words[at];
   marked.setAttribute('aria-current', 'true');
-  if (Math.abs(box.scrollTop - autoTop) > 2) following = false;
+  noticeScroll();
+  boxSize = sizeOf(box);
   const top = marked.offsetTop;
   const line = Math.min(marked.offsetHeight, box.clientHeight - 8);
   if (top >= box.scrollTop && top + line <= box.scrollTop + box.clientHeight) following = true;
   else if (following) box.scrollTop = top - 8;
   if (following) autoTop = box.scrollTop;
+}
+
+const sizeOf = (box) => `${box.clientWidth}x${box.clientHeight}`;
+
+/** A place that the page did not set is a scroll of the reader, unless the box changed its size: that can move it too. */
+function noticeScroll() {
+  const box = $('context');
+  if (sizeOf(box) === boxSize && Math.abs(box.scrollTop - autoTop) > 2) following = false;
 }
 
 /** A control or a tap on a word: the text goes with the word again. */
@@ -393,10 +403,9 @@ $('context').addEventListener('click', (event) => {
   const index = words.indexOf(event.target);
   if (index >= 0) play(index);
 });
+$('context').addEventListener('scroll', noticeScroll);
 new ResizeObserver(() => {
-  if (!marked || !following || $('stage').hidden) return;
-  followAgain();
-  markContext();
+  if (marked && !$('stage').hidden) markContext();
 }).observe($('context'));
 $('settings-open').addEventListener('click', openSettings);
 $('finish').addEventListener('click', finishIn);
