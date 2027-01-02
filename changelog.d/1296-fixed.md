@@ -1,1 +1,0 @@
-- The controls of the speed reader are now always visible while you read. (#1296)
