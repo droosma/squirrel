@@ -11,6 +11,15 @@ Open work is in the GitHub issues: https://github.com/droosma/squirrel/issues (b
 
 The entries of the next release are one file per change in [changelog.d/](changelog.d/README.md). Add yours there, not here.
 
+## [0.37.0] - 2027-01-02
+
+The controls of the speed reader are now always visible while you read.
+
+### Fixed
+
+- The controls of the speed reader are now always visible while you read. (#1296)
+- The speed reader now shows the paragraph at Pause also on a phone on its side; the page scrolls when it does not fit. (#1298)
+
 ## [0.36.0] - 2027-01-01
 
 In a topic with more than 50 links, a tap on a tool or a book shows its links too. After a power cut Squirrel cleans up what the stopped work left behind.
