@@ -1,0 +1,1 @@
+- The speed reader now shows the paragraph at Pause also on a phone on its side; the page scrolls when it does not fit. (#1298)
