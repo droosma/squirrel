@@ -617,6 +617,24 @@ test('a scroll of the reader stays while it plays, until he uses a control', asy
   }
 });
 
+test('a scroll right at Start stays, and a scroll while paused stays when the screen turns', async () => {
+  mock.state.items.get('r-web').article = article(MIXED);
+  const frames = () => p.evaluate(`new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); })`);
+  await open();
+  await p.evaluate(`document.querySelector('#begin').click(); document.querySelector('#context').scrollTop = 100000`);
+  await frames();
+  await words(3);
+  assert.equal(await inView(), false, 'at Start');
+  await click('#play');
+  await click('#sentence-next');
+  assert.equal(await inView(), true);
+  await p.evaluate(`document.querySelector('#context').scrollTop = 100000`);
+  await frames();
+  await view(320, 568);
+  await frames();
+  assert.equal(await inView(), false, 'after the turn');
+});
+
 test('the word stays in view when the screen turns', async () => {
   mock.state.items.get('r-web').article = article(MIXED);
   await open();
