@@ -14,7 +14,7 @@
   <script type="module" src="/read.js"></script>
 </head>
 <body class="reader">
-  <header class="read-bar read-fade">
+  <header class="read-bar">
     <a id="back" class="back" href="/index.html"><span aria-hidden="true">‹</span> Back</a>
     <div class="read-tools">
       <button type="button" id="read-aloud" class="secondary" hidden><span aria-hidden="true">▶ </span>Read aloud</button>
@@ -48,14 +48,14 @@
         <span class="mark below" aria-hidden="true"></span>
       </button>
       <input type="range" id="progress" min="0" max="0" value="0" aria-label="Place in the text">
-      <div class="read-controls read-fade">
+      <div class="read-controls">
         <button type="button" id="sentence-back" class="secondary" aria-label="Back to the start of the sentence">⇤</button>
         <button type="button" id="slower" class="secondary" aria-label="Slower">−</button>
         <button type="button" id="play">Play</button>
         <button type="button" id="faster" class="secondary" aria-label="Faster">+</button>
         <button type="button" id="sentence-next" class="secondary" aria-label="Next sentence">⇥</button>
       </div>
-      <p class="read-facts read-fade"><span id="speed"></span> · <span id="left"></span></p>
+      <p class="read-facts"><span id="speed"></span> · <span id="left"></span></p>
       <div id="context" class="read-context" hidden></div>
     </section>
 

@@ -376,10 +376,7 @@ $('slower').addEventListener('click', () => setSpeed(settings.speed - SPEED_STEP
 $('faster').addEventListener('click', () => setSpeed(settings.speed + SPEED_STEP));
 $('sentence-back').addEventListener('click', () => seek(previousSentence(reading.tokens, at)));
 $('sentence-next').addEventListener('click', () => seek(nextSentence(reading.tokens, at)));
-$('progress').addEventListener('input', () => {
-  pause();
-  seek(Number($('progress').value));
-});
+$('progress').addEventListener('input', () => seek(Number($('progress').value)));
 $('settings-open').addEventListener('click', openSettings);
 $('finish').addEventListener('click', finishIn);
 $('minutes').addEventListener('keydown', (event) => {
@@ -412,11 +409,6 @@ $('mark-read').addEventListener('click', async () => {
   }
   $('end-status').textContent = failureMessage(result, 'Not marked');
   if (result.status === 401 || result.status === 403) await showAuthProblem($('banner'));
-});
-
-// While it plays, the controls are faded: a tap anywhere brings them back.
-document.addEventListener('click', (event) => {
-  if (player?.playing && !event.target.closest('button, a, input, dialog')) pause();
 });
 
 document.addEventListener('keydown', (event) => {
